@@ -3,6 +3,7 @@
 Split out of :mod:`bench_core.bench` so the spine (``run_benchmark``) stays
 importable without argparse. Installed as the ``bench-core`` console script.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -60,7 +61,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--log-level",
         default="info",
         choices=["debug", "info", "warning"],
-        help="root log level (default info; debug also surfaces per-step " "stderr for non-zero exits)",
+        help="root log level (default info; debug also surfaces per-step stderr for non-zero exits)",
     )
     parser.add_argument("-n", "--total-count", type=int)
     parser.add_argument("--workflow-type", choices=["browser", "coding", "document", "replay"])
@@ -125,6 +126,8 @@ def _build_provider(name: str, config: KernelConfig, raw_config: dict[str, Any])
         from env_provider.aenv_go import build_provider
     elif name == "cubesandbox":
         from env_provider.cubesandbox import build_provider
+    elif name == "agentsandbox":
+        from env_provider.agentsandbox import build_provider
     else:
         raise ValueError(f"Unknown provider: {name}")
     return build_provider(config, raw_config)
