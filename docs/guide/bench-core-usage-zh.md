@@ -3,20 +3,20 @@
 > 第一次用先看仓库 [README](../../README.md) 的「快速开始」(fake → docker → aenv 三档);
 > 本文覆盖其后的一切细节。
 >
-> 主机无关的压测内核,通过 `EnvironmentProvider` 抽象驱动 e2b / docker / aenv / aenv-go / cubesandbox / fake。
+> 主机无关的压测内核,通过 `EnvironmentProvider` 抽象驱动 e2b / docker / aenv / aenv-go / cubesandbox / agentsandbox / fake。
 > 与冻结的 legacy `e2b_bench/`、`docker_bench/` 并存,互不影响(共享零代码)。
 > 加一个后端 = 新增一个 `env_provider` 子模块,内核和契约都不用动。
 
 ## 概述
 
 `bench_core` 把压测流程从沙箱实现里解耦:内核只通过一个 `exec()` 原语下发命令,
-沙箱后端(e2b / docker / aenv / aenv-go / cubesandbox / 未来的 kata)只负责把命令送进沙箱并返回结果。
+沙箱后端(e2b / docker / aenv / aenv-go / cubesandbox / agentsandbox / 未来的 kata)只负责把命令送进沙箱并返回结果。
 因此切换后端只需 `--provider`,**同一份压测配置在任一后端上跑同一套压力曲线**。
 
 - `src/bench_core/` — 内核:`run_benchmark` 脊柱、stats/round_robin/task_runner、KernelConfig
-- `src/env_provider/` — 契约(`EnvironmentProvider` ABC + `SandboxInstance`)+ e2b/docker/aenv/aenv-go/cubesandbox/fake 实现
+- `src/env_provider/` — 契约(`EnvironmentProvider` ABC + `SandboxInstance`)+ e2b/docker/aenv/aenv-go/cubesandbox/agentsandbox/fake 实现
 - `config/common/` — 后端无关的工作流配置(每个文件带它涉及的后端块:browser/coding/document 是
-  `e2b:` + `docker:`;replay 另外还有 `aenv:` / `aenv_go:` / `cubesandbox:`),`--provider` 决定读哪块
+  `e2b:` + `docker:`;replay 另外还有 `aenv:` / `aenv_go:` / `cubesandbox:` / `agentsandbox:`),`--provider` 决定读哪块
 
 ---
 
@@ -87,6 +87,7 @@ AENV 服务端对齐的是 2.46.x 的 E2B-compatible API,而 2.47+ 改了 `Sandb
 ```bash
 pip install docker                    # --provider docker
 pip install -e ".[cubesandbox]"       # --provider cubesandbox
+pip install -e ".[agentsandbox]"     # --provider agentsandbox (需要装好 agent-sandbox controller 的集群)
 ```
 
 **aenv-go** 不走 SDK——同一个 AENV 服务端换走常驻 Go worker 客户端(协议 v2,stdin/stdout
@@ -110,7 +111,7 @@ worker 路径可用 `AGENT_BENCHMARK_GO_BIN` 覆盖,或写在 `aenv_go:` 块的 
 ### 2.1 配置文件结构
 
 `config/common/` 下每个 YAML = 一个工作流,携带它涉及的后端块(browser/coding/document 是
-`e2b:` + `docker:`;replay 还有 `aenv:` + `aenv_go:` + `cubesandbox:`):
+`e2b:` + `docker:`;replay 还有 `aenv:` + `aenv_go:` + `cubesandbox:` + `agentsandbox:`):
 
 ```yaml
 workflow_type: browser        # browser | coding | document | replay
@@ -174,7 +175,7 @@ YAML 里 `your_e2b_access_token_here` / `your_e2b_api_key_here` 是占位符。
 - coding → `uname -a` 返回非空
 - document → `document-bench-validate` 退出 0
 
-由 `src/env_provider/_ready.py` 的 `ReadyChecker` 统一调度,所有 manager(e2b/docker/aenv/cubesandbox)走同一逻辑,
+由 `src/env_provider/_ready.py` 的 `ReadyChecker` 统一调度,所有 manager(e2b/docker/aenv/cubesandbox/agentsandbox)走同一逻辑,
 **配置里不声明端口/时序**——这些都是内核常量。所以 docker 配置块只有 image/资源,没有 port_check。
 
 ---
@@ -182,13 +183,13 @@ YAML 里 `your_e2b_access_token_here` / `your_e2b_api_key_here` 是占位符。
 ## 3. CLI
 
 ```
-bench-core --config <yaml> --provider {fake,e2b,docker,aenv,cubesandbox} [模式/参数]
+bench-core --config <yaml> --provider {fake,e2b,docker,aenv,cubesandbox,agentsandbox} [模式/参数]
 ```
 
 | 参数 | 说明 |
 |------|------|
 | `--config` | YAML 配置路径 |
-| `--provider` | `fake`(无 SDK)/ `e2b` / `docker` / `aenv` / `cubesandbox` |
+| `--provider` | `fake`(无 SDK)/ `e2b` / `docker` / `aenv` / `cubesandbox` / `agentsandbox` |
 | `-n, --total-count` | 覆盖沙箱总数 |
 | `--workflow-type` | `browser` / `coding` / `document` / `replay` |
 | `-bm, --benchmark-mode` | `fixed` / `round_robin` |
@@ -333,7 +334,7 @@ coding 配置里的 `ubuntu-openclaw-coding-{ts,go,python}:24.04-arm64` 是占�
 
 `workflow_type: replay` 把录制的 SWE-bench agent 轨迹(有序 shell + `str_replace_editor`
 动作,带 per-step `delay_time`)通过 `provider.exec()` 原样回放。同一份压力曲线可跑在
-aenv / aenv-go(lifecycle pause/resume / 临时模式)、cubesandbox 或 e2b/docker(exec_only)上。
+aenv / aenv-go(lifecycle pause/resume / 临时模式)、cubesandbox、agentsandbox 或 e2b/docker(exec_only)上。
 `aenv-go` 从 `aenv` 继承全部 capability(lifecycle / ephemeral / snapshot),换 `--provider aenv-go`
 即把同一份回放压测切到 Go worker 客户端。
 `config/common/replay.yaml` 是 aenv lifecycle 内存超卖压测的 1:1 基线配置。

@@ -19,6 +19,7 @@ Scenarios / providers (all behind the SDK-free `env_provider` contract):
 - **AgentENV** — e2b SDK pointed at an AgentENV server; adds pause/resume + snapshots (`--provider aenv`)
 - **AgentENV Go** — same AgentENV server via a resident Go worker client (`--provider aenv-go`; see `go-client/` for the worker, `aenv_go:` config block falls back to `aenv:` keys)
 - **CubeSandbox** — Cloud Hypervisor microVMs, full lifecycle (`--provider cubesandbox`)
+- **AgentSandbox** — kubernetes-sigs/agent-sandbox `Sandbox` CRDs via the kubernetes client + pod-exec streams (`--provider agentsandbox`; exec-only + ephemeral)
 
 The replay workflow (`exec_only` / `lifecycle` / `exec_ephemeral`) replays recorded
 agent trajectories against a backend. The bundled 55-trajectory pool
@@ -97,7 +98,7 @@ ruff format --check .                # format check
 `pip install -e .` is sufficient — `pyproject.toml`'s `dependencies` declare the
 core stack (`psutil`, `paramiko`, `flask`, `PyYAML`, `pandas`, `openpyxl`, `e2b`,
 `aiohttp`); `e2b` is a core dependency pinned 2.46.0. Backend SDKs are otherwise
-optional: `pip install docker` and/or the cubesandbox SDK only when using that
+optional: `pip install docker`, the cubesandbox SDK, or the `agentsandbox` extra (`pip install -e '.[agentsandbox]'` -- the kubernetes client) only when using that
 provider; `--provider fake` needs none.
 
 `pyproject.toml` sets `pythonpath = ["src"]` for pytest, so tests resolve
@@ -114,7 +115,7 @@ entries are `bench-core = "bench_core.bench_cli:main"`,
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │  CLI / entry                                                 │
-│  bench-core (bench_core.bench_cli.main) --provider {fake,e2b,docker,aenv,aenv-go,cubesandbox} │
+│  bench-core (bench_core.bench_cli.main) --provider {fake,e2b,docker,aenv,aenv-go,cubesandbox,agentsandbox} │
 │  oversub-bench (bench_core.oversub_run.main)                │
 │  oversub-compare (bench_core.compare_sweeps.main)           │
 └─────────────────────────────────────────────────────────────┘
@@ -155,15 +156,15 @@ contract + kernel untouched.
 - `oversub.py` / `oversub_run.py` / `oversub_merge.py` / `oversub_shards.py` / `compare_sweeps.py` — the oversub sweep driver, shard planner, artifact merger, and sweep-comparison tool.
 - `admission.py` (lifecycle admission controller), `transients.py` (transient error detection), `schemas.py` (`BenchSandbox`, `ReplayMetrics`), `utils.py`, `workflow_registry.py`.
 
-**`env_provider` contract** (`src/env_provider/__init__.py`): `EnvironmentProvider` ABC (`create_all`, `detect_existing`, `detect_from_ids`, `save_ids`, `check_alive`, `cleanup_all`, `cleanup_existing`, `prepare_env`, `prepare`, `exec`) + `SandboxInstance` / `CreationMetrics` / `CommandResult` / `SandboxStatus`. `exec()` is the **sole command primitive** — file writes go through `exec` as a heredoc, no separate upload method, so adding a provider is implementing `exec`. The provider keeps any SDK handle internally (`id → handle`); the kernel holds only the host-agnostic `SandboxInstance`. Optional capability Protocols gate lifecycle features: `LifecycleCapable` (`pause`/`resume`), `EphemeralCapable` (`create_one`/`kill_one`), `SnapshotSizeCapable` (`snapshot_sizes`) — `aenv`/`cubesandbox` satisfy these; `e2b`/`docker`/`fake` are exec-only.
+**`env_provider` contract** (`src/env_provider/__init__.py`): `EnvironmentProvider` ABC (`create_all`, `detect_existing`, `detect_from_ids`, `save_ids`, `check_alive`, `cleanup_all`, `cleanup_existing`, `prepare_env`, `prepare`, `exec`) + `SandboxInstance` / `CreationMetrics` / `CommandResult` / `SandboxStatus`. `exec()` is the **sole command primitive** — file writes go through `exec` as a heredoc, no separate upload method, so adding a provider is implementing `exec`. The provider keeps any SDK handle internally (`id → handle`); the kernel holds only the host-agnostic `SandboxInstance`. Optional capability Protocols gate lifecycle features: `LifecycleCapable` (`pause`/`resume`), `EphemeralCapable` (`create_one`/`kill_one`), `SnapshotSizeCapable` (`snapshot_sizes`) — `aenv`/`cubesandbox` satisfy these; `e2b`/`docker`/`fake` are exec-only; `agentsandbox` is exec-only + ephemeral (its CRD's `Suspended` mode drops process state, so no lifecycle).
 
 **Shared backend infra** (`src/env_provider/_base.py`, `_ready.py`):
 - `_ready.py` — `ReadyChecker`: workflow-driven poll-until-ready; backend supplies `_exec_probe`. browser=port scan, coding=`uname -a`, document=`document-bench-validate`. Constants `READY_MAX_WAIT=300`, `READY_INTERVAL=5`.
 - `_base.py` — `BackendSandboxStatus` / `BackendCreationMetrics` + `BaseSandboxManager(ABC)` lifecycle template. Subclass supplies SDK seams (`_create_single`, `_list_existing`, `_external_id`, `_attach`, `_kill_one`, `_exec_probe`) + class attrs. `_ready_config` is a concrete base method returning shared constants — readiness is a workflow concern, so there are no per-backend readiness knobs and no `port_check` block in any YAML.
 
-**Provider impls**: `env_provider/e2b/` (`config.py` `setup_e2b_env` + placeholder-credential fallback to `~/.e2b/config.json`, `manager.py`, `schemas.py`), `env_provider/docker/`, `env_provider/aenv/` (`AenvProvider` subclasses `E2BProvider` and reuses the E2B `SandboxManager` handle table + SDK — AENV has no separate SDK, it is the E2B SDK pointed at an AENV server via `E2B_API_URL`; adds `pause`/`resume`, `snapshot_sizes`, `create_one`/`kill_one`), `env_provider/aenv_go/` (`AenvGoProvider` over a resident Go worker subprocess, `go-client/main.go`; a sync `GoBridge` multiplexes the worker's line protocol, no e2b SDK), `env_provider/cubesandbox/`, `env_provider/fake.py`.
+**Provider impls**: `env_provider/e2b/` (`config.py` `setup_e2b_env` + placeholder-credential fallback to `~/.e2b/config.json`, `manager.py`, `schemas.py`), `env_provider/docker/`, `env_provider/aenv/` (`AenvProvider` subclasses `E2BProvider` and reuses the E2B `SandboxManager` handle table + SDK — AENV has no separate SDK, it is the E2B SDK pointed at an AENV server via `E2B_API_URL`; adds `pause`/`resume`, `snapshot_sizes`, `create_one`/`kill_one`), `env_provider/aenv_go/` (`AenvGoProvider` over a resident Go worker subprocess, `go-client/main.go`; a sync `GoBridge` multiplexes the worker's line protocol, no e2b SDK), `env_provider/cubesandbox/`, `env_provider/agentsandbox/` (`AgentSandboxProvider` over the kubernetes-sigs/agent-sandbox `Sandbox` CRD (`agents.x-k8s.io/v1beta1`) — kubernetes python client for control-plane CRUD, API-server pod-exec streams for the data plane; exec-only + `EphemeralCapable`), `env_provider/fake.py`.
 
-**Config layering**: one `config/common/*.yaml` per workflow carries the per-backend blocks it drives; `--provider` selects which block `Config.from_raw` reads. Browser/coding/document configs carry **both** `e2b:` and `docker:` blocks; replay configs carry `e2b:` / `docker:` / `aenv:` / `cubesandbox:` blocks. The kernel reads only the shared sections. Credential placeholders (`your_e2b_access_token_here` / `your_e2b_api_key_here`) are treated as unset → fall back to `~/.e2b/config.json`.
+**Config layering**: one `config/common/*.yaml` per workflow carries the per-backend blocks it drives; `--provider` selects which block `Config.from_raw` reads. Browser/coding/document configs carry **both** `e2b:` and `docker:` blocks; replay configs carry `e2b:` / `docker:` / `aenv:` / `cubesandbox:` / `agentsandbox:` blocks. The kernel reads only the shared sections. Credential placeholders (`your_e2b_access_token_here` / `your_e2b_api_key_here`) are treated as unset → fall back to `~/.e2b/config.json`.
 
 ### Replay workflow (replay modes)
 
@@ -226,7 +227,7 @@ One bar: **the next reader (or you in three months) changes the code correctly w
 
 | Script | Purpose | CLI |
 |--------|---------|-----|
-| `bench-core` (`bench_core.bench_cli:main`) | host-agnostic kernel | `--config`, `--provider {fake,e2b,docker,aenv,cubesandbox}`, `--create-only`, `--detect`, `--warmup-only`, `--cleanup`, `-n`, `--test-duration`, `--no-vm-monitor`, `--log-level {debug,info,warning}` |
+| `bench-core` (`bench_core.bench_cli:main`) | host-agnostic kernel | `--config`, `--provider {fake,e2b,docker,aenv,cubesandbox,agentsandbox}`, `--create-only`, `--detect`, `--warmup-only`, `--cleanup`, `-n`, `--test-duration`, `--no-vm-monitor`, `--log-level {debug,info,warning}` |
 | `oversub-bench` (`bench_core.oversub_run:main`) | oversub sweep driver | `--sweep-config`, `--config`, `--provider`, `--ratios`, `--modes`, `--running-concurrency`, `--multiplier`, `--shards`, `--repeats`, `--test-duration`, `--output-root`, `--reuse`, `--dry-run`, `--no-vm-monitor` |
 | `oversub-compare` (`bench_core.compare_sweeps:main`) | join sweep dirs into a comparison report | manifest-driven |
 | `vm-monitor` (`vm_monitor.cli:main`) | host-level resource collector (Linux, run as root) | `-t`, `-i`, `--vmm {qemu,firecracker,cubesandbox}`, `--stress-file`, `--enable-capture`, `--host-proc`, `--log-rotation`, `raw-report <log_dir>` |
@@ -257,7 +258,7 @@ One bar: **the next reader (or you in three months) changes the code correctly w
 
 ```
 src/bench_core/              host-agnostic kernel + oversub driver
-src/env_provider/            provider contract + e2b/docker/aenv/cubesandbox/fake impls
+src/env_provider/            provider contract + e2b/docker/aenv/cubesandbox/agentsandbox/fake impls
 src/vm_monitor/              host-level resource collector (vm-monitor CLI: base + sampling,
                              procfs, vmm/ adapters, capture/, export/ incl. export/raw/)
 config/common/               backend-agnostic workflow configs (one file per workflow)

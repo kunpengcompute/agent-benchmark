@@ -5,7 +5,7 @@
 > New here? The repo [README](../../README.md) has the one-command quick start (fake → docker →
 > aenv); this guide picks up from there.
 >
-> The host-agnostic stress-test kernel. It drives e2b / docker / aenv / aenv-go / cubesandbox / fake
+> The host-agnostic stress-test kernel. It drives e2b / docker / aenv / aenv-go / cubesandbox / agentsandbox / fake
 > backends through the `EnvironmentProvider` abstraction. It coexists with — and shares no code
 > with — the frozen legacy `e2b_bench/` and `docker_bench/`. Adding a backend means one new
 > `env_provider` submodule; the kernel and the contract stay untouched.
@@ -14,17 +14,17 @@
 
 `bench_core` decouples the stress flow from the sandbox implementation: the kernel issues
 every command through a single `exec()` primitive, and a sandbox backend (e2b / docker /
-aenv / aenv-go / cubesandbox / future kata …) only has to run that command inside a sandbox and return the
+aenv / aenv-go / cubesandbox / agentsandbox / future kata …) only has to run that command inside a sandbox and return the
 result. Swapping a backend is therefore just `--provider` — **the same stress profile runs the
 same load curve on any backend**.
 
 - `src/bench_core/` — the kernel: `run_benchmark` spine, stats / round-robin / task
   runners, `KernelConfig`. It never statically imports a backend SDK.
 - `src/env_provider/` — the contract (`EnvironmentProvider` ABC + `SandboxInstance`) and
-  the e2b / docker / aenv / aenv-go / cubesandbox / fake provider impls (opt-in submodules; the contract
+  the e2b / docker / aenv / aenv-go / cubesandbox / agentsandbox / fake provider impls (opt-in submodules; the contract
   itself stays SDK-free).
 - `config/common/` — backend-agnostic workflow configs. Each carries the backend blocks its
-  providers need (`e2b:` + `docker:` for browser/coding/document; `aenv:`/`aenv_go:`/`cubesandbox:` too for
+  providers need (`e2b:` + `docker:` for browser/coding/document; `aenv:`/`aenv_go:`/`cubesandbox:`/`agentsandbox:` too for
   replay); `--provider` selects which block is read.
 
 ---
@@ -101,6 +101,7 @@ The remaining backend SDKs are opt-in — install only the one you use (`fake` n
 ```bash
 pip install docker                    # --provider docker
 pip install -e ".[cubesandbox]"       # --provider cubesandbox
+pip install -e ".[agentsandbox]"     # --provider agentsandbox (needs a cluster with the agent-sandbox controller)
 ```
 
 **aenv-go** uses no SDK — same AENV server, resident Go worker client (protocol v2, line-
@@ -125,7 +126,7 @@ against the e2b SDK.
 ### 2.1 File structure
 
 Each YAML in `config/common/` is one workflow and carries the backend blocks its providers need
-(browser/coding/document: `e2b:` + `docker:`; replay: `e2b:` + `docker:` + `aenv:` + `cubesandbox:`):
+(browser/coding/document: `e2b:` + `docker:`; replay: `e2b:` + `docker:` + `aenv:` + `cubesandbox:` + `agentsandbox:`):
 
 ```yaml
 workflow_type: browser        # browser | coding | document | replay
@@ -192,7 +193,7 @@ in YAML**. Point `E2B_CONFIG` at another path to override.
 
 Readiness (waiting for a sandbox to be usable after creation) is a **workflow concern, not
 a backend knob** — driven by `src/env_provider/_ready.py` (`ReadyChecker`), with every manager
-(e2b / docker / aenv / cubesandbox) running the same logic:
+(e2b / docker / aenv / cubesandbox / agentsandbox) running the same logic:
 
 - browser → port scan for `18789` (openclaw-gateway) + `11436` (llama-server)
 - coding → `uname -a` returns non-empty
@@ -210,13 +211,13 @@ docker `Config.from_raw` never reads it.)
 ## 3. CLI
 
 ```text
-bench-core --config <yaml> --provider {fake,e2b,docker,aenv,cubesandbox} [mode/params]
+bench-core --config <yaml> --provider {fake,e2b,docker,aenv,cubesandbox,agentsandbox} [mode/params]
 ```
 
 | Flag | Description |
 |------|-------------|
 | `--config` | YAML config path |
-| `--provider` | `fake` (no SDK) / `e2b` / `docker` / `aenv` / `cubesandbox` |
+| `--provider` | `fake` (no SDK) / `e2b` / `docker` / `aenv` / `cubesandbox` / `agentsandbox` |
 | `-n, --total-count` | override sandbox count |
 | `--workflow-type` | `browser` / `coding` / `document` / `replay` |
 | `-bm, --benchmark-mode` | `fixed` / `round_robin` |
@@ -395,7 +396,7 @@ placeholders — build them first (with the language toolchain + project repo) b
 `workflow_type: replay` replays recorded SWE-bench agent trajectories (ordered shell +
 `str_replace_editor` actions, each with a per-step `delay_time`) verbatim through
 `provider.exec()`. The same profile runs on aenv / aenv-go (lifecycle pause/resume / ephemeral),
-cubesandbox, or e2b/docker (exec_only). `aenv-go` inherits all capabilities (lifecycle /
+cubesandbox, agentsandbox, or e2b/docker (exec_only). `aenv-go` inherits all capabilities (lifecycle /
 ephemeral / snapshot) from `aenv`, so `--provider aenv-go` switches the same replay to the
 Go-worker client. `config/common/replay.yaml` is the aenv lifecycle **1:1 (no-oversubscription) baseline**.
 
