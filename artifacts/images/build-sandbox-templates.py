@@ -17,7 +17,6 @@ Image naming:
 The arm64/x86 column is chosen from the running machine, mirroring
 download-images.sh. Pair with import-swb.sh when using --local-names.
 """
-
 import argparse
 import csv
 import json
@@ -41,6 +40,10 @@ spec:
       - name: sandbox
         image: {image}
         imagePullPolicy: IfNotPresent
+        # Keep-alive: the swb images' CMD is /bin/bash, which exits the moment
+        # the pod's non-TTY stdin hits EOF -> CrashLoop -> never Ready. The
+        # replay drives real work through exec, which spawns its own shells.
+        command: ["sleep", "infinity"]
         resources:
           requests:
             cpu: "2"
@@ -70,15 +73,11 @@ def docker_tag(src: str, dst: str) -> bool:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--namespace", default="default", help="namespace for the SandboxTemplates")
-    parser.add_argument(
-        "--out", default=str(ROOT / "artifacts/images/swb-templates.yaml"), help="output multi-document manifest path"
-    )
-    parser.add_argument(
-        "--local-names",
-        action="store_true",
-        help="reference locally retagged swb-<name>:latest images (and retag them) "
-        "instead of the original registry references",
-    )
+    parser.add_argument("--out", default=str(ROOT / "artifacts/images/swb-templates.yaml"),
+                        help="output multi-document manifest path")
+    parser.add_argument("--local-names", action="store_true",
+                        help="reference locally retagged swb-<name>:latest images (and retag them) "
+                             "instead of the original registry references")
     args = parser.parse_args()
 
     arch = detect_arch()
