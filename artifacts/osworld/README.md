@@ -56,9 +56,8 @@ bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenar
 # 2) Per-trajectory validation: replay.multiplier: 1, one trajectory per slot
 bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario osworld -n 18
 
-# 3) Oversubscription sweep (baseline 1:1 = 384 slots)
-oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.yaml \
-  --scenario osworld --running-concurrency 384
+# 3) Oversubscription sweep (N defaults to 384 from the base profile)
+oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.yaml --scenario osworld
 ```
 
 The profile is `config/common/replay-ephemeral.yaml`; `--scenario osworld` selects this dataset. Knobs to edit:
@@ -69,7 +68,7 @@ The profile is `config/common/replay-ephemeral.yaml`; `--scenario osworld` selec
 - `test.duration` — the window; it must cover one trajectory's recorded duration (342 steps per task).
 - `sandbox.total_count` — prefer `-n`: it is applied after config validation, so `-n 18` works with the shipped 384. If you edit `total_count` in the YAML, also set `replay.running_concurrency` ≤ it.
 
-For the sweep, copy `config/oversub/exec-ephemeral-1to3.yaml` and edit `scenario: osworld`, `running_concurrency: 384` (the same 1:1 baseline as every scenario — the 384 slots replay the 18-task pool repeatedly), `ratios` (k values), `multiplier` (M; use 1 for a clean per-slot pass), `test_duration`, and `provider`. The CLI equivalents are `--scenario osworld --running-concurrency 384 --ratios 1,2,3 --multiplier 1 --test-duration <sec>`.
+For the sweep, copy `config/oversub/exec-ephemeral-1to3.yaml` and edit `scenario: osworld`, `ratios` (k values), `multiplier` (M; use 1 for a clean per-slot pass), `test_duration`, and `provider`. Leave `running_concurrency` unset: it defaults to the base profile's 384, and those 384 slots replay the 18-task pool repeatedly. The CLI equivalents are `--scenario osworld --ratios 1,2,3 --multiplier 1 --test-duration <sec>`.
 
 Do not set `replay.trajectory_dir` or `replay.template_manifest`: an explicit pool bypasses the scenario, including its architecture selection.
 

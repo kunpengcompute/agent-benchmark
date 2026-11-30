@@ -67,7 +67,7 @@ The profile is `config/common/replay-ephemeral.yaml`. Knobs to edit:
 - `test.duration` — the window; it must cover one trajectory (shortest ~3.5 min, median ~20 min at scale 1.0).
 - `sandbox.total_count` — prefer `-n`: it is applied after config validation, so `-n 8` works with the shipped 384. If you edit `total_count` in the YAML, also set `replay.running_concurrency` ≤ it (exec_ephemeral ignores it, but validation still checks).
 
-For the sweep, copy `config/oversub/exec-ephemeral-1to3.yaml` and edit `ratios` (k values), `running_concurrency` (N, the ratio basis; the 1:1 baseline is 384), `multiplier` (M), `test_duration`, and `provider`; each also has a CLI override (`--ratios 1,2,3 --running-concurrency 384 --multiplier 2 --test-duration 3600`).
+For the sweep, copy `config/oversub/exec-ephemeral-1to3.yaml` and edit `ratios` (k values), `multiplier` (M), `test_duration`, and `provider`. `running_concurrency` (N) defaults to the base profile's 384 — leave it unset unless you want a different 1:1 baseline. The CLI overrides are `--ratios 1,2,3 --multiplier 2 --test-duration 3600` (add `--running-concurrency <N>` only to change the baseline).
 
 `-n` is mandatory for a short run: the profiles declare a 384-sandbox fleet by default. With the default `multiplier: 2`, each slot runs two trajectories, so `-n 14` covers about 14 distinct trajectories — use `multiplier: 1` for exact per-trajectory coverage. A window shorter than one trajectory keeps executing steps but reports `success = 0`: "not finished", not "did not start".
 
