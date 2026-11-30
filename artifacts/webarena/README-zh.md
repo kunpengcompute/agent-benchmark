@@ -60,7 +60,7 @@ REPLAY_TARGET_HOST=<站点IP> bench-core --provider aenv --config config/common/
 REPLAY_TARGET_HOST=<站点IP> oversub-bench --sweep-config config/oversub/webarena-exec-ephemeral-1to3.yaml
 ```
 
-标准的 1:1 超分基线是 **384 个沙箱**（1.5 TiB 主机 / 每沙箱 4 GiB）。`config/oversub/webarena-exec-ephemeral-1to3.yaml` 显式设置 `running_concurrency: 384`（base profile 的 96 只是直接运行时的默认值），因此 ratio k 时 `total_count = k × 384`，384 个槽位会重复回放 28 条任务池。
+标准的 1:1 超分基线是 **384 个沙箱**（1.5 TiB 主机 / 每沙箱 4 GiB）。`config/common/webarena-replay.yaml` 声明 `total_count: 384` / `running_concurrency: 384`，sweep 继承 N=384，因此 ratio k 时 `total_count = k × 384`，384 个槽位会重复回放 28 条任务池。
 
 `target_host` 必须是裸 IP 或主机名——不带端口、不带路径。默认 `multiplier: 2` 时每个槽位连跑两条轨迹，`-n 14` 实测只覆盖 15/28；逐条验证请用 `multiplier: 1`。`site_preflight: true` 会在创建沙箱前探测 `:8023` / `:7770`；站点只在沙箱内可达、不在 AENV 主机上时设为 `false`。
 

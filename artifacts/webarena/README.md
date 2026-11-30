@@ -60,7 +60,7 @@ REPLAY_TARGET_HOST=<site-ip> bench-core --provider aenv --config config/common/w
 REPLAY_TARGET_HOST=<site-ip> oversub-bench --sweep-config config/oversub/webarena-exec-ephemeral-1to3.yaml
 ```
 
-The standard 1:1 oversubscription baseline is **384 sandboxes** (1.5 TiB host / 4 GiB per sandbox). `config/oversub/webarena-exec-ephemeral-1to3.yaml` sets `running_concurrency: 384` explicitly (the base profile's 96 is only the direct-run default), so `total_count = k × 384` for ratio k and the 384 slots replay the 28-task pool.
+The standard 1:1 oversubscription baseline is **384 sandboxes** (1.5 TiB host / 4 GiB per sandbox). `config/common/webarena-replay.yaml` declares `total_count: 384` / `running_concurrency: 384`, and the sweep inherits N=384, so `total_count = k × 384` for ratio k and the 384 slots replay the 28-task pool.
 
 `target_host` must be a bare IP or hostname — no port, no path. With the default `multiplier: 2`, each slot runs two trajectories, so `-n 14` covers only about 15 of 28; use `multiplier: 1` for full per-trajectory coverage. `site_preflight: true` probes `:8023` and `:7770` before creating any sandbox; set it to `false` when the sites are reachable from inside sandboxes but not from the AENV host.
 

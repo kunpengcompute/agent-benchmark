@@ -4,15 +4,12 @@
 #   oversub-bench --sweep-config config/oversub/webarena-exec-ephemeral-1to3.yaml
 #
 # Prereqs: browser-webarena template ready + webArena sites reachable
-# (GitLab :8023 / Magento :7770). Sandbox slots are 2 cpu / 4 GiB; the standard
-# 1:1 baseline is N=384 slots (1.5 TiB / 4 GiB) -> total_count = k*384 per trial.
+# (GitLab :8023 / Magento :7770). Sandbox slots are 2 cpu / 4 GiB; the 1:1
+# baseline is N=384 slots (1.5 TiB / 4 GiB), inherited from the base profile
+# -> total_count = k*384 per trial.
 base_config: config/common/webarena-replay.yaml
 
 provider: aenv
-
-# Explicit: the base profile declares 96 for direct runs; the sweep uses the
-# standard 384-slot 1:1 baseline.
-running_concurrency: 384
 
 ratios: [1, 2, 3]
 modes: [exec_ephemeral]
