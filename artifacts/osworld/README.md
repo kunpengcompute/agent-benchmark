@@ -1,0 +1,63 @@
+# OSWorld scenario (E2E Bench)
+
+[中文版](README-zh.md)
+
+Full-trajectory replay of 18 OSWorld desktop-GUI tasks. Part of [E2E Bench](../../docs/guide/e2e-bench.md); this page is the concrete runbook.
+
+## 1. Workload
+
+| Item | Value |
+|---|---|
+| Trajectories | 18 per architecture (`traces/replays-arm`, `traces/replays-x86`) |
+| Steps | 342 per trajectory |
+| Template | `osworld` (shared by all 18) |
+| Images | `osworld-official-arm64` / `osworld-official-amd64` |
+| Success | `exit_code == 0 and not timed_out` |
+
+The ARM and x86 sets are the same 18 tasks. Only 23 mouse coordinates across 6 trajectories differ, adapting to the layout differences between the two base images (font set and desktop configuration).
+
+## 2. Dataset files
+
+```text
+traces/
+├── dataset.yaml       # glob + trajectory_dirs: {arm64: replays-arm, x86: replays-x86}
+├── image-map.json     # all 18 trajectories -> osworld
+├── replays-arm/       # ARM64 trajectories
+└── replays-x86/       # x86_64 trajectories
+```
+
+`--scenario osworld` picks the pool for the host running bench-core (`platform.machine()`), not the sandbox backend's architecture.
+
+## 3. Images and templates
+
+```bash
+bash artifacts/osworld/images/download-images.sh   # pull the image for this host's arch
+python artifacts/osworld/images/build-template.py  # inspect -> tag -> push -> aenv pull --name osworld
+```
+
+`build-template.py` defaults to `--registry 127.0.0.1:5000` (must be reachable by AENV), `--name osworld`, `--cpu 2`, `--memory 4096`, `--timeout 1800`. `--arch` selects the target architecture; `--list` and `--dry-run` only print. A template already `ready` is reused.
+
+## 4. Config
+
+The shared reuse profile, with the scenario on the command line:
+
+```bash
+config/common/replay-ephemeral.yaml + --scenario osworld
+```
+
+Do **not** set `replay.trajectory_dir` or `replay.template_manifest` in the config: an explicit pool bypasses the scenario, including its architecture selection.
+
+## 5. Run
+
+```bash
+bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario osworld -n 18
+```
+
+For per-task coverage use `replay.multiplier: 1`; the profile defaults to 2, so `-n 18` runs 36 trajectory executions.
+
+## 6. Verification and gotchas
+
+- Expected: 18 tasks × 342 steps reach `success` once the window covers the recorded duration.
+- The template must be named `osworld`, matching `image-map.json`.
+- The architecture pool is chosen at load time; a host whose `platform.machine()` has no pool raises instead of silently replaying 0 steps.
+- The build script pushes through a local registry, so AENV must be able to reach `--registry`.

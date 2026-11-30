@@ -1,0 +1,71 @@
+# SWE-bench scenario (E2E Bench)
+
+[中文版](README-zh.md)
+
+Full-trajectory replay of 55 SWE-bench coding-agent tasks. Part of [E2E Bench](../../docs/guide/e2e-bench.md); this page is the concrete runbook.
+
+## 1. Workload
+
+| Item | Value |
+|---|---|
+| Trajectories | 55 (`traces/replays/*.replay.json`) |
+| Templates | one per trajectory: `swb-<repo>-<issue>` |
+| Images | `images/manifest.csv`, one ARM64 and one x86_64 image per trajectory |
+| Success | `exit_code == 0 and not timed_out` |
+| Think time | per-step `delay_time`; `delay_scale: 1.0` plays it in real time |
+
+The bundled 55 are real tasks; the shortest needs about 3.5 minutes and the median about 20 minutes at `delay_scale: 1.0`.
+
+## 2. Dataset files
+
+```text
+traces/
+├── dataset.yaml       # glob: *.replay.json
+├── image-map.json     # replay file -> template name (authoritative run set)
+└── replays/           # the 55 *.replay.json trajectories
+```
+
+## 3. Images and templates
+
+On the AENV host, from the repo root, with Docker and the `aenv` CLI configured (`aenv auth` done) and a writable registry reachable by AENV:
+
+```bash
+bash artifacts/swe-bench/images/download-images.sh              # pull the 55 images for this host's arch
+python artifacts/swe-bench/images/build_template.py --dry-run   # preview the commands
+python artifacts/swe-bench/images/build_template.py             # inspect arch -> tag -> push -> aenv pull, 55 templates
+```
+
+`build_template.py` checks each local image's architecture against `manifest.csv` / `image-map.json`. Useful flags: `--template <name>` (repeatable), `--registry` (push prefix, default `127.0.0.1:5000/swerebench`), `--arch`, `--timeout` (default 1800), `--list`, `--dry-run`. Ready templates are reused, not rebuilt.
+
+## 4. Configs
+
+All three profiles share the same dataset (`scenario: swe-bench`, the default):
+
+| Config | `replay.mode` | Use |
+|---|---|---|
+| `config/common/replay-ephemeral.yaml` | `exec_ephemeral` | ephemeral create → exec → kill per round; daily throughput / oversubscription default |
+| `config/common/replay-exec-only.yaml` | `exec_only` | long-lived sandboxes, exec only; pure replay cost baseline |
+| `config/common/replay.yaml` | `lifecycle` | long-lived sandboxes with pause / resume; 1:1 baseline |
+
+## 5. Run
+
+```bash
+# Connectivity / small run: 8 slots, 10-minute window
+bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8 --test-duration 600
+
+# Per-trajectory validation: set replay.multiplier: 1, then one trajectory per slot
+bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 55
+
+# Oversubscription sweep
+oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.yaml
+```
+
+`-n` is mandatory for a short run: the profiles declare a 384-sandbox fleet by default. With the default `multiplier: 2`, each slot runs two trajectories, so `-n 14` covers about 14 distinct trajectories — use `multiplier: 1` for exact per-trajectory coverage. A window shorter than one trajectory keeps executing steps but reports `success = 0`: "not finished", not "did not start".
+
+## 6. Verification and gotchas
+
+- Expected: every trajectory reaches `success` once the window covers its recorded duration.
+- Templates must be the 55 `swb-*` names from `image-map.json`; the manifest is authoritative and trajectories outside it are skipped.
+- An explicit `replay.trajectory_dir` bypasses the scenario. After the per-scenario layout move, a hard-coded `artifacts/traces/swe-bench/...` path is empty and warns — drop it and use `--scenario swe-bench`.
+- Each image must contain the task's `/testbed` workspace; the bundled manifest already satisfies this.
+- For a connectivity-only check, temporarily set `replay.delay_scale: 0.02` and restore `1.0` before collecting real numbers.

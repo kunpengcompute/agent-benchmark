@@ -1,98 +1,73 @@
-﻿# webArena 轨迹回放数据集(scenario: webarena)
+﻿# WebArena 场景（E2E Bench）
 
-28 条 webArena 浏览器 Agent 轨迹,逐步真实执行(模拟 agent 工具调用负载),
-覆盖一对真实站点:GitLab(:8023)+ Magento(:7770)。
+[English](README.md)
+
+回放 28 条 WebArena 浏览器 Agent 轨迹，逐步真实执行，覆盖一对真实站点：GitLab（:8023）+ Magento（:7770）。属于 [E2E Bench](../../docs/guide/e2e-bench-zh.md)；本页是该场景的完整 runbook。
+
+## 1. 负载与规模
 
 | 项 | 值 |
-| --- | --- |
-| 轨迹数 | 28(`replays/*.replay.json`) |
-| 总步数 | 410(每条轨迹开头已补 4 步登录) |
-| 模板 | `browser-webarena`(28 条轨迹共用) |
-| 站点 | 规范占位 `http://127.0.0.1:8023`(GitLab)、`http://127.0.0.1:7770`(Magento)；真实 host 回放时传入 |
-| 判定 | `success = (exit_code == 0 and not timed_out)` |
+|---|---|
+| 轨迹 | 28 条（`traces/replays/*.replay.json`） |
+| 步数 | 410（每条轨迹开头已补 4 步登录） |
+| 模板 | `browser-webarena`（28 条共用） |
+| 站点 | GitLab `:8023`、Magento `:7770` |
+| 判定 | `exit_code == 0 and not timed_out` |
 
-**no-op 步骤说明**(410 步中的 15 步,设计如此,非缺陷):
-- 11 个空 action 是轨迹**终止步**(agent 输出最终答案,不做浏览器操作;原始
-  `_history.json` 中 `is_done: true`、action 为空数组)。
-- 4 个 `#` 注释步是 agent 通过**元素坐标/index** 的交互(无语义选择器,无法转成
-  可复现的 agent-browser 命令),保留为注释描述;回放时是 bash 注释 no-op。
-两者 exit_code=0 计成功,是轨迹数据形态的一部分。
+410 步里有 15 步是设计好的 no-op：11 个是轨迹终止步（Agent 输出最终答案、action 为空，源 `_history.json` 中 `is_done: true`），4 个是通过元素坐标 / index 的交互（没有语义选择器，无法转成可复现的 agent-browser 命令，保留为 bash 注释）。两者 exit_code=0 计成功，是轨迹数据形态的一部分。
 
-## 快速开始
+## 2. 数据集文件
+
+```text
+traces/
+├── dataset.yaml       # glob: *.replay.json
+├── image-map.json     # 28 条轨迹统一映射到 browser-webarena
+└── replays/           # 28 条 *.replay.json 轨迹
+```
+
+轨迹里站点记为占位 `http://127.0.0.1:8023`、`http://127.0.0.1:7770`。加载时只替换 host（取 `replay.target_host`），端口和路径保持录制值。
+
+## 3. 镜像与模板
 
 ```bash
-# 1) 启动站点容器(镜像已推送公仓)
+# 1) 启动站点容器（镜像已推送公仓）
 docker run -d --name webarena-gitlab -p 8023:8023 -e SITE_HOST=<站点IP> \
   swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-gitlab:latest
 docker run -d --name webarena-verified-shopping -p 7770:80 -e SITE_HOST=<站点IP> \
   swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-verified-shopping:latest
 
-# 2) 构建浏览器模板（x86 主机把 tag 换成 :x86_64）
-aenv pull swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-browser:arm64 \
-  --name browser-webarena --cpu 2 --memory 4096 --timeout 1800
+# 2) 拉取并构建浏览器模板（双架构：x86_64 / arm64）
+bash artifacts/webarena/images/download-images.sh
+python artifacts/webarena/images/build-template.py
+```
 
-# 3) 回放(8 沙箱)
+`build-template.py` 默认 `--name browser-webarena`、`--cpu 2`、`--memory 4096`、`--timeout 1800`；用 `--image` 换镜像。镜像内置 agent-browser 0.43.0 和加固 shim：CDP 冷启动重试、SPA 元素重试、`ERR_ABORTED` 重试、exit code 归一化（0.43.0 成功返回 2）、`AGENT_BROWSER_PROFILE` 会话持久化。站点镜像只有 arm64；x86 主机把站点部署到 arm 机器，再用 `REPLAY_TARGET_HOST` 指过去。
+
+## 4. 配置
+
+`config/common/webarena-replay.yaml` 设置 `replay.scenario: webarena`、`template: browser-webarena`、`mode: exec_ephemeral`、`multiplier: 2`、`target_host: null`、`site_preflight: true`。
+
+## 5. 跑法
+
+```bash
+# 连通性 / 小规模
 REPLAY_TARGET_HOST=<站点IP> bench-core --provider aenv --config config/common/webarena-replay.yaml -n 8
 
-# 4) 压测(1:1 / 1:2 / 1:3 超分)
+# 逐条验证：把 replay.multiplier 改成 1，再让 28 条各跑一次
+REPLAY_TARGET_HOST=<站点IP> bench-core --provider aenv --config config/common/webarena-replay.yaml -n 28
+
+# 超分扫描
 REPLAY_TARGET_HOST=<站点IP> oversub-bench --sweep-config config/oversub/webarena-exec-ephemeral-1to3.yaml
 ```
 
-## 站点容器说明
+`target_host` 必须是裸 IP 或主机名——不带端口、不带路径。默认 `multiplier: 2` 时每个槽位连跑两条轨迹，`-n 14` 实测只覆盖 15/28；逐条验证请用 `multiplier: 1`。`site_preflight: true` 会在创建沙箱前探测 `:8023` / `:7770`；站点只在沙箱内可达、不在 AENV 主机上时设为 `false`。
 
-镜像已推送至华为云 SWR 公仓,内置自动配置,无需手动修改:
+## 6. 验证与注意事项
 
-- **GitLab**: 启动时自动检测宿主机 IP 更新 `external_url`。`SITE_HOST` 环境变量可指定 IP(大网小网均支持),不设则用 docker 网关。
-- **Magento**: 启动时自动修正 DB `base_url` + 每 5 分钟 cron 自愈。`SITE_HOST` 同上。
-- **站点预检**: bench-core 启动前自动检测 `:8023` 和 `:7770` 可达性,不通则 fail-fast。
-
-## 浏览器模板说明
-
-镜像已推送至公仓,内置 agent-browser 0.43.0 + 加固 shim,客户直接 `aenv pull` 即可:
-- CDP 冷启动重试 / SPA 元素重试 / daemon 崩溃恢复 / ERR_ABORTED 重试
-- exit code 归一化(0.43.0 成功返回 exit=2,shim 归一化为 0)
-- `AGENT_BROWSER_PROFILE` 浏览器 session 持久化
-
-## 验证记录
-
-28 条轨迹 / 410 步 / 100% 通过率(14 路并行,delay_scale=1.0)。
-
-**覆盖说明**: multiplier M 下每个 slot 连跑 M 条轨迹,但 distinct 覆盖约为
-min(slot 数, 池大小)——`-n 14 × M=2` 实测只覆盖 15/28 条。逐条轨迹验证用
-`multiplier: 1` + `-n 28`;吞吐压测用 M=2。
-
-## 部署备注（x86 实测，2026-11）
-
-以下为 x86（<AENV_HOST>）上回放时的站点部署实测记录，供复现参考。
-
-### GitLab（:8023）
-
-- **启动脚本**: 容器内置 `auto-external-url.sh`，启动时根据 `SITE_HOST` 自动更新 `external_url`。
-- **启动耗时**: 30–60s（首次拉起较慢，后续 restart 较快）。
-- **登录凭据**: `root` / `password`（webarena 默认）。
-- **端口**: 8023。
-- **可忽略告警**: 启动日志可能出现 `file-max` / `too many open files` 类 warning，属容器内 ulimit 限制提示，不影响回放，可忽略。
-
-### Magento（:7770）
-
-- **启动脚本**: 容器内置 `wa_baseurl_fix.sh`（启动时修正 DB `base_url`）+ 每 5 分钟 cron 自愈。
-- **启动耗时**: 60–90s（MySQL 初始化 + Magento env 预热）。
-- **登录凭据**: customer 账号（webarena 默认 customer 凭据）。
-- **端口**: 7770。
-- **可忽略告警**: 启动日志可能出现 `env-ctrl` / `env` 相关 error，属 Magento 启动早期阶段噪声，cron 自愈后消失，可忽略。
-- **MySQL 重初始化**: 若 `base_url` 长期不生效或站点 500，删除容器 + 数据卷重新 `docker run` 即触发 MySQL 重新初始化；`wa_baseurl_fix.sh` 会在首启阶段重写 `base_url`。
-- **base_url 缓存**: 若 DB 中 `web/*/base_url` 已是正确值但首页仍 302 跳旧 IP，是 Magento 页面缓存未刷新：`docker exec <容器> rm -rf /var/www/magento2/var/cache`。
-
-## 部署备注（同机部署）
-
-一般压测将站点与 AENV 分两台机器部署。若同机部署，注意以下三点（均为实测）：
-
-- **AgentENV 宿主 IP egress 黑名单**: AgentENV 默认禁止沙箱访问宿主 IP（防止沙箱
-  回打宿主服务）。站点与 AENV 同机时需放行站点端口：
-  `iptables -I INPUT -s 10.11.0.0/16 -i aenv-+ -p tcp -m multiport --dports 8023,7770 -j ACCEPT`
-  （`veth-+` 接口同理）。分机部署无需此项。
-- **客户端系统代理**: 客户端机器带系统 HTTP 代理（如本机 127.0.0.1:7890）时，
-  e2b SDK 的 API 流量需 `NO_PROXY=<aenv-host>`；站点预检已内置直连探测，不走代理。
-- **镜像内 shim 行尾**: 仓库检出在 Windows（autocrlf）时，烧 shim 进镜像务必用
-  `git cat-file blob` 提取的 LF 版本——CRLF 的 shebang（`bash\r`）会让每步 rc=127。
-
+- 参考结果：28 条 / 410 步，14 路并行、`delay_scale: 1.0` 下 100% 通过。
+- 站点启动耗时：GitLab 30–60 s，Magento 60–90 s。GitLab 登录 `root` / `password`；启动日志里的 `file-max` / `env-ctrl` 告警属启动噪声。
+- 同机部署：AENV 默认禁止沙箱回打宿主 IP，需要放行站点端口：
+  `iptables -I INPUT -s 10.11.0.0/16 -i aenv-+ -p tcp -m multiport --dports 8023,7770 -j ACCEPT`（`veth-+` 同理）。分机部署不需要。
+- 客户端带系统 HTTP 代理时，e2b SDK 的 API 流量需要 `NO_PROXY=<aenv-host>`；站点预检是直连探测。
+- Magento 启动时自动修正 DB `base_url`，每 5 分钟 cron 自愈。首页仍 302 跳旧 IP 时，清 `/var/www/magento2/var/cache`。
+- 在 Windows 检出上把 shim 烧进镜像时用 LF 版本（`git cat-file blob`）；CRLF 的 shebang 会让每步返回 127。
