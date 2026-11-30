@@ -67,6 +67,8 @@ oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.
 - `test.duration` —— 时间窗，必须覆盖一条轨迹的录制时长（scale 1.0 下最短约 3.5 分钟、中位约 20 分钟）。
 - `sandbox.total_count` —— 优先用 `-n`：它在配置校验之后生效，所以出厂 384 也能 `-n 8`。如果直接改 YAML 的 `total_count`，要同时把 `replay.running_concurrency` 降到 ≤ 它（exec_ephemeral 不用它，但校验仍会检查）。
 
+标准的 1:1 超分基线是 **384 个沙箱**（1.5 TiB 主机 / 每沙箱 4 GiB），即 ratio k 时 `total_count = k × 384`。sweep 从 base profile 继承 N=384，不需要加 `--running-concurrency`。
+
 扫描配置复制 `config/oversub/exec-ephemeral-1to3.yaml`，改 `ratios`（k 值）、`multiplier`（M）、`test_duration`、`provider`。`running_concurrency`（N）默认取 base profile 的 384——不改基线就不用写。CLI 覆盖是 `--ratios 1,2,3 --multiplier 2 --test-duration 3600`（只有要改基线时才加 `--running-concurrency <N>`）。
 
 短跑必须加 `-n`：这些 profile 默认声明 384 个沙箱。默认 `multiplier: 2` 时每个槽位连跑两条轨迹，`-n 14` 的 distinct 覆盖约 14 条；逐条验证请用 `multiplier: 1`。窗口短于一条轨迹时会继续执行步骤，但 `success = 0`——是「没跑完」，不是「没跑起来」。
