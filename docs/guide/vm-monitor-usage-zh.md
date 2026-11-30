@@ -13,7 +13,7 @@
 sudo -i
 
 # 安装（注册 vm-monitor 命令行 + 拉取核心依赖）
-python -m pip install -e .
+pip install -e .
 ```
 
 `vm_monitor` 本身依赖 `psutil`、`pandas`、`openpyxl`、`PyYAML`、`python-dotenv`（在 `pyproject.toml` 中声明）。外部采集工具（devkit、ksys 等）**不是** pip 包——它们是厂商/内核工具，需自行安装并通过 `.env` 指定路径。

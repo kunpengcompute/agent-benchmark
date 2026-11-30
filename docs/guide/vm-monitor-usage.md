@@ -13,7 +13,7 @@
 sudo -i
 
 # install (registers the vm-monitor console script + pulls core deps)
-python -m pip install -e .
+pip install -e .
 ```
 
 `vm_monitor` itself needs `psutil`, `pandas`, `openpyxl`, `PyYAML`, `python-dotenv` (declared in `pyproject.toml`). The external collection tools (devkit, ksys, …) are **not** pip packages — they are vendor/kernel tools you install separately and point at via `.env`.
