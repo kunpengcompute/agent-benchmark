@@ -3,7 +3,7 @@
 set -euo pipefail
 
 if (($#)); then
-    echo 'Usage: bash artifacts/images/osworld/download-images.sh (architecture is detected automatically)' >&2
+    echo 'Usage: bash artifacts/osworld/images/download-images.sh (architecture is detected automatically)' >&2
     exit 2
 fi
 

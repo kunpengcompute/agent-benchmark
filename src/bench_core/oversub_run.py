@@ -128,7 +128,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--scenario",
         default=None,
-        help="replay dataset scenario under artifacts/traces/ (default: the base "
+        help="replay dataset scenario under artifacts/<scenario>/traces/ (default: the base "
         "config's replay.scenario, else swe-bench); written into every trial's "
         "replay.scenario so the pool resolves from the trial config alone and "
         "the dataset is recorded in the trial's artifacts.",

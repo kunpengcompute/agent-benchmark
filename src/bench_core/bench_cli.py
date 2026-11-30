@@ -42,7 +42,7 @@ def load_config(
     ``config_cls`` view; setting it on the built config later would leave the
     typed view bound to the YAML's workflow (RFC 0002 P2-1).
 
-    ``scenario`` selects the replay dataset under ``artifacts/traces/``; the
+    ``scenario`` selects the replay dataset under ``artifacts/<scenario>/traces/``; the
     trajectory pool + template map are derived from it when the YAML omits them
     (see :func:`_apply_scenario_override`). Precedence: the CLI ``--scenario``
     flag, else the ``replay.scenario`` YAML key, else ``swe-bench``.
@@ -68,7 +68,7 @@ def load_config(
                 logger.warning(
                     f"replay scenario {resolved!r} ignored: the config sets replay.trajectory_dir "
                     "explicitly (an explicit pool wins over the scenario). Remove that key to use "
-                    f"the artifacts/traces/{resolved}/ dataset."
+                    f"the artifacts/{resolved}/traces/ dataset."
                 )
         _apply_scenario_override(raw, resolved, explicit=explicit)
     return KernelConfig.from_raw(raw), raw
@@ -92,15 +92,21 @@ def _resolve_scenario(raw: dict[str, Any], cli_scenario: str | None) -> tuple[st
     return "swe-bench", False
 
 
-# artifacts/traces/ ships with the checkout. Anchor it to the repo root (this
-# file lives in src/bench_core/) so the dataset resolves identically from any
-# working directory; a pip-installed package carries no traces, and there the
-# explicit replay.trajectory_dir is the supported path.
-TRACES_ROOT = Path(__file__).resolve().parents[2] / "artifacts" / "traces"
+# artifacts/ ships with the checkout, one directory per scenario
+# (``artifacts/<scenario>/{traces,images,README.md}``). Anchor it to the repo
+# root (this file lives in src/bench_core/) so the dataset resolves identically
+# from any working directory; a pip-installed package carries no traces, and
+# there the explicit replay.trajectory_dir is the supported path.
+SCENARIOS_ROOT = Path(__file__).resolve().parents[2] / "artifacts"
 
 # A scenario names a dataset directory, nothing else: no separators, no ``..``,
 # no absolute paths (build_template.py applies the same rule to image tags).
 _SCENARIO_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _scenario_traces_dir(scenario: str) -> Path:
+    """The replay dataset directory of one scenario: ``artifacts/<scenario>/traces/``."""
+    return SCENARIOS_ROOT / scenario / "traces"
 
 
 def _dataset_metadata(scenario_dir: Path) -> dict[str, Any]:
@@ -115,7 +121,7 @@ def _dataset_metadata(scenario_dir: Path) -> dict[str, Any]:
 
 
 def _dataset_glob(scenario_dir: Path) -> str:
-    """``glob`` from ``artifacts/traces/<scenario>/dataset.yaml``; fallback default."""
+    """``glob`` from ``artifacts/<scenario>/traces/dataset.yaml``; fallback default."""
     default = "*.replay.json"
     dataset_glob = _dataset_metadata(scenario_dir).get("glob")
     return dataset_glob if isinstance(dataset_glob, str) and dataset_glob else default
@@ -146,11 +152,16 @@ def _scenario_dataset_problem(scenario: str) -> str | None:
     (with the available scenarios) beats a later ``not readable at ...`` from
     ``load_pool`` or -- worse -- a silently empty pool that replays 0 steps.
     """
-    scenario_dir = TRACES_ROOT / scenario
+    scenario_dir = _scenario_traces_dir(scenario)
     if not scenario_dir.is_dir():
-        available = sorted(p.name for p in TRACES_ROOT.iterdir() if p.is_dir()) if TRACES_ROOT.is_dir() else []
+        available = (
+            sorted(p.name for p in SCENARIOS_ROOT.iterdir() if _scenario_traces_dir(p.name).is_dir())
+            if SCENARIOS_ROOT.is_dir()
+            else []
+        )
         return (
-            f"replay scenario {scenario!r} has no dataset directory under {TRACES_ROOT}/; "
+            f"replay scenario {scenario!r} has no dataset directory under "
+            f"{SCENARIOS_ROOT.as_posix()}/<scenario>/traces/; "
             f"available: {available}. Omit --scenario (default swe-bench) or set "
             "replay.trajectory_dir in the config to override."
         )
@@ -172,7 +183,7 @@ def _scenario_dataset_problem(scenario: str) -> str | None:
 def _apply_scenario_override(raw: dict[str, Any], scenario: str, *, explicit: bool) -> None:
     """Point the replay trajectory pool + template map at a dataset scenario.
 
-    ``artifacts/traces/<scenario>/`` owns the trajectory pool (``replays/`` by default), the
+    ``artifacts/<scenario>/traces/`` owns the trajectory pool (``replays/`` by default), the
     authoritative trajectory->template map (``image-map.json``) and the dataset
     metadata (``dataset.yaml``, ``glob:``, optional ``trajectory_dirs:`` by architecture).
     An explicit ``replay.trajectory_dir``
@@ -192,19 +203,21 @@ def _apply_scenario_override(raw: dict[str, Any], scenario: str, *, explicit: bo
         raw["replay"] = replay
     if "trajectory_dir" in replay:
         # An explicit pool bypasses the scenario, but a renamed/mistyped dir
-        # (e.g. a config still pinned to the pre-scenario artifacts/traces/replays)
+        # (e.g. a config still pinned to the pre-move artifacts/traces/<scenario>)
         # silently replays 0 steps -- surface it without overriding the choice.
         pool = Path(str(replay["trajectory_dir"]))
         if not pool.is_dir():
             logger.warning(
                 f"replay.trajectory_dir {str(pool)!r} is not a directory; the pool will be empty "
-                "(0 steps replayed). Point it at an existing pool, or drop the key to use a scenario."
+                "(0 steps replayed). Point it at an existing pool, or drop the key to use a scenario. "
+                "If it predates the per-scenario layout, use --scenario <name> "
+                "(the pool now lives under artifacts/<name>/traces/)."
             )
         return
     if not _SCENARIO_NAME.match(scenario):
         raise ValueError(
             f"replay scenario {scenario!r} must match {_SCENARIO_NAME.pattern} "
-            "(it names a directory under artifacts/traces/, so no path separators)"
+            "(it names a directory under artifacts/, so no path separators)"
         )
     problem = _scenario_dataset_problem(scenario)
     if problem is not None:
@@ -216,7 +229,7 @@ def _apply_scenario_override(raw: dict[str, Any], scenario: str, *, explicit: bo
         # asked for a dataset.
         logger.warning(f"{problem} -- continuing without a scenario dataset (every sandbox replays 0 steps)")
         return
-    scenario_dir = TRACES_ROOT / scenario
+    scenario_dir = _scenario_traces_dir(scenario)
     replay.setdefault("trajectory_dir", _dataset_trajectory_dir(scenario_dir).as_posix())
     replay.setdefault("template_manifest", (scenario_dir / "image-map.json").as_posix())
     replay.setdefault("trajectory_glob", _dataset_glob(scenario_dir))
@@ -246,7 +259,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--workflow-type", choices=["browser", "coding", "document", "replay"])
     parser.add_argument(
         "--scenario",
-        help="replay dataset scenario under artifacts/traces/ (default swe-bench; "
+        help="replay dataset scenario under artifacts/<scenario>/traces/ (default swe-bench; "
         "alternatively set replay.scenario: in the config -- the CLI alone wins). "
         "Resolves replay.trajectory_dir / template_manifest / trajectory_glob when "
         "the YAML omits them (explicit replay.trajectory_dir wins over --scenario).",

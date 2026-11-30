@@ -77,7 +77,7 @@ def build(case, arch, cpu, memory, timeout, dry_run):
             except subprocess.CalledProcessError as error:
                 raise ValueError(
                     f"Cannot inspect local image {case['remote']}; check Docker "
-                    "and run bash artifacts/images/osworld/download-images.sh first "
+                    "and run bash artifacts/osworld/images/download-images.sh first "
                     "if the image is missing") from error
             if actual != ARCHES[arch]:
                 raise ValueError(f"{case['remote']}: expected {ARCHES[arch]}, got {actual}")

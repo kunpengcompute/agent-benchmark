@@ -125,7 +125,7 @@ def write_run_summary(
         "schema_version": SCHEMA_VERSION,
         "workflow_type": config.workflow_type,
         "replay_mode": rcfg.replay_mode,
-        # The data axis: which artifacts/traces/<scenario>/ dataset this run
+        # The data axis: which artifacts/<scenario>/traces/ dataset this run
         # measured (None = explicit trajectory_dir). Consumers that join runs
         # (compare_sweeps, --reuse) must not treat two datasets as one series.
         "scenario": rcfg.replay_scenario,
