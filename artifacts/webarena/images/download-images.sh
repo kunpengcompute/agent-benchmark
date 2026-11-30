@@ -18,20 +18,13 @@ echo "== Verifying browser image =="
 docker run --rm "$BROWSER" /usr/local/node24/bin/agent-browser --version
 docker run --rm "$BROWSER" bash -c 'if [ -n "$AGENT_BROWSER_PROFILE" ]; then echo "AGENT_BROWSER_PROFILE=$AGENT_BROWSER_PROFILE"; else echo "note: AGENT_BROWSER_PROFILE not set (agent-browser uses its default profile dir)"; fi'
 
-# Site images are arm-only. On an x86 host the site pair deploys on an arm
-# machine (the usual two-machine split); pull it here only on arm.
-if [ "$BROWSER_TAG" = "arm64" ]; then
-  echo "== Pulling webArena site images (arm-only) =="
-  docker pull ${REGISTRY}/webarena-gitlab:latest
-  docker pull ${REGISTRY}/webarena-verified-shopping:latest
-else
-  echo "== Skipping site images: webarena-gitlab / webarena-verified-shopping are arm-only =="
-  echo "   Deploy the site pair on an arm host and point REPLAY_TARGET_HOST at it."
-fi
+# Site images are dual-arch manifests on :latest -- docker pull resolves the
+# host architecture automatically, so the site pair deploys on any host.
+echo "== Pulling webArena site images =="
+docker pull ${REGISTRY}/webarena-gitlab:latest
+docker pull ${REGISTRY}/webarena-verified-shopping:latest
 
 echo "== Done. =="
 echo "  Browser template: aenv pull ${BROWSER} --name browser-webarena --cpu 2 --memory 4096"
-if [ "$BROWSER_TAG" = "arm64" ]; then
-  echo "  GitLab: docker run -d -p 8023:8023 -e SITE_HOST=<IP> ${REGISTRY}/webarena-gitlab:latest"
-  echo "  Magento: docker run -d -p 7770:80 -e SITE_HOST=<IP> ${REGISTRY}/webarena-verified-shopping:latest"
-fi
+echo "  GitLab: docker run -d -p 8023:8023 -e SITE_HOST=<IP> ${REGISTRY}/webarena-gitlab:latest"
+echo "  Magento: docker run -d -p 7770:80 -e SITE_HOST=<IP> ${REGISTRY}/webarena-verified-shopping:latest"

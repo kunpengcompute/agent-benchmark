@@ -41,7 +41,7 @@ bash artifacts/webarena/images/download-images.sh
 python artifacts/webarena/images/build-template.py
 ```
 
-`build-template.py` 默认 `--name browser-webarena`、`--cpu 2`、`--memory 4096`、`--timeout 1800`；用 `--image` 换镜像。镜像内置 agent-browser 0.43.0 和加固 shim：CDP 冷启动重试、SPA 元素重试、`ERR_ABORTED` 重试、exit code 归一化（0.43.0 成功返回 2）、`AGENT_BROWSER_PROFILE` 会话持久化。站点镜像只有 arm64；x86 主机把站点部署到 arm 机器，再用 `REPLAY_TARGET_HOST` 指过去。
+`build-template.py` 默认 `--name browser-webarena`、`--cpu 2`、`--memory 4096`、`--timeout 1800`；用 `--image` 换镜像。镜像内置 agent-browser 0.43.0 和加固 shim：CDP 冷启动重试、SPA 元素重试、`ERR_ABORTED` 重试、exit code 归一化（0.43.0 成功返回 2）、`AGENT_BROWSER_PROFILE` 会话持久化。站点镜像是双架构 manifest（`:latest` 在 x86_64 / arm64 上都能直接拉起）；分机部署时用 `REPLAY_TARGET_HOST` 指向站点机器。
 
 ## 4. 配置
 

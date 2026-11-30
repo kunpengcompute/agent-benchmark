@@ -41,7 +41,7 @@ bash artifacts/webarena/images/download-images.sh
 python artifacts/webarena/images/build-template.py
 ```
 
-`build-template.py` defaults to `--name browser-webarena`, `--cpu 2`, `--memory 4096`, `--timeout 1800`; override the image with `--image`. The image ships agent-browser 0.43.0 plus a hardening shim: CDP cold-start retry, SPA element retry, `ERR_ABORTED` retry, exit-code normalization (0.43.0 returns 2 on success), and `AGENT_BROWSER_PROFILE` session persistence. The site images are arm-only; on an x86 host deploy them on an arm machine and point `REPLAY_TARGET_HOST` at it.
+`build-template.py` defaults to `--name browser-webarena`, `--cpu 2`, `--memory 4096`, `--timeout 1800`; override the image with `--image`. The image ships agent-browser 0.43.0 plus a hardening shim: CDP cold-start retry, SPA element retry, `ERR_ABORTED` retry, exit-code normalization (0.43.0 returns 2 on success), and `AGENT_BROWSER_PROFILE` session persistence. The site images are dual-arch manifests (`:latest` pulls and runs on both x86_64 and arm64); for a split deployment point `REPLAY_TARGET_HOST` at the site machine.
 
 ## 4. Config
 
