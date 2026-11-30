@@ -976,23 +976,15 @@ record loop) is always on; only the auxiliary resource collectors toggle.
 | `--no-hugepage` | `collect_hugepage_stats` | Hugepage rows (Summary) |
 | `--no-numa-cpu` | `collect_numa_cpu` | NUMA_Overview CPU% |
 | `--no-host-stats` | `collect_host_stats` | Summary `Host Avg/Peak Memory` rows are omitted; `Host Avg/Peak CPU` survive when `host_cpu_raw.csv` exists. CPU/memory series drop from `host_resources.svg` and `cpu.svg`; the files are still written while detail/pressure history exists. Host resources CPU/mem columns remain (raw-CSV-derived). |
-|  |  |  + the Host resources PSI columns and the  charts are omitted (derived from ); hosts without  warn once and skip |
 | `--no-swap` | `collect_swap_stats` | `swap.svg`; swap rows in the `resource_report.xlsx` Summary are **omitted**, not zeroed. Host resources `swap_*` columns remain (derived from the always-dumped `host_mem_raw.csv` / `host_vmstat_raw.csv`). |
-|  |  |  + the Host resources PSI columns and the  charts are omitted (derived from ); hosts without  warn once and skip |
 | `--no-host-mem-detail` | `collect_host_mem_detail` | Summary `Dirty Avg`/`Dirty Peak`/`Writeback Peak` become 0 and the dirty/writeback series drop from `host_resources.svg`; Host resources cached/buffers/dirty/writeback columns remain (raw-CSV-derived). |
-|  |  |  + the Host resources PSI columns and the  charts are omitted (derived from ); hosts without  warn once and skip |
 | `--no-pressure` | `collect_host_pressure` | `host_pressure.svg`; Summary `Page Scan Peak`/`Page Reclaim Peak`/`File Refault Peak` become 0. Host resources pressure columns remain (raw-CSV-derived). |
-|  |  |  + the Host resources PSI columns and the  charts are omitted (derived from ); hosts without  warn once and skip |
+| `--no-psi` | `collect_psi` | `psi.svg` + the Host resources PSI columns and the `PSI stall` charts are omitted (derived from `host_psi_raw.csv`); hosts without `/proc/pressure` warn once and skip |
 | `--no-numa-memory` | `get_numa_nodes_memory` | `numa_mem_raw.csv` + Host resources NUMA memory columns; the memory series drop from `numa.svg` (the file is still written while NUMA CPU history exists). |
-|  |  |  + the Host resources PSI columns and the  charts are omitted (derived from ); hosts without  warn once and skip |
 | `--no-vm-total` | `collect_vm_total_memory` | `vm_total.svg` (and summary.csv `VM Total Memory` rows). `vm_mem_gb` in Host resources remains (derived from always-dumped `vm_cpu_raw.csv` `memory_mb`). |
-|  |  |  + the Host resources PSI columns and the  charts are omitted (derived from ); hosts without  warn once and skip |
 | `--no-disk` | `collect_disk_stats` | `disk_io_raw.csv` + Disk IO sheet + `disk_latency.svg`; `disk_io.svg` is still written (ublk Devices panel only) while `ublk_history` exists. |
-|  |  |  + the Host resources PSI columns and the  charts are omitted (derived from ); hosts without  warn once and skip |
 | `--no-ublk` | `collect_ublk_count` | `ublk_history` (Summary `ublk Devices Peak` and the ublk panel of `disk_io.svg`). `ublk_cpu_raw.csv` / `ublk_cores` are gated by `--no-ublk-daemon`, not this flag. |
-|  |  |  + the Host resources PSI columns and the  charts are omitted (derived from ); hosts without  warn once and skip |
 | `--no-ublk-daemon` | `collect_ublk_daemon` | `ublk_cpu_raw.csv`; Host resources `ublk_cores` renders blank (all-NaN column, ublk series dropped from `CPU cores (ublk + VM)`). |
-|  |  |  + the Host resources PSI columns and the  charts are omitted (derived from ); hosts without  warn once and skip |
 | `--no-hostproc` | `collect_host_procs` | `HostProc` sheet (in `host_resources.xlsx`) + `hostproc_cpu_raw.csv` |
 | `--no-pss` | skips the per-VM smaps_rollup walk (`_read_pss_rss_mb`) | `fc_pss_gb` column + Per-VM PSS block **omitted** (column disappears, not zeroed); the raw `vm_cpu_raw.csv` keeps an empty `pss_mb` column. RSS, when `--no-rss` is unset, falls back to a cheap `/proc/<pid>/status` VmRSS read, so `fc_rss_gb` is kept |
 | `--no-rss` | per-VM `rss_mb` key gate in `_read_heavy_vm_fields` (after the shared `_read_pss_rss_mb` open) | `fc_rss_gb` column **omitted** (disappears); PSS in the same smaps_rollup open is unaffected, so `fc_pss_gb` is kept |
