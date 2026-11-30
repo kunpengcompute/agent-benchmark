@@ -28,17 +28,19 @@ sweep 文件里只有**扫描**旋钮。凭据、后端地址、镜像都在它�
 (`base_config: config/common/replay-ephemeral.yaml`)里,先改那个文件。跳过这一步就是"扫描起来了
 但每个 trial 都 invalid"的常见原因。
 
-**前置:轨迹池。** base profile 已默认指向仓库自带的 55 条 ——
-`replay.trajectory_dir: artifacts/traces/replays` 与
-`replay.template_manifest: artifacts/traces/image-map.json`。换成自己的轨迹包时改这两个键;
-没有轨迹池时每个 trial 都回放 **0 个 step**、全部判 invalid(exec_ephemeral 还会先把机队建起来再空跑)。
+**前置:轨迹池。** base profile 已默认指向仓库自带的 55 条 —— `replay.scenario: swe-bench`
+(默认)解析到 `artifacts/swe-bench/traces/{replays,image-map.json}`。换成自己的轨迹包时改
+`replay.scenario` / sweep 的 `scenario:`,或显式写 `replay.trajectory_dir` /
+`replay.template_manifest`;场景机制见 [E2E Bench 指南](e2e-bench-zh.md)。WebArena 有现成的
+`config/oversub/webarena-exec-ephemeral-1to3.yaml`。没有轨迹池时每个 trial 都回放 **0 个 step**、
+全部判 invalid(exec_ephemeral 还会先把机队建起来再空跑)。
 文件格式见 [bench-core-usage-zh.md §8.3](bench-core-usage-zh.md#83-轨迹格式与-template_manifest)。
 
 **1 —— 安装**(aenv 走的 `e2b` 是核心依赖,没有独立的 aenv 包,`pip install -e .` 就够了):
 
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-python -m pip install -e .
+python3 -m venv venv && source venv/bin/activate
+pip install -e .
 ```
 
 **2 —— 让 base profile 指向你的 AENV 服务。** `config/common/replay-ephemeral.yaml` 的 `aenv:` 块:
@@ -125,6 +127,19 @@ oversub-bench --config config/common/replay.yaml --provider aenv --ratios 1,2,3 
 `--output-root`、`--reuse`、`--stop-on-failure`、`--dry-run`、`--no-vm-monitor`、`--auto-compare`、
 `--bench-core-bin`)。
 
+### 1.4 默认 provider 迁移(aenv → aenv-go)
+
+从本版本起内置默认 `provider` 是 `aenv-go`,随仓库分发的 `config/oversub/*.yaml` 也改为
+`aenv-go`。这是一次行为变更,需要留意:
+
+- **preflight**:驱动在第一个 trial 之前解析 Go worker(`aenv_go.go_client_bin` →
+  `AGENT_BENCHMARK_GO_BIN` → wheel 包内目录 → 仓库 `go-client/bin/`),缺失或不可执行时
+  **直接退出**并给出修复指引,不会把失败摊到每个 trial 的 create 上。
+- **构建**:`pip install -e .` 会自动构建 worker(见 [go-client README](../../go-client/README.md));
+  仅用 Docker/E2B 或离线 CI 可用 `AGENT_BENCHMARK_SKIP_GO_BUILD=1` 跳过构建。
+- **保持旧行为**:显式传 `--provider aenv`,或在 sweep-config 里写 `provider: aenv`。
+- `--dry-run` 只打印命令,不做二进制 preflight,可离线预览。
+
 ## 2. 写一个 sweep-config
 
 `config/oversub/template.yaml` 是带注释模板;`lifecycle-1to3.yaml` / `exec-ephemeral-1to3.yaml` /
@@ -134,7 +149,7 @@ oversub-bench --config config/common/replay.yaml --provider aenv --ratios 1,2,3 
 | 键 | 默认 | 含义 |
 |-----|------|------|
 | `base_config` | —(必填) | base replay 压力 profile;每 trial 深拷贝 |
-| `provider` | `aenv` | `{aenv, e2b, docker, cubesandbox, fake}` |
+| `provider` | `aenv-go` | `{aenv-go, aenv, e2b, docker, sandboxsched, cubesandbox, fake}`;需先构建 Go worker(见 [go-client README](../../go-client/README.md)),缺二进制时明确报错不回退 |
 | `running_concurrency` | base `replay.running_concurrency` | 基线 N;lifecycle 时每 trial 放大到 k×N(全量并发),exec mode 保持 N(ratio 基准) |
 | `ratios` | `1,2,3` | k 值(list 或 `"1,2,3"`);`total_count = k×N` |
 | `modes` | `exec_ephemeral,lifecycle` | 要扫的 replay mode(每条曲线;默认 exec_ephemeral 纯 COW 在前,lifecycle 其次);driver 自动套用默认时 WARNING |
@@ -152,6 +167,11 @@ oversub-bench --config config/common/replay.yaml --provider aenv --ratios 1,2,3 
 | `no_vm_monitor` | `false` | 透传 `--no-vm-monitor` 给 bench-core |
 | `bench_core_bin` | `[bench-core]` | kernel 子进程命令(测试指向 stub) |
 | `auto_compare` | `true` | sweep 结束后自动对本 sweep 目录跑单 series 的 `oversub-compare`,产物在 `<output_root>/comparison/`(分位数退化 + 同轨迹跨 ratio 表);`--no-auto-compare` 关闭 |
+
+> **`sandboxsched` 暂不支持 `lifecycle` 模式。** provider 会在内核启动时否决显式的
+> `replay.mode=lifecycle`(pause/resume 尚未在真实 OpenSandbox 服务上验证通过),
+> 所以 `--provider sandboxsched` 的 lifecycle trial 会快速失败——请用
+> `--modes exec_only,exec_ephemeral` 扫描。
 
 ### 每 trial 的 config 覆盖
 
@@ -234,7 +254,7 @@ client-bound)。`shards` 把一个 trial 的 k×N slot 拆成 P 个 `bench-core`
 |-------|------|
 | `schema_version` | 契约版本(`2`);信息性字段——driver 直接读 throughput 字段、从不校验此值(用新 driver 重打分 schema-1 旧文件行为不变:同门槛、同字段) |
 | `replay_mode` / `provider` | 哪个 mode / 后端;区分曲线与后端 |
-| `started_at` / `completed_at`(+ `_epoch`) | 起止时间;epoch 用于与 vm_monitor 对齐 join |
+| `started_at` / `completed_at`(+ `_epoch`) | 起止时间;`*_at` 仅人读(本地偏移 ISO,可跨时区解析,但不要按字符串比较/排序),机器对齐请用 `_epoch` join vm_monitor |
 | `test_duration` / `wall_sec` | 配置上限 vs 实际墙钟;wall ≪ duration = 提前停/卡死 |
 | `total_count` / `running_concurrency` / `overcommit_ratio` | `total_count` = k×N;`running_concurrency` =实际并发数(lifecycle 全量为 k×N,exec mode 为 N);`overcommit_ratio` = total÷running(lifecycle 全量为 1.0,exec mode 为 k——扫描横轴 `ratio=k` 在 driver 列,见下) |
 | `throughput` | `total`(轨迹 attempt 数,schema 2:slot 跨 ephemeral create/kill 或 fixed multiplier 复用时按轨迹计数,不再按沙箱槽位)/ `succeeded`(跑完全部 step 的轨迹数)/ `failed`(= total − succeeded,恒 ≥ 0)/ `total_steps` / `steps_per_sec` / `tasks_per_sec`;非 M trial 的 valid 门槛读 `total`,M(multiplier)trial 读 `succeeded` |
@@ -267,7 +287,7 @@ client-bound)。`shards` 把一个 trial 的 k×N slot 拆成 P 个 `bench-core`
 |------|------|--------|
 | `trial-summary.csv` | 每 `(mode, ratio, repeat)` trial 一行 | `total, succeeded, failed, failure_rate, peak_active, wall_sec, tasks_per_sec, mean_stress_sec, stress_tasks_per_sec, steps_per_sec, lifecycle_overhead_pct, return_code, valid, target_count, test_duration` |
 | `ratio-summary.csv` | 每 `(mode, ratio)` 一行(跨 repeat 取中位) | `attempted, successful, median_wall_sec, median_tasks_per_sec, median_stress_sec, median_stress_tasks_per_sec, avg_cmd_exec_sec, median_cmd_exec_sec, cmd_exec_degradation_vs_1_1_pct, time_degradation_vs_1_1_pct, throughput_gain_vs_1_1_pct, stress_throughput_gain_vs_1_1_pct` |
-| `trajectory-detail.csv` | 每 trial 每条轨迹一行(取自 `trajectories/index.json`) | `trajectory_id, sandbox_index, n_steps, n_failed, success_rate, elapsed_sec` + 19 个 `*_sec` 分解列。该轨迹执行的命令序列(`action_series`)**不**在 CSV 里(多行单元格会把 Excel 每行撑得很高)——逐轨迹看 `replay_result.json` / `index.json`,或机器可读的 `benchmark-report.json` 的 `trajectory_details`。 |
+| `trajectory-detail.csv` | 每 trial 每条轨迹(每次 run)一行(取自 `trajectories/index.json`) | `trajectory_id, sandbox_index, n_steps, n_failed, success_rate, elapsed_sec, started_at, completed_at` + 19 个 `*_sec` 分解列。`started_at` / `completed_at` 是该次 run 的墙钟起止(本地 ISO,毫秒;对应 `index.json` 的 `started_epoch` / `completed_epoch`,可直接与 `vm_monitor` 采样时间对齐),`started_at` 已回推 create 耗时,即 create 开始时刻;`completed_at` 在该 run 未正常结束(无 kill 落盘,如驱动被杀/序列截断)时留空,不回退到 create 时刻。该轨迹执行的命令序列(`action_series`)**不**在 CSV 里(多行单元格会把 Excel 每行撑得很高)——逐轨迹看 `replay_result.json` / `index.json`,或机器可读的 `benchmark-report.json` 的 `trajectory_details`。 |
 | `benchmark-report.json` | 完整机器可读报告 | `configuration, trials, ratio_summary, trajectory_details`(每个 `trajectory_details` 行带 `action_series`) |
 
 每个 trial 还有自己的子目录 `<output_root>/<mode>/ratio-XX/repeat-XX/`。所有 trial(包括 P=1)

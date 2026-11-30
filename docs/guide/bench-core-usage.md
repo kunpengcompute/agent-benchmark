@@ -1,11 +1,11 @@
-# bench-core Usage Guide (src kernel)
+# bench-core Usage Guide
 
 [**中文版**](bench-core-usage-zh.md)
 
 > New here? The repo [README](../../README.md) has the one-command quick start (fake → docker →
 > aenv); this guide picks up from there.
 >
-> The host-agnostic stress-test kernel. It drives e2b / docker / aenv / aenv-go / cubesandbox / fake
+> The host-agnostic stress-test kernel. It drives e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / fake
 > backends through the `EnvironmentProvider` abstraction. It coexists with — and shares no code
 > with — the frozen legacy `e2b_bench/` and `docker_bench/`. Adding a backend means one new
 > `env_provider` submodule; the kernel and the contract stay untouched.
@@ -14,17 +14,17 @@
 
 `bench_core` decouples the stress flow from the sandbox implementation: the kernel issues
 every command through a single `exec()` primitive, and a sandbox backend (e2b / docker /
-aenv / aenv-go / cubesandbox / future kata …) only has to run that command inside a sandbox and return the
+aenv / aenv-go / sandboxsched / cubesandbox / future kata …) only has to run that command inside a sandbox and return the
 result. Swapping a backend is therefore just `--provider` — **the same stress profile runs the
 same load curve on any backend**.
 
 - `src/bench_core/` — the kernel: `run_benchmark` spine, stats / round-robin / task
   runners, `KernelConfig`. It never statically imports a backend SDK.
 - `src/env_provider/` — the contract (`EnvironmentProvider` ABC + `SandboxInstance`) and
-  the e2b / docker / aenv / aenv-go / cubesandbox / fake provider impls (opt-in submodules; the contract
+  the e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / fake provider impls (opt-in submodules; the contract
   itself stays SDK-free).
 - `config/common/` — backend-agnostic workflow configs. Each carries the backend blocks its
-  providers need (`e2b:` + `docker:` for browser/coding/document; `aenv:`/`aenv_go:`/`cubesandbox:` too for
+  providers need (`e2b:` + `docker:` for browser/coding/document; `aenv:`/`aenv_go:`/`sandboxsched:`/`cubesandbox:` too for
   replay); `--provider` selects which block is read.
 
 ---
@@ -33,7 +33,7 @@ same load curve on any backend**.
 
 ```bash
 python3 -m venv venv && source venv/bin/activate
-python -m pip install -e .
+pip install -e .
 
 # 1) kernel smoke — no backend SDK, a few seconds
 bench-core --provider fake --config config/common/browser.yaml --create-only -n 1
@@ -58,7 +58,9 @@ box:
   Build the worker first ([go-client/README.md](../../go-client/README.md)),
   then `--provider aenv-go` reuses the same YAML (`aenv_go:` keys fall back to `aenv:`).
 - **replay** — the pool and its template manifest are pre-wired to the bundled 55
-  (`artifacts/traces/replays` + `artifacts/traces/image-map.json`, §8.3), so a fresh checkout runs.
+  (`artifacts/swe-bench/traces/{replays,image-map.json}`, resolved from the default
+  `replay.scenario: swe-bench`, §8.3), so a fresh checkout runs. Other datasets:
+  [E2E Bench](e2e-bench.md).
 - **docker** — `docker.image` must exist locally (the shipped names are placeholders, §7).
 
 The `-n` cap matters: the shipped replay profiles declare a full 384-sandbox fleet, so without it
@@ -86,7 +88,7 @@ After an editable install both `bench-core` and `python -m bench_core` work with
 ```bash
 python3 -m venv venv
 source venv/bin/activate
-python -m pip install -e .
+pip install -e .
 ```
 
 `pip install -e .` pulls the core deps declared in `pyproject.toml` (`e2b`, `psutil`, `paramiko`,
@@ -100,14 +102,17 @@ The remaining backend SDKs are opt-in — install only the one you use (`fake` n
 
 ```bash
 pip install docker                    # --provider docker
+pip install -e ".[sandboxsched]"      # --provider sandboxsched
 pip install -e ".[cubesandbox]"       # --provider cubesandbox
 ```
 
 **aenv-go** uses no SDK — same AENV server, resident Go worker client (protocol v2, line-
-delimited JSON over stdin/stdout). Build the worker first (stdlib-only Go, needs Go 1.22+):
+delimited JSON over stdin/stdout). `pip install -e .` builds the worker automatically (setup.py
+`build_py` hook; stdlib-only Go, needs Go 1.22+, bootstrapped into the XDG cache when absent):
 
 ```bash
-bash go-client/build.sh               # produces go-client/bin/agent-benchmark-go
+pip install -e .                      # builds go-client/bin/agent-benchmark-go
+bash go-client/build.sh               # manual rebuild only
 ```
 
 Override the path with `AGENT_BENCHMARK_GO_BIN` or the `aenv_go:` block's `go_client_bin`
@@ -125,7 +130,7 @@ against the e2b SDK.
 ### 2.1 File structure
 
 Each YAML in `config/common/` is one workflow and carries the backend blocks its providers need
-(browser/coding/document: `e2b:` + `docker:`; replay: `e2b:` + `docker:` + `aenv:` + `cubesandbox:`):
+(browser/coding/document: `e2b:` + `docker:`; replay: `e2b:` + `docker:` + `aenv:` + `sandboxsched:` + `cubesandbox:`):
 
 ```yaml
 workflow_type: browser        # browser | coding | document | replay
@@ -172,6 +177,9 @@ any backend**.
 | `replay-exec-only.yaml` | replay | exec_only baseline (e2b/docker/fake) |
 | `replay-ephemeral.yaml` | replay | exec_ephemeral profile (`EphemeralCapable` provider) |
 
+The MicroBench families (coding / document / browser) are described in
+[MicroBench](micro-bench.md); E2E datasets and run recipes are in [E2E Bench](e2e-bench.md).
+
 ### 2.3 Why the coding configs are so thin
 
 All three coding configs **omit `source_files`** — `KernelConfig.__post_init__` auto-fills
@@ -210,21 +218,22 @@ docker `Config.from_raw` never reads it.)
 ## 3. CLI
 
 ```text
-bench-core --config <yaml> --provider {fake,e2b,docker,aenv,cubesandbox} [mode/params]
+bench-core --config <yaml> --provider {fake,e2b,docker,aenv,aenv-go,sandboxsched,cubesandbox} [mode/params]
 ```
 
 | Flag | Description |
 |------|-------------|
 | `--config` | YAML config path |
-| `--provider` | `fake` (no SDK) / `e2b` / `docker` / `aenv` / `cubesandbox` |
+| `--provider` | `fake` (no SDK) / `e2b` / `docker` / `aenv` / `aenv-go` / `sandboxsched` / `cubesandbox` |
 | `-n, --total-count` | override sandbox count |
 | `--workflow-type` | `browser` / `coding` / `document` / `replay` |
+| `--scenario` | replay dataset scenario (`swe-bench` / `webarena` / `osworld`); CLI beats `replay.scenario`, and an explicit `replay.trajectory_dir` bypasses the scenario |
 | `-bm, --benchmark-mode` | `fixed` / `round_robin` |
 | `--round-count` / `--round-size` / `--test-duration` / `--benchmark-percent` | override benchmark params |
 | `--create-only` | create + ready-check + persist IDs, then exit (keep running) |
 | `--detect` | reuse existing sandboxes (no create); no cleanup at end |
 | `--warmup-only` | create/detect + warmup, then exit (keep running) |
-| `--cleanup` | list + kill all existing sandboxes, then exit |
+| `--cleanup` | list + kill all existing sandboxes, then exit (sandboxsched scopes this to its own tagged fleet: bench-core-created sandboxes in the config's `sandbox_group`; fleets under another group or tool are left alone) |
 | `-o, --output-dir` | override report output dir |
 | `--report-format` | `txt` (default) / `xlsx` / `both` (xlsx adds an openpyxl workbook) |
 | `--vm-monitor` | `auto` (default, by provider `vmm_type`) / `true` / `false` |
@@ -392,8 +401,8 @@ placeholders — build them first (with the language toolchain + project repo) b
 
 ## 8. Replay workflow
 
-`workflow_type: replay` replays recorded SWE-bench agent trajectories (ordered shell +
-`str_replace_editor` actions, each with a per-step `delay_time`) verbatim through
+`workflow_type: replay` replays recorded agent trajectories (SWE-bench / WebArena / OSWorld;
+ordered shell + `str_replace_editor` actions, each with a per-step `delay_time`) verbatim through
 `provider.exec()`. The same profile runs on aenv / aenv-go (lifecycle pause/resume / ephemeral),
 cubesandbox, or e2b/docker (exec_only). `aenv-go` inherits all capabilities (lifecycle /
 ephemeral / snapshot) from `aenv`, so `--provider aenv-go` switches the same replay to the
@@ -479,11 +488,12 @@ bench-core --provider aenv --config config/common/replay.yaml -n 768
 
 ### 8.3 Trajectory format and template_manifest
 
-- **Trajectory pool.** The shipped replay profiles already point at the bundled data —
-  `replay.trajectory_dir: artifacts/traces/replays` (55 trajectories) and
-  `replay.template_manifest: artifacts/traces/image-map.json` (one template name per trajectory).
-  Repoint both for your own pack; an empty pool replays zero steps. The oversub driver inherits
-  both from the sweep's `base_config`.
+- **Trajectory pool and scenarios.** The repo ships three E2E scenarios (SWE-bench / WebArena /
+  OSWorld). For the directory layout, selection precedence (`--scenario` > `replay.scenario` >
+  default `swe-bench`) and the `dataset.yaml` / `image-map.json` semantics, see
+  [E2E Bench](e2e-bench.md). An explicit `replay.trajectory_dir` bypasses the scenario entirely
+  (an empty pool replays zero steps); the oversub driver inherits the same resolution from the
+  sweep's `base_config` / `scenario`.
 - The loader (`src/bench_core/payload/replay_payload.py`) expects each trajectory JSON to be
   `{instance_id, environment, trajectory: [{action, delay_time}, …]}` (`environment`
   defaults to `"main"`, `instance_id` falls back to the filename stem), truncated at the

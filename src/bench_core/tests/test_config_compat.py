@@ -151,15 +151,18 @@ EXPECTED = {
             report_format="both",
         ),
         view=dict(
-            replay_trajectory_dir="artifacts/traces/replays",
+            # trajectory pointers dropped from the YAML; from_raw is
+            # dataset-agnostic (bench_cli --scenario resolution fills them).
+            replay_trajectory_dir="trajectories",
             replay_trajectory_glob="*.replay.json",
             replay_workdir="/",
             replay_action_timeout=300,
             replay_delay_scale=1.0,
             replay_stop_on_error=False,
-            replay_mode="lifecycle",
+            replay_mode="lifecycle",  # explicit lifecycle 1:1 baseline
+
             replay_running_concurrency=384,
-            replay_ready_probe=True,  # lifecycle keeps the probe
+            replay_ready_probe=True,  # mode omitted: probe keeps its default (on)
             replay_lifecycle_retries=2,
             replay_pause_duration_sec=0.0,
         ),

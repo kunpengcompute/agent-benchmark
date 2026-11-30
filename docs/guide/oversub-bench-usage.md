@@ -31,18 +31,21 @@ the **base profile** it points at (`base_config: config/common/replay-ephemeral.
 file you edit first. Skipping it is the usual "the sweep started but every trial is invalid" cause.
 
 **Prerequisite: the trajectory pool.** The shipped base profile already points at the bundled 55
-— `replay.trajectory_dir: artifacts/traces/replays` +
-`replay.template_manifest: artifacts/traces/image-map.json`. Repoint both for your own pack; without
-a pool every trial replays **zero steps** and comes back invalid (and, in `exec_ephemeral`, the
-fleet is created first and then runs nothing). The expected file shape is in
+— the default `replay.scenario: swe-bench` resolves them to
+`artifacts/swe-bench/traces/{replays,image-map.json}`. Change `replay.scenario` / the sweep's
+`scenario:` for your own pack, or write `replay.trajectory_dir` / `replay.template_manifest`
+explicitly (scenario mechanics: [E2E Bench](e2e-bench.md)). WebArena ships
+`config/oversub/webarena-exec-ephemeral-1to3.yaml`. Without a pool every trial replays **zero
+steps** and comes back invalid (and, in `exec_ephemeral`, the fleet is created first and then runs
+nothing). The expected file shape is in
 [bench-core-usage.md §8.3](bench-core-usage.md#83-trajectory-format-and-template_manifest).
 
 **1 — install** (`e2b` — which aenv rides — is a core dependency; there is no separate aenv
 package, so the editable install is enough):
 
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-python -m pip install -e .
+python3 -m venv venv && source venv/bin/activate
+pip install -e .
 ```
 
 **2 — point the base profile at your AENV server.** In `config/common/replay-ephemeral.yaml`, the
@@ -136,6 +139,21 @@ Precedence: **CLI flag > sweep-config > built-in default**. `--sweep-config` car
 `--trial-timeout-sec`, `--output-root`, `--reuse`, `--stop-on-failure`, `--dry-run`,
 `--no-vm-monitor`, `--auto-compare`, `--bench-core-bin`).
 
+### 1.4 Default provider migration (aenv -> aenv-go)
+
+The built-in `provider` default is now `aenv-go`, and the shipped `config/oversub/*.yaml` sweeps
+follow. This is a behaviour change:
+
+- **Preflight**: before the first trial the driver resolves the Go worker
+  (`aenv_go.go_client_bin` -> `AGENT_BENCHMARK_GO_BIN` -> wheel package data -> checkout
+  `go-client/bin/`) and **exits immediately** with a fix-up hint when it is missing or not
+  executable, instead of failing every trial's create.
+- **Build**: `pip install -e .` builds the worker automatically (see the
+  [go-client README](../../go-client/README.md)); Docker/E2B-only or offline CI installs can skip it
+  with `AGENT_BENCHMARK_SKIP_GO_BUILD=1`.
+- **Keep the old behaviour**: pass `--provider aenv`, or set `provider: aenv` in the sweep-config.
+- `--dry-run` only prints commands and skips the binary preflight, so it works offline.
+
 ## 2. Writing a sweep-config
 
 `config/oversub/template.yaml` is the annotated template; `lifecycle-1to3.yaml` /
@@ -145,7 +163,7 @@ keys are **rejected** (a typo like `repeat:` vs `repeats:` fails loudly).
 | key | default | meaning |
 |-----|---------|---------|
 | `base_config` | — (required) | base replay stress profile; deep-copied per trial |
-| `provider` | `aenv` | `{aenv, e2b, docker, cubesandbox, fake}` |
+| `provider` | `aenv-go` | `{aenv-go, aenv, e2b, docker, sandboxsched, cubesandbox, fake}`; build the Go worker first (see the [go-client README](../../go-client/README.md)) — a missing binary fails loudly, no fallback |
 | `running_concurrency` | base `replay.running_concurrency` | ratio basis N; lifecycle scales it to k×N per trial (full-scale fleet) |
 | `ratios` | `1,2,3` | k values (list or `"1,2,3"`); `total_count = k×N` |
 | `modes` | `exec_ephemeral,lifecycle` | replay modes to sweep (one curve each; default = exec_ephemeral pure-COW first, then lifecycle); a WARNING fires when the driver auto-applies the default |
@@ -163,6 +181,11 @@ keys are **rejected** (a typo like `repeat:` vs `repeats:` fails loudly).
 | `no_vm_monitor` | `false` | pass `--no-vm-monitor` through to bench-core |
 | `bench_core_bin` | `[bench-core]` | kernel subprocess command (tests point at a stub) |
 | `auto_compare` | `true` | post-sweep, auto-run a single-series `oversub-compare` into `<output_root>/comparison/` (per-stat degradation + same-trajectory cross-ratio table); `--no-auto-compare` disables |
+
+> **`sandboxsched` does not support the `lifecycle` mode yet.** The provider vetoes an explicit
+> `replay.mode=lifecycle` at kernel startup (pause/resume is not validated against a live
+> OpenSandbox server), so lifecycle trials with `--provider sandboxsched` fail fast — sweep it
+> with `--modes exec_only,exec_ephemeral`.
 
 ### Per-trial config overrides
 
@@ -254,7 +277,7 @@ facts only (the kernel never recomputes a metric the driver needs):
 |-------|-----------------------------|
 | `schema_version` | contract version (`2`); informational — the driver reads the throughput fields directly and never validates this (rescoring a schema-1 file behaves exactly as before: same gates, same fields) |
 | `replay_mode`, `provider` | which mode / backend; separates the curves and the backend |
-| `started_at`, `completed_at` (+ `_epoch`) | start/end times; epoch joins with vm_monitor host samples |
+| `started_at`, `completed_at` (+ `_epoch`) | start/end times; the ISO strings are human-readable only (local offset, safe to parse across zones but do not compare/sort them as strings) — the `_epoch` fields are the join key with vm_monitor host samples |
 | `test_duration`, `wall_sec` | configured ceiling vs actual wall; wall ≪ duration = early stop/stall |
 | `total_count`, `running_concurrency`, `overcommit_ratio` | `total_count` = k×N; `running_concurrency` = the running fleet (k×N for full-scale lifecycle, N for exec modes); `overcommit_ratio` = total÷running (1.0 for full-scale lifecycle, k for exec modes — the sweep's x-axis `ratio=k` lives in the driver's columns, see below) |
 | `throughput` | `total` (trajectory attempts — schema 2 counts per trajectory, not per sandbox slot, so a slot reused across ephemeral create/kill or fixed-multiplier passes counts once per pass) / `succeeded` (trajectories that ran all steps) / `failed` (= total − succeeded, never negative) / `total_steps` / `steps_per_sec` / `tasks_per_sec`; `total` is the driver's valid gate (non-M trials; M trials gate on `succeeded`) |
@@ -289,7 +312,7 @@ Written after every trial (so a killed driver leaves a complete partial set) int
 |------|-------------|-------------|
 | `trial-summary.csv` | one row per `(mode, ratio, repeat)` trial | `total, succeeded, failed, failure_rate, peak_active, wall_sec, tasks_per_sec, mean_stress_sec, stress_tasks_per_sec, steps_per_sec, lifecycle_overhead_pct, return_code, valid, target_count, test_duration` |
 | `ratio-summary.csv` | one row per `(mode, ratio)` (medians across repeats) | `attempted, successful, median_wall_sec, median_tasks_per_sec, median_stress_sec, median_stress_tasks_per_sec, avg_cmd_exec_sec, median_cmd_exec_sec, cmd_exec_degradation_vs_1_1_pct, time_degradation_vs_1_1_pct, throughput_gain_vs_1_1_pct, stress_throughput_gain_vs_1_1_pct` |
-| `trajectory-detail.csv` | one row per trajectory per trial (from `trajectories/index.json`) | `trajectory_id, sandbox_index, n_steps, n_failed, success_rate, elapsed_sec` + the 19 `*_sec` breakdown columns. The trajectory's executed command sequence (`action_series`) is **not** in the CSV (a multi-line cell would bloat every Excel row) — find it per trajectory in `replay_result.json` / `index.json`, or machine-readably in `benchmark-report.json` `trajectory_details`. |
+| `trajectory-detail.csv` | one row per trajectory run per trial (from `trajectories/index.json`) | `trajectory_id, sandbox_index, n_steps, n_failed, success_rate, elapsed_sec, started_at, completed_at` + the 19 `*_sec` breakdown columns. `started_at` / `completed_at` are the run's wall-clock bounds (local ISO, ms; mirroring `index.json`'s `started_epoch` / `completed_epoch`, joinable with `vm_monitor` samples); `started_at` backs out the create duration, i.e. the moment create began, and `completed_at` is blank when the run never completed (no kill landed — killed driver / truncated series) rather than falling back to the create stamp. The trajectory's executed command sequence (`action_series`) is **not** in the CSV (a multi-line cell would bloat every Excel row) — find it per trajectory in `replay_result.json` / `index.json`, or machine-readably in `benchmark-report.json` `trajectory_details`. |
 | `benchmark-report.json` | full machine-readable report | `configuration, trials, ratio_summary, trajectory_details` (each `trajectory_details` row carries `action_series`) |
 
 Each trial also has its own subdir `<output_root>/<mode>/ratio-XX/repeat-XX/`. Every trial uses

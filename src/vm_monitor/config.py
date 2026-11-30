@@ -28,14 +28,18 @@ except ImportError:
 # ==================== Constants ====================
 
 ENV_FILE_PATH = ".env"
+# Tool paths persisted to / validated from .env. UPROF_PATH is registered here
+# but stays an optional tool: validate_and_prompt_missing() validates it without
+# ever prompting (unset/invalid degrades to None; the uprof rotation slot is
+# skipped instead of blocking the session).
 ENV_REQUIRED_KEYS = [
     "DEVKIT_PATH",
     "KSYS_PATH",
     "KSYS_CONFIG_PATH",
     "UB_WATCH_PATH",
-    "SMAP_BW_PATH",
     "GETFRE_PATH",
     "GETFRE_CONFIG_PATH",
+    "UPROF_PATH",
 ]
 
 
@@ -140,7 +144,7 @@ def load_env_config() -> dict:
 
     Returns:
         dict with keys: devkit_path, ksys_path, ksys_config_path,
-        ub_watch_path, smap_bw_path, uprof_path, devkit_cpu_range,
+        ub_watch_path, uprof_path, devkit_cpu_range,
         getfre_path, getfre_config_path
     """
     config = {
@@ -148,7 +152,6 @@ def load_env_config() -> dict:
         "ksys_path": "",
         "ksys_config_path": "",
         "ub_watch_path": "",
-        "smap_bw_path": "",
         "uprof_path": "",
         "devkit_cpu_range": "",
         "getfre_path": "",
@@ -163,7 +166,6 @@ def load_env_config() -> dict:
     config["ksys_path"] = os.environ.get("KSYS_PATH", "")
     config["ksys_config_path"] = os.environ.get("KSYS_CONFIG_PATH", "")
     config["ub_watch_path"] = os.environ.get("UB_WATCH_PATH", "")
-    config["smap_bw_path"] = os.environ.get("SMAP_BW_PATH", "")
     config["uprof_path"] = os.environ.get("UPROF_PATH", "")
     config["devkit_cpu_range"] = os.environ.get("DEVKIT_CPU_RANGE", "")
     config["getfre_path"] = os.environ.get("GETFRE_PATH", "")
@@ -192,8 +194,6 @@ def save_env_config(config: dict):
             set_key(env_path, "KSYS_CONFIG_PATH", config["ksys_config_path"])
         if config.get("ub_watch_path"):
             set_key(env_path, "UB_WATCH_PATH", config["ub_watch_path"])
-        if config.get("smap_bw_path"):
-            set_key(env_path, "SMAP_BW_PATH", config["smap_bw_path"])
         if config.get("uprof_path"):
             set_key(env_path, "UPROF_PATH", config["uprof_path"])
         if config.get("devkit_cpu_range"):
@@ -212,12 +212,16 @@ def save_env_config(config: dict):
                         f.write(f"{env_key}={value}\n")
 
 
-def validate_and_prompt_missing(config: dict, non_interactive: bool = False) -> dict:
+def validate_and_prompt_missing(config: dict, non_interactive: bool = False, check_uprof: bool = False) -> dict:
     """Validate paths and prompt user for missing/invalid ones
 
     Args:
         config: dict with path configurations
         non_interactive: if True, skip prompts and disable missing tools silently
+        check_uprof: validate UPROF_PATH too (WARN + None on unset/invalid).
+            Off by default so library callers never gain a new WARN; only
+            callers that run the uprof rotation slot (``--log-rotation``)
+            pass True.
 
     Returns:
         Updated config dict with valid paths or None for disabled tools
@@ -227,7 +231,6 @@ def validate_and_prompt_missing(config: dict, non_interactive: bool = False) -> 
         "KSYS_PATH": "ksys_path",
         "KSYS_CONFIG_PATH": "ksys_config_path",
         "UB_WATCH_PATH": "ub_watch_path",
-        "SMAP_BW_PATH": "smap_bw_path",
         "GETFRE_PATH": "getfre_path",
         "GETFRE_CONFIG_PATH": "getfre_config_path",
     }
@@ -237,7 +240,6 @@ def validate_and_prompt_missing(config: dict, non_interactive: bool = False) -> 
         "KSYS_PATH": "ksys executable path",
         "KSYS_CONFIG_PATH": "ksys config.yaml path",
         "UB_WATCH_PATH": "ub_watch executable path",
-        "SMAP_BW_PATH": "smap_bw.py script path",
         "GETFRE_PATH": "getfre executable path",
         "GETFRE_CONFIG_PATH": "getfre_config.yaml path",
     }
@@ -273,6 +275,17 @@ def validate_and_prompt_missing(config: dict, non_interactive: bool = False) -> 
                     print(f"  [OK] {env_key} set to: {user_input}")
                 else:
                     print(f"  [ERROR] Path does not exist: {user_input}")
+
+    # UPROF_PATH is registered in ENV_REQUIRED_KEYS but is an optional tool:
+    # validate the path and degrade to None -- never prompt, never block the
+    # session (the uprof rotation slot is skipped instead). The slot only
+    # exists under --log-rotation, so only rotation-mode callers opt in via
+    # check_uprof=True; the default keeps every other caller quiet.
+    if check_uprof:
+        uprof_path = config.get("uprof_path", "")
+        if not uprof_path or not os.path.exists(uprof_path):
+            config["uprof_path"] = None  # Mark as disabled
+            print("  [WARN] UPROF_PATH not configured or invalid, disabled for this session")
 
     # Save updated config to .env (only if any changes made)
     if non_interactive:

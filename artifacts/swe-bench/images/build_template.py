@@ -12,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 ARCHES = {"arm64": "arm64 linux", "x86": "amd64 linux"}
 
 
@@ -33,11 +33,11 @@ def detect_arch():
 
 
 def load_cases(arch, registry):
-    mapping = json.loads((ROOT / "artifacts/traces/image-map.json").read_text(
+    mapping = json.loads((ROOT / "artifacts/swe-bench/traces/image-map.json").read_text(
         encoding="utf-8"))
     if not isinstance(mapping, dict) or not mapping:
         raise ValueError("image-map.json must be a nonempty object")
-    with (ROOT / "artifacts/images/manifest.csv").open(
+    with (ROOT / "artifacts/swe-bench/images/manifest.csv").open(
             encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
         required = {"instance_id", "replay_file", "image_arm64", "image_x86"}
@@ -53,7 +53,7 @@ def load_cases(arch, registry):
             raise ValueError(f"Empty or duplicate instance_id: {instance!r}")
         if not replay or Path(replay).name != replay or replay in replays:
             raise ValueError(f"Invalid or duplicate replay_file: {replay!r}")
-        if not (ROOT / "artifacts/traces/replays" / replay).is_file():
+        if not (ROOT / "artifacts/swe-bench/traces/replays" / replay).is_file():
             raise ValueError(f"Missing trajectory: {replay}")
         name = mapping.get(replay)
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
@@ -133,7 +133,7 @@ def build(case, arch, timeout, dry_run):
             except subprocess.CalledProcessError as error:
                 raise ValueError(
                     f"Cannot inspect local image {case['remote']}; check Docker "
-                    "and run bash artifacts/images/download-images.sh first "
+                    "and run bash artifacts/swe-bench/images/download-images.sh first "
                     "if the image is missing") from error
             if actual != expected:
                 raise ValueError(f"{case['remote']}: expected {expected}, got {actual}")

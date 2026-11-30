@@ -1,22 +1,22 @@
-# bench-core 使用指南（src 内核）
+# bench-core 使用指南
 
 > 第一次用先看仓库 [README](../../README.md) 的「快速开始」(fake → docker → aenv 三档);
 > 本文覆盖其后的一切细节。
 >
-> 主机无关的压测内核,通过 `EnvironmentProvider` 抽象驱动 e2b / docker / aenv / aenv-go / cubesandbox / fake。
+> 主机无关的压测内核,通过 `EnvironmentProvider` 抽象驱动 e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / fake。
 > 与冻结的 legacy `e2b_bench/`、`docker_bench/` 并存,互不影响(共享零代码)。
 > 加一个后端 = 新增一个 `env_provider` 子模块,内核和契约都不用动。
 
 ## 概述
 
 `bench_core` 把压测流程从沙箱实现里解耦:内核只通过一个 `exec()` 原语下发命令,
-沙箱后端(e2b / docker / aenv / aenv-go / cubesandbox / 未来的 kata)只负责把命令送进沙箱并返回结果。
+沙箱后端(e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / 未来的 kata)只负责把命令送进沙箱并返回结果。
 因此切换后端只需 `--provider`,**同一份压测配置在任一后端上跑同一套压力曲线**。
 
 - `src/bench_core/` — 内核:`run_benchmark` 脊柱、stats/round_robin/task_runner、KernelConfig
-- `src/env_provider/` — 契约(`EnvironmentProvider` ABC + `SandboxInstance`)+ e2b/docker/aenv/aenv-go/cubesandbox/fake 实现
+- `src/env_provider/` — 契约(`EnvironmentProvider` ABC + `SandboxInstance`)+ e2b/docker/aenv/aenv-go/sandboxsched/cubesandbox/fake 实现
 - `config/common/` — 后端无关的工作流配置(每个文件带它涉及的后端块:browser/coding/document 是
-  `e2b:` + `docker:`;replay 另外还有 `aenv:` / `aenv_go:` / `cubesandbox:`),`--provider` 决定读哪块
+  `e2b:` + `docker:`;replay 另外还有 `aenv:` / `aenv_go:` / `sandboxsched:` / `cubesandbox:`),`--provider` 决定读哪块
 
 ---
 
@@ -24,7 +24,7 @@
 
 ```bash
 python3 -m venv venv && source venv/bin/activate
-python -m pip install -e .
+pip install -e .
 
 # 1)内核冒烟 —— 不需要任何后端 SDK,几秒钟
 bench-core --provider fake --config config/common/browser.yaml --create-only -n 1
@@ -47,7 +47,8 @@ bench-core --provider docker --config config/common/docker-browser.yaml --create
   [go-client/README.md](../../go-client/README.md) 构建 worker;
   构建后 `--provider aenv-go` 直接用同一份配置(`aenv_go:` 块缺键全部回落 `aenv:`)。
 - **replay** —— 轨迹池与模板清单已预置为仓库自带的 55 条
-  (`artifacts/traces/replays` + `artifacts/traces/image-map.json`,§8.3),开箱即可回放。
+  (`artifacts/swe-bench/traces/{replays,image-map.json}`,由 `replay.scenario` 默认
+  `swe-bench` 解析,§8.3),开箱即可回放;其他场景见 [E2E Bench 指南](e2e-bench-zh.md)。
 - **docker** —— `docker.image` 必须是本地已存在的镜像(仓库里的名字是占位,见 §7)。
 
 `-n` 这个上限是有意义的:仓库里的 replay 配置默认声明 384 个沙箱,不加 `-n` 的话一次"短跑"
@@ -73,7 +74,7 @@ editable 安装后,`bench-core` 和 `python -m bench_core` 都可直接用,**无
 ```bash
 python3 -m venv venv
 source venv/bin/activate
-python -m pip install -e .
+pip install -e .
 ```
 
 `pip install -e .` 会按 `pyproject.toml` 拉取核心依赖(`e2b`、`psutil`、`paramiko`、
@@ -86,14 +87,17 @@ AENV 服务端对齐的是 2.46.x 的 E2B-compatible API,而 2.47+ 改了 `Sandb
 
 ```bash
 pip install docker                    # --provider docker
+pip install -e ".[sandboxsched]"      # --provider sandboxsched
 pip install -e ".[cubesandbox]"       # --provider cubesandbox
 ```
 
 **aenv-go** 不走 SDK——同一个 AENV 服务端换走常驻 Go worker 客户端(协议 v2,stdin/stdout
-JSON lines),需要先构建 worker 二进制(仓库内标准库依赖,g只需要 Go 1.22+):
+JSON lines)。`pip install -e .` 会自动构建 worker(`setup.py` 的 `build_py` 钩子,仓库内
+标准库依赖,Go 1.22+,缺失时自动引导到 XDG 缓存):
 
 ```bash
-bash go-client/build.sh               # 产出 go-client/bin/agent-benchmark-go
+pip install -e .                      # 产出 go-client/bin/agent-benchmark-go
+bash go-client/build.sh               # 仅用于手动重建
 ```
 
 worker 路径可用 `AGENT_BENCHMARK_GO_BIN` 覆盖,或写在 `aenv_go:` 块的 `go_client_bin` 上
@@ -110,7 +114,7 @@ worker 路径可用 `AGENT_BENCHMARK_GO_BIN` 覆盖,或写在 `aenv_go:` 块的 
 ### 2.1 配置文件结构
 
 `config/common/` 下每个 YAML = 一个工作流,携带它涉及的后端块(browser/coding/document 是
-`e2b:` + `docker:`;replay 还有 `aenv:` + `aenv_go:` + `cubesandbox:`):
+`e2b:` + `docker:`;replay 还有 `aenv:` + `aenv_go:` + `sandboxsched:` + `cubesandbox:`):
 
 ```yaml
 workflow_type: browser        # browser | coding | document | replay
@@ -154,6 +158,9 @@ report:       { output_dir: "results/browser", filename_prefix: "browser_bench" 
 | `replay-exec-only.yaml` | replay | exec_only 基线(e2b/docker/fake) |
 | `replay-ephemeral.yaml` | replay | exec_ephemeral profile(`EphemeralCapable` provider) |
 
+MicroBench 三族(coding / document / browser)的链路与配置差异见
+[MicroBench 指南](micro-bench-zh.md);E2E 场景的数据与跑法见 [E2E Bench 指南](e2e-bench-zh.md)。
+
 ### 2.3 coding 配置为何这么薄
 
 三个 coding 配置都**省略了 `source_files`**——内核 `KernelConfig.__post_init__` 会按
@@ -182,21 +189,22 @@ YAML 里 `your_e2b_access_token_here` / `your_e2b_api_key_here` 是占位符。
 ## 3. CLI
 
 ```
-bench-core --config <yaml> --provider {fake,e2b,docker,aenv,cubesandbox} [模式/参数]
+bench-core --config <yaml> --provider {fake,e2b,docker,aenv,aenv-go,sandboxsched,cubesandbox} [模式/参数]
 ```
 
 | 参数 | 说明 |
 |------|------|
 | `--config` | YAML 配置路径 |
-| `--provider` | `fake`(无 SDK)/ `e2b` / `docker` / `aenv` / `cubesandbox` |
+| `--provider` | `fake`(无 SDK)/ `e2b` / `docker` / `aenv` / `aenv-go` / `sandboxsched` / `cubesandbox` |
 | `-n, --total-count` | 覆盖沙箱总数 |
 | `--workflow-type` | `browser` / `coding` / `document` / `replay` |
+| `--scenario` | replay 数据集场景（`swe-bench` / `webarena` / `osworld`）；CLI 优先于 `replay.scenario`，显式 `replay.trajectory_dir` 则完全绕过 |
 | `-bm, --benchmark-mode` | `fixed` / `round_robin` |
 | `--round-count` / `--round-size` / `--test-duration` / `--benchmark-percent` | 覆盖压测参数 |
 | `--create-only` | 只创建+就绪检查+存 ID,然后退出(沙箱保留) |
 | `--detect` | 复用已有沙箱(不新建);结束时不清理 |
 | `--warmup-only` | 创建/检测 + 预热,然后退出(沙箱保留) |
-| `--cleanup` | 列出+销毁所有现有沙箱,然后退出 |
+| `--cleanup` | 列出+销毁所有现有沙箱,然后退出(sandboxsched 按归属标签限定作用域:仅销毁本配置 `sandbox_group` 内 bench-core 创建的沙箱;其他 group 或其他工具的沙箱不动) |
 | `-o, --output-dir` | 覆盖报告输出目录 |
 | `--report-format` | `txt`(默认)/ `xlsx` / `both`(xlsx 额外产出 openpyxl 工作簿) |
 | `--vm-monitor` | `auto`(默认,按 provider `vmm_type`)/ `true` / `false` |
@@ -331,8 +339,8 @@ coding 配置里的 `ubuntu-openclaw-coding-{ts,go,python}:24.04-arm64` 是占�
 
 ## 8. Replay 工作流
 
-`workflow_type: replay` 把录制的 SWE-bench agent 轨迹(有序 shell + `str_replace_editor`
-动作,带 per-step `delay_time`)通过 `provider.exec()` 原样回放。同一份压力曲线可跑在
+`workflow_type: replay` 把录制的 agent 轨迹(SWE-bench / WebArena / OSWorld;有序 shell +
+`str_replace_editor` 动作,带 per-step `delay_time`)通过 `provider.exec()` 原样回放。同一份压力曲线可跑在
 aenv / aenv-go(lifecycle pause/resume / 临时模式)、cubesandbox 或 e2b/docker(exec_only)上。
 `aenv-go` 从 `aenv` 继承全部 capability(lifecycle / ephemeral / snapshot),换 `--provider aenv-go`
 即把同一份回放压测切到 Go worker 客户端。
@@ -414,10 +422,11 @@ bench-core --provider aenv --config config/common/replay.yaml -n 768
 
 ### 8.3 轨迹格式与 template_manifest
 
-- **轨迹池。** 仓库里的 replay 配置已默认指向自带数据:`replay.trajectory_dir` =
-  `artifacts/traces/replays`(55 条)、`replay.template_manifest` = `artifacts/traces/image-map.json`
-  (逐轨迹模板名)。换成自己的数据时改这两个键(池子为空 = 回放 0 步);oversub driver 从 sweep
-  配置的 `base_config` 继承这两个路径。
+- **轨迹池与场景。** 仓库自带三套 E2E 场景(SWE-bench / WebArena / OSWorld),目录约定、
+  选择优先级(`--scenario` > `replay.scenario` > 默认 `swe-bench`)、`dataset.yaml` 与
+  `image-map.json` 的语义见 [E2E Bench 指南](e2e-bench-zh.md)。显式写 `replay.trajectory_dir`
+  会完全绕过场景(池子为空 = 回放 0 步);oversub driver 从 sweep 配置的 `base_config` /
+  `scenario` 继承同一份解析。
 - bench-core 的 loader 期望每个轨迹 JSON 为
   `{instance_id, environment, trajectory:[{action, delay_time}, ...]}`,在首个
   `submit/finish/done` 处截断(见 `src/bench_core/payload/replay_payload.py`)。若你的轨迹是别的
@@ -552,7 +561,7 @@ bench-core --provider aenv --config config/common/replay.yaml -n 768
 > 1:1(无超卖)且 QPS / inflight 熔断旋钮未设时,`capacity_wait`/`rate_pacing`/`inflight` 及 resume/pause 的 rate-pacing/inflight 分量合理为 0,只在超卖 + 控制面限流时非 0;`natural_delay` 只要轨迹有步间间隔且 `delay_scale > 0` 即非 0,是 1:1 下的主要非生产项。
 > host 级系统资源(CPU/内存/NUMA)在独立的 vm_monitor `resource_report.xlsx`(`monitor.merge_report: false`),或合并进本工作簿的 `VM_Stats`/`NUMA_Overview`/`DevKit_TopDown` sheet(`merge_report: true`)。
 
-**log-capture 轮转**(`monitor.log_rotation:`,默认关):开启后 devkit(top-down + memory 并行)→ ksys → `perf stat` 三个采集器**轮转**执行——同一时刻只有一组在跑,避免全并行时互相污染测量。每次轮到某工具就生成一个时间戳命名的 log,落在 `<output_dir>/log_capture/` 下(`devkit/topdown/`、`devkit/memory/`、`ksys/`、`perf/` 四个子目录);轮到几次就有几个文件。旋钮:`interval_sec`(每槽采集时长,默认 15s)、`perf_events`(perf 事件列表或逗号串,缺省用 vm_monitor 内置事件集)。以 stress 锁生命周期为界(锁出现开始、锁消失后跑完当前槽即停),巨大的 `test_duration` 不会把轮转拖过真实压测窗口。依赖 `capture`(auto/true);ub_watch/smap_bw/getfre 保持全并行不变;轮转 log 是原始产物,不进 xlsx sheet(ksys 的 parse 阶段在后台继续,与后续槽位重叠——与全并行模式相同的固有代价)。示例见 `config/common/replay.yaml` monitor 段注释。
+**log-capture 轮转**(`monitor.log_rotation:`,默认关):开启后 devkit(top-down + memory 并行)→ ksys → `perf stat` 三个采集器**轮转**执行——同一时刻只有一组在跑,避免全并行时互相污染测量。每次轮到某工具就生成一个时间戳命名的 log,落在 `<output_dir>/log_capture/` 下(`devkit/topdown/`、`devkit/memory/`、`ksys/`、`perf/` 四个子目录);轮到几次就有几个文件。旋钮:`interval_sec`(每槽采集时长,默认 15s)、`perf_events`(perf 事件列表或逗号串,缺省用 vm_monitor 内置事件集)。以 stress 锁生命周期为界(锁出现开始、锁消失后跑完当前槽即停),巨大的 `test_duration` 不会把轮转拖过真实压测窗口。依赖 `capture`(auto/true);ub_watch/getfre 保持全并行不变;轮转 log 是原始产物,不进 xlsx sheet(ksys 的 parse 阶段在后台继续,与后续槽位重叠——与全并行模式相同的固有代价)。示例见 `config/common/replay.yaml` monitor 段注释。
 
 ### 8.5 超卖扫描与对比 (`oversub-bench` / `oversub-compare`)
 
