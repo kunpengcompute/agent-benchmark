@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from bench_core.bench import run_benchmark
-from bench_core.bench_cli import TRACES_ROOT
+from bench_core.bench_cli import SCENARIOS_ROOT
 from bench_core.config import KernelConfig
 from bench_core.task_runner.browser import BrowserConfig
 from bench_core.task_runner.replay import ReplayConfig
@@ -23,8 +23,8 @@ from env_provider.fake import FakeProvider
 REPLAY_FIXTURES = Path(__file__).parent / "fixtures" / "replay"
 # The scenario resolves to absolute paths (anchored at the repo root, not the
 # CWD), so the expected values are derived from the same anchor.
-SWE_BENCH_REPLAYS = (TRACES_ROOT / "swe-bench" / "replays").as_posix()
-SWE_BENCH_MAP = (TRACES_ROOT / "swe-bench" / "image-map.json").as_posix()
+SWE_BENCH_REPLAYS = (SCENARIOS_ROOT / "swe-bench" / "traces" / "replays").as_posix()
+SWE_BENCH_MAP = (SCENARIOS_ROOT / "swe-bench" / "traces" / "image-map.json").as_posix()
 
 
 class _NoReadyProvider(FakeProvider):
@@ -175,7 +175,7 @@ def test_load_config_replay_yaml():
     config, raw = load_config("config/common/replay.yaml")
     assert config.workflow_type == "replay"
     # No explicit trajectory keys in replay.yaml anymore: they resolve from the
-    # default swe-bench scenario under artifacts/traces/.
+    # default swe-bench scenario under artifacts/<scenario>/traces/.
     assert config.workflow_config.replay_trajectory_dir == SWE_BENCH_REPLAYS
     assert config.workflow_config.replay_template_manifest == SWE_BENCH_MAP
     assert config.workflow_config.replay_trajectory_glob == "*.replay.json"
@@ -209,7 +209,7 @@ def test_load_config_osworld_scenario_selects_native_pool(tmp_path, monkeypatch,
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\nreplay:\n  scenario: swe-bench\n  mode: exec_ephemeral\n", encoding="utf-8")
     config, raw = load_config(yml, scenario="osworld")
-    dataset = TRACES_ROOT / "osworld"
+    dataset = SCENARIOS_ROOT / "osworld" / "traces"
     assert config.workflow_config.replay_trajectory_dir == (dataset / directory).as_posix()
     assert config.workflow_config.replay_template_manifest == (dataset / "image-map.json").as_posix()
     assert raw["replay"]["scenario"] == "osworld"
@@ -226,7 +226,10 @@ def test_load_config_osworld_scenario_from_yaml(tmp_path, monkeypatch):
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\nreplay:\n  scenario: osworld\n", encoding="utf-8")
     config, _ = load_config(yml)
-    assert config.workflow_config.replay_trajectory_dir == (TRACES_ROOT / "osworld" / "replays-arm").as_posix()
+    assert (
+        config.workflow_config.replay_trajectory_dir
+        == (SCENARIOS_ROOT / "osworld" / "traces" / "replays-arm").as_posix()
+    )
     assert config.workflow_config.replay_scenario == "osworld"
 
 
@@ -256,12 +259,12 @@ def test_osworld_explicit_pool_bypasses_architecture_selection(tmp_path, monkeyp
 def test_scenario_checks_selected_architecture_pool_exists(tmp_path, monkeypatch):
     from bench_core import bench_cli
 
-    dataset = tmp_path / "traces" / "native"
+    dataset = tmp_path / "native" / "traces"
     (dataset / "replays-x86").mkdir(parents=True)
     (dataset / "image-map.json").write_text("{}", encoding="utf-8")
     (dataset / "dataset.yaml").write_text(
         "trajectory_dirs:\n  arm64: replays-arm\n  x86: replays-x86\n", encoding="utf-8")
-    monkeypatch.setattr(bench_cli, "TRACES_ROOT", dataset.parent)
+    monkeypatch.setattr(bench_cli, "SCENARIOS_ROOT", tmp_path)
     monkeypatch.setattr("platform.machine", lambda: "aarch64")
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\n", encoding="utf-8")
@@ -275,11 +278,11 @@ def test_scenario_rejects_invalid_architecture_pool_directory(tmp_path, monkeypa
 
     from bench_core import bench_cli
 
-    dataset = tmp_path / "traces" / "custom"
+    dataset = tmp_path / "custom" / "traces"
     dataset.mkdir(parents=True)
     (dataset / "dataset.yaml").write_text(yaml.safe_dump({"trajectory_dirs": {"arm64": directory}}), encoding="utf-8")
     (dataset / "image-map.json").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(bench_cli, "TRACES_ROOT", dataset.parent)
+    monkeypatch.setattr(bench_cli, "SCENARIOS_ROOT", tmp_path)
     monkeypatch.setattr("platform.machine", lambda: "aarch64")
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\n", encoding="utf-8")
@@ -293,10 +296,10 @@ def test_scenario_rejects_invalid_architecture_mapping(tmp_path, monkeypatch, ma
 
     from bench_core import bench_cli
 
-    dataset = tmp_path / "traces" / "custom"
+    dataset = tmp_path / "custom" / "traces"
     dataset.mkdir(parents=True)
     (dataset / "dataset.yaml").write_text(yaml.safe_dump({"trajectory_dirs": mapping}), encoding="utf-8")
-    monkeypatch.setattr(bench_cli, "TRACES_ROOT", dataset.parent)
+    monkeypatch.setattr(bench_cli, "SCENARIOS_ROOT", tmp_path)
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\n", encoding="utf-8")
     with pytest.raises(ValueError, match="trajectory_dirs must map architectures"):
@@ -359,9 +362,9 @@ def test_load_config_scenario_missing_dataset_files_raises(tmp_path, monkeypatch
     from bench_core import bench_cli
     from bench_core.bench import load_config
 
-    traces = tmp_path / "traces"
-    (traces / "broken" / "replays").mkdir(parents=True)  # manifest missing
-    monkeypatch.setattr(bench_cli, "TRACES_ROOT", traces)
+    scenario = tmp_path / "broken" / "traces"
+    (scenario / "replays").mkdir(parents=True)  # manifest missing
+    monkeypatch.setattr(bench_cli, "SCENARIOS_ROOT", tmp_path)
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\nreplay:\n  mode: lifecycle\n", encoding="utf-8")
     with pytest.raises(ValueError, match="image-map.json"):
@@ -383,7 +386,7 @@ def test_load_config_implicit_default_scenario_absent_warns(tmp_path, monkeypatc
     from bench_core import bench_cli
     from bench_core.bench import load_config
 
-    monkeypatch.setattr(bench_cli, "TRACES_ROOT", tmp_path / "no-traces")
+    monkeypatch.setattr(bench_cli, "SCENARIOS_ROOT", tmp_path / "no-artifacts")
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\nreplay:\n  mode: lifecycle\n", encoding="utf-8")
     with caplog.at_level(logging.WARNING):
@@ -404,6 +407,7 @@ def test_load_config_warns_when_explicit_pool_dir_is_missing(tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
         config, _ = load_config(yml)
     assert "is not a directory" in caplog.text
+    assert "artifacts/<name>/traces/" in caplog.text
     assert config.workflow_config.replay_trajectory_dir == "/nope/missing"
 
 

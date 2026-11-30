@@ -1,4 +1,4 @@
-# bench-core Usage Guide (src kernel)
+# bench-core Usage Guide
 
 [**中文版**](bench-core-usage-zh.md)
 
@@ -33,7 +33,7 @@ same load curve on any backend**.
 
 ```bash
 python3 -m venv venv && source venv/bin/activate
-python -m pip install -e .
+pip install -e .
 
 # 1) kernel smoke — no backend SDK, a few seconds
 bench-core --provider fake --config config/common/browser.yaml --create-only -n 1
@@ -58,8 +58,9 @@ box:
   Build the worker first ([go-client/README.md](../../go-client/README.md)),
   then `--provider aenv-go` reuses the same YAML (`aenv_go:` keys fall back to `aenv:`).
 - **replay** — the pool and its template manifest are pre-wired to the bundled 55
-  (`artifacts/traces/swe-bench/{replays,image-map.json}`, resolved from the default
-  `replay.scenario: swe-bench`, §8.3), so a fresh checkout runs.
+  (`artifacts/swe-bench/traces/{replays,image-map.json}`, resolved from the default
+  `replay.scenario: swe-bench`, §8.3), so a fresh checkout runs. Other datasets:
+  [E2E Bench](e2e-bench.md).
 - **docker** — `docker.image` must exist locally (the shipped names are placeholders, §7).
 
 The `-n` cap matters: the shipped replay profiles declare a full 384-sandbox fleet, so without it
@@ -87,7 +88,7 @@ After an editable install both `bench-core` and `python -m bench_core` work with
 ```bash
 python3 -m venv venv
 source venv/bin/activate
-python -m pip install -e .
+pip install -e .
 ```
 
 `pip install -e .` pulls the core deps declared in `pyproject.toml` (`e2b`, `psutil`, `paramiko`,
@@ -176,6 +177,9 @@ any backend**.
 | `replay-exec-only.yaml` | replay | exec_only baseline (e2b/docker/fake) |
 | `replay-ephemeral.yaml` | replay | exec_ephemeral profile (`EphemeralCapable` provider) |
 
+The MicroBench families (coding / document / browser) are described in
+[MicroBench](micro-bench.md); E2E datasets and run recipes are in [E2E Bench](e2e-bench.md).
+
 ### 2.3 Why the coding configs are so thin
 
 All three coding configs **omit `source_files`** — `KernelConfig.__post_init__` auto-fills
@@ -214,15 +218,16 @@ docker `Config.from_raw` never reads it.)
 ## 3. CLI
 
 ```text
-bench-core --config <yaml> --provider {fake,e2b,docker,aenv,cubesandbox} [mode/params]
+bench-core --config <yaml> --provider {fake,e2b,docker,aenv,aenv-go,sandboxsched,cubesandbox} [mode/params]
 ```
 
 | Flag | Description |
 |------|-------------|
 | `--config` | YAML config path |
-| `--provider` | `fake` (no SDK) / `e2b` / `docker` / `aenv` / `cubesandbox` |
+| `--provider` | `fake` (no SDK) / `e2b` / `docker` / `aenv` / `aenv-go` / `sandboxsched` / `cubesandbox` |
 | `-n, --total-count` | override sandbox count |
 | `--workflow-type` | `browser` / `coding` / `document` / `replay` |
+| `--scenario` | replay dataset scenario (`swe-bench` / `webarena` / `osworld`); CLI beats `replay.scenario`, and an explicit `replay.trajectory_dir` bypasses the scenario |
 | `-bm, --benchmark-mode` | `fixed` / `round_robin` |
 | `--round-count` / `--round-size` / `--test-duration` / `--benchmark-percent` | override benchmark params |
 | `--create-only` | create + ready-check + persist IDs, then exit (keep running) |
@@ -396,8 +401,8 @@ placeholders — build them first (with the language toolchain + project repo) b
 
 ## 8. Replay workflow
 
-`workflow_type: replay` replays recorded SWE-bench agent trajectories (ordered shell +
-`str_replace_editor` actions, each with a per-step `delay_time`) verbatim through
+`workflow_type: replay` replays recorded agent trajectories (SWE-bench / WebArena / OSWorld;
+ordered shell + `str_replace_editor` actions, each with a per-step `delay_time`) verbatim through
 `provider.exec()`. The same profile runs on aenv / aenv-go (lifecycle pause/resume / ephemeral),
 cubesandbox, or e2b/docker (exec_only). `aenv-go` inherits all capabilities (lifecycle /
 ephemeral / snapshot) from `aenv`, so `--provider aenv-go` switches the same replay to the
@@ -483,12 +488,12 @@ bench-core --provider aenv --config config/common/replay.yaml -n 768
 
 ### 8.3 Trajectory format and template_manifest
 
-- **Trajectory pool.** The shipped replay profiles already point at the bundled data — the default
-  `replay.scenario: swe-bench` resolves `replay.trajectory_dir` to
-  `artifacts/traces/swe-bench/replays` (55 trajectories) and `replay.template_manifest` to
-  `artifacts/traces/swe-bench/image-map.json` (one template name per trajectory). Change
-  `replay.scenario` for your own pack, or write the two keys explicitly; an empty pool replays zero
-  steps. The oversub driver inherits the same resolution from the sweep's `base_config` / `scenario`.
+- **Trajectory pool and scenarios.** The repo ships three E2E scenarios (SWE-bench / WebArena /
+  OSWorld). For the directory layout, selection precedence (`--scenario` > `replay.scenario` >
+  default `swe-bench`) and the `dataset.yaml` / `image-map.json` semantics, see
+  [E2E Bench](e2e-bench.md). An explicit `replay.trajectory_dir` bypasses the scenario entirely
+  (an empty pool replays zero steps); the oversub driver inherits the same resolution from the
+  sweep's `base_config` / `scenario`.
 - The loader (`src/bench_core/payload/replay_payload.py`) expects each trajectory JSON to be
   `{instance_id, environment, trajectory: [{action, delay_time}, …]}` (`environment`
   defaults to `"main"`, `instance_id` falls back to the filename stem), truncated at the

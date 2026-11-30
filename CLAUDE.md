@@ -23,15 +23,16 @@ Scenarios / providers (all behind the SDK-free `env_provider` contract):
 
 The replay workflow (`exec_only` / `lifecycle` / `exec_ephemeral`) replays recorded
 agent trajectories against a backend. The bundled 55-trajectory pool
-(`artifacts/traces/swe-bench/replays`) + `artifacts/traces/swe-bench/image-map.json`
+(`artifacts/swe-bench/traces/replays`) + `artifacts/swe-bench/traces/image-map.json`
 manifest are resolved by `replay.scenario` (default `swe-bench`; the `--scenario`
 CLI flag wins) into the replay pointer keys, so a replay config runs out of the
-box. Datasets are organized per scenario under `artifacts/traces/<scenario>/`
-(`replays/` + `image-map.json` + `dataset.yaml`); the root is anchored at the repo
-root (not the CWD), the resolved pointers are absolute, and the applied scenario
-is written back to `replay.scenario` so trial.yaml, `run_summary.json` and the
-sweep report record the data axis (`--reuse` refuses to cross scenarios). The
-legacy DIY escape hatch is unchanged: a YAML-explicit `replay.trajectory_dir`
+box. Datasets are organized per scenario under `artifacts/<scenario>/`
+(`traces/replays/` + `traces/image-map.json` + `traces/dataset.yaml`, plus
+`images/` and a `README.md` / `README-zh.md` runbook); the root is anchored at
+the repo root (not the CWD), the resolved pointers are absolute, and the applied
+scenario is written back to `replay.scenario` so trial.yaml, `run_summary.json`
+and the sweep report record the data axis (`--reuse` refuses to cross scenarios).
+The legacy DIY escape hatch is unchanged: a YAML-explicit `replay.trajectory_dir`
 (optionally also `replay.template_manifest`) bypasses the scenario machinery
 entirely.
 
@@ -119,7 +120,7 @@ entries are `bench-core = "bench_core.bench_cli:main"`,
 
 ## Architecture
 
-### Layered architecture (src kernel)
+### Layered architecture (bench-core)
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -274,11 +275,13 @@ src/vm_monitor/              host-level resource collector (vm-monitor CLI: base
 config/common/               backend-agnostic workflow configs (one file per workflow)
 config/oversub/              oversub sweep profiles + compare manifest
 config/tools/                getfre_config.yaml (getfre collector template)
-artifacts/traces/swe-bench/replays/   55 bundled trajectories (.replay.json)
-artifacts/traces/swe-bench/image-map.json  trajectory -> template manifest (--scenario default)
-artifacts/traces/swe-bench/dataset.yaml    dataset metadata (glob:) for the swe-bench scenario
-artifacts/images/swe-bench/  image manifest + download-images.sh + build_template.py
-artifacts/images/osworld/    OSWorld download-images.sh + build-template.py
+artifacts/swe-bench/traces/replays/      55 bundled trajectories (.replay.json)
+artifacts/swe-bench/traces/image-map.json  trajectory -> template manifest (--scenario default)
+artifacts/swe-bench/traces/dataset.yaml    dataset metadata (glob:) for the swe-bench scenario
+artifacts/webarena/traces/                28 browser trajectories + image-map.json
+artifacts/osworld/traces/                 18 desktop trajectories (arm/x86 pools) + image-map.json
+artifacts/<scenario>/images/              image manifest + download / build scripts
+artifacts/<scenario>/README{,-zh}.md      scenario runbook (EN / zh)
 docs/guide/                  bench-core, oversub-bench and vm-monitor usage guides (EN + zh)
 docs/dev/                    metrics-reference.md (kernel + vm_monitor metrics & formulas)
 agent_replay/                early replay impl, kept for reference (to be deprecated)
@@ -288,7 +291,9 @@ bench-core reports go to each config's `report.output_dir` + `filename_prefix`. 
 
 ## Related Documentation
 
+- [docs/guide/e2e-bench-zh.md](docs/guide/e2e-bench-zh.md) / [docs/guide/e2e-bench.md](docs/guide/e2e-bench.md) — E2E Bench: scenario resolution, three-scenario comparison, custom data (CN / EN)
+- [docs/guide/micro-bench-zh.md](docs/guide/micro-bench-zh.md) / [docs/guide/micro-bench.md](docs/guide/micro-bench.md) — MicroBench: coding / document / browser core chains (CN / EN)
 - [docs/guide/bench-core-usage-zh.md](docs/guide/bench-core-usage-zh.md) / [docs/guide/bench-core-usage.md](docs/guide/bench-core-usage.md) — install→config→CLI→cleanup→troubleshooting (CN / EN)
 - [docs/guide/oversub-bench-usage-zh.md](docs/guide/oversub-bench-usage-zh.md) / [docs/guide/oversub-bench-usage.md](docs/guide/oversub-bench-usage.md) — oversub sweep driver + oversub-compare (CN / EN)
 - [docs/guide/vm-monitor-usage-zh.md](docs/guide/vm-monitor-usage-zh.md) / [docs/guide/vm-monitor-usage.md](docs/guide/vm-monitor-usage.md) — vm-monitor collector CLI, `.env` tool paths, capture modes (CN / EN)
-- [docs/dev/metrics-reference.md](docs/dev/metrics-reference.md) — bench_core kernel + vm_monitor sheet metrics, `/proc` & `/sys` collection sources, calculation formulas
+- [docs/dev/metrics-reference.md](docs/dev/metrics-reference.md) / [docs/dev/metrics-reference-zh.md](docs/dev/metrics-reference-zh.md) — bench_core kernel + vm_monitor sheet metrics, `/proc` & `/sys` collection sources, calculation formulas (EN / CN)

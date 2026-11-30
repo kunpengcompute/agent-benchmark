@@ -36,11 +36,11 @@ cubesandbox:
     CUBE_API_KEY: your_cube_api_key_here
     CUBE_SANDBOX_DOMAIN: cube.app
 sandbox:
-  total_count: 96
+  total_count: 384
   detect_existing: false
   create_only: false
 create_batch:
-  size: 96
+  size: 384
   interval: 1
 task_batch:
   size: 5
@@ -56,7 +56,7 @@ replay:
   stop_on_error: false
   mode: exec_ephemeral
   multiplier: 2
-  running_concurrency: 96
+  running_concurrency: 384
   control_plane_qps: 1000.0
   control_plane_inflight_cap: 1024
   pause_duration_sec: 0.0

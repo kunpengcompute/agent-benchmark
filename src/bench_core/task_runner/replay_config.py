@@ -67,7 +67,7 @@ class ReplayConfig(WorkflowConfigBase):
 
     replay_trajectory_dir: str = "trajectories"
     replay_trajectory_glob: str = "*.replay.json"
-    # Which dataset under artifacts/traces/ the pool was resolved from (the
+    # Which dataset under artifacts/<scenario>/traces/ the pool was resolved from (the
     # applied scenario -- never a defaulted one that was skipped). Recorded so a
     # run summary / trial config states its data axis: two datasets must not be
     # compared as one series, and --reuse must not cross them. None for an

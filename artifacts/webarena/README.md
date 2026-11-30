@@ -1,0 +1,75 @@
+# WebArena scenario (E2E Bench)
+
+[中文版](README-zh.md)
+
+Full-trajectory replay of 28 WebArena browser-agent tasks against a real GitLab + Magento site pair. Part of [E2E Bench](../../docs/guide/e2e-bench.md); this page is the concrete runbook.
+
+## 1. Workload
+
+| Item | Value |
+|---|---|
+| Trajectories | 28 (`traces/replays/*.replay.json`) |
+| Steps | 410 (each trajectory starts with 4 login steps) |
+| Template | `browser-webarena` (shared by all 28) |
+| Sites | GitLab `:8023`, Magento `:7770` |
+| Success | `exit_code == 0 and not timed_out` |
+
+15 of the 410 steps are intentional no-ops: 11 are terminal steps where the agent outputs a final answer (empty action, `is_done: true` in the source history), and 4 are coordinate / index interactions with no semantic selector (kept as bash comment no-ops). Both count as success, exit code 0.
+
+## 2. Dataset files
+
+```text
+traces/
+├── dataset.yaml       # glob: *.replay.json
+├── image-map.json     # all 28 trajectories -> browser-webarena
+└── replays/           # the 28 *.replay.json trajectories
+```
+
+Actions record the sites as the placeholders `http://127.0.0.1:8023` and `http://127.0.0.1:7770`. At load time the host is replaced with `replay.target_host`; ports and paths stay as recorded.
+
+## 3. Images and templates
+
+```bash
+# 1) Start the site pair (public registry images)
+docker run -d --name webarena-gitlab -p 8023:8023 -e SITE_HOST=<site-ip> \
+  swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-gitlab:latest
+docker run -d --name webarena-verified-shopping -p 7770:80 -e SITE_HOST=<site-ip> \
+  swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-verified-shopping:latest
+
+# 2) Pull and build the browser template (dual-arch: x86_64 / arm64)
+bash artifacts/webarena/images/download-images.sh
+python artifacts/webarena/images/build-template.py
+```
+
+`build-template.py` defaults to `--name browser-webarena`, `--cpu 2`, `--memory 4096`, `--timeout 1800`; override the image with `--image`. The image ships agent-browser 0.43.0 plus a hardening shim: CDP cold-start retry, SPA element retry, `ERR_ABORTED` retry, exit-code normalization (0.43.0 returns 2 on success), and `AGENT_BROWSER_PROFILE` session persistence. The site images are arm-only; on an x86 host deploy them on an arm machine and point `REPLAY_TARGET_HOST` at it.
+
+## 4. Config
+
+`config/common/webarena-replay.yaml` sets `replay.scenario: webarena`, `template: browser-webarena`, `mode: exec_ephemeral`, `multiplier: 2`, `target_host: null`, `site_preflight: true`.
+
+## 5. Run
+
+```bash
+# Connectivity / small run
+REPLAY_TARGET_HOST=<site-ip> bench-core --provider aenv --config config/common/webarena-replay.yaml -n 8
+
+# Per-trajectory validation: set replay.multiplier: 1, then -n 28
+REPLAY_TARGET_HOST=<site-ip> bench-core --provider aenv --config config/common/webarena-replay.yaml -n 28
+
+# Oversubscription sweep
+REPLAY_TARGET_HOST=<site-ip> oversub-bench --sweep-config config/oversub/webarena-exec-ephemeral-1to3.yaml
+```
+
+The standard 1:1 oversubscription baseline is **384 sandboxes** (1.5 TiB host / 4 GiB per sandbox). `config/common/webarena-replay.yaml` declares `total_count: 384` / `running_concurrency: 384`, and the sweep inherits N=384, so `total_count = k × 384` for ratio k and the 384 slots replay the 28-task pool.
+
+`target_host` must be a bare IP or hostname — no port, no path. With the default `multiplier: 2`, each slot runs two trajectories, so `-n 14` covers only about 15 of 28; use `multiplier: 1` for full per-trajectory coverage. `site_preflight: true` probes `:8023` and `:7770` before creating any sandbox; set it to `false` when the sites are reachable from inside sandboxes but not from the AENV host.
+
+## 6. Verification and gotchas
+
+- Reference result: 28 trajectories / 410 steps, 100% pass, 14-way parallel at `delay_scale: 1.0`.
+- Site startup: GitLab 30–60 s, Magento 60–90 s. GitLab credentials are `root` / `password`; `file-max` / `env-ctrl` warnings during startup are noise.
+- Same-host deployment: AENV blocks sandbox egress to the host IP by default. Allow the site ports:
+  `iptables -I INPUT -s 10.11.0.0/16 -i aenv-+ -p tcp -m multiport --dports 8023,7770 -j ACCEPT` (also `veth-+`). Separate-host deployment does not need it.
+- A system HTTP proxy on the client needs `NO_PROXY=<aenv-host>` for the e2b SDK API traffic; the site preflight connects directly.
+- Magento fixes its DB `base_url` at startup and self-heals every 5 minutes. If the homepage still redirects to an old IP, clear `/var/www/magento2/var/cache`.
+- When baking the shim into an image from a Windows checkout, use the LF version (`git cat-file blob`); a CRLF shebang makes every step return 127.

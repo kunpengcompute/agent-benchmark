@@ -1,4 +1,4 @@
-# bench-core 使用指南（src 内核）
+# bench-core 使用指南
 
 > 第一次用先看仓库 [README](../../README.md) 的「快速开始」(fake → docker → aenv 三档);
 > 本文覆盖其后的一切细节。
@@ -24,7 +24,7 @@
 
 ```bash
 python3 -m venv venv && source venv/bin/activate
-python -m pip install -e .
+pip install -e .
 
 # 1)内核冒烟 —— 不需要任何后端 SDK,几秒钟
 bench-core --provider fake --config config/common/browser.yaml --create-only -n 1
@@ -47,8 +47,8 @@ bench-core --provider docker --config config/common/docker-browser.yaml --create
   [go-client/README.md](../../go-client/README.md) 构建 worker;
   构建后 `--provider aenv-go` 直接用同一份配置(`aenv_go:` 块缺键全部回落 `aenv:`)。
 - **replay** —— 轨迹池与模板清单已预置为仓库自带的 55 条
-  (`artifacts/traces/swe-bench/{replays,image-map.json}`,由 `replay.scenario` 默认
-  `swe-bench` 解析,§8.3),开箱即可回放。
+  (`artifacts/swe-bench/traces/{replays,image-map.json}`,由 `replay.scenario` 默认
+  `swe-bench` 解析,§8.3),开箱即可回放;其他场景见 [E2E Bench 指南](e2e-bench-zh.md)。
 - **docker** —— `docker.image` 必须是本地已存在的镜像(仓库里的名字是占位,见 §7)。
 
 `-n` 这个上限是有意义的:仓库里的 replay 配置默认声明 384 个沙箱,不加 `-n` 的话一次"短跑"
@@ -74,7 +74,7 @@ editable 安装后,`bench-core` 和 `python -m bench_core` 都可直接用,**无
 ```bash
 python3 -m venv venv
 source venv/bin/activate
-python -m pip install -e .
+pip install -e .
 ```
 
 `pip install -e .` 会按 `pyproject.toml` 拉取核心依赖(`e2b`、`psutil`、`paramiko`、
@@ -158,6 +158,9 @@ report:       { output_dir: "results/browser", filename_prefix: "browser_bench" 
 | `replay-exec-only.yaml` | replay | exec_only 基线(e2b/docker/fake) |
 | `replay-ephemeral.yaml` | replay | exec_ephemeral profile(`EphemeralCapable` provider) |
 
+MicroBench 三族(coding / document / browser)的链路与配置差异见
+[MicroBench 指南](micro-bench-zh.md);E2E 场景的数据与跑法见 [E2E Bench 指南](e2e-bench-zh.md)。
+
 ### 2.3 coding 配置为何这么薄
 
 三个 coding 配置都**省略了 `source_files`**——内核 `KernelConfig.__post_init__` 会按
@@ -186,15 +189,16 @@ YAML 里 `your_e2b_access_token_here` / `your_e2b_api_key_here` 是占位符。
 ## 3. CLI
 
 ```
-bench-core --config <yaml> --provider {fake,e2b,docker,aenv,cubesandbox} [模式/参数]
+bench-core --config <yaml> --provider {fake,e2b,docker,aenv,aenv-go,sandboxsched,cubesandbox} [模式/参数]
 ```
 
 | 参数 | 说明 |
 |------|------|
 | `--config` | YAML 配置路径 |
-| `--provider` | `fake`(无 SDK)/ `e2b` / `docker` / `aenv` / `cubesandbox` |
+| `--provider` | `fake`(无 SDK)/ `e2b` / `docker` / `aenv` / `aenv-go` / `sandboxsched` / `cubesandbox` |
 | `-n, --total-count` | 覆盖沙箱总数 |
 | `--workflow-type` | `browser` / `coding` / `document` / `replay` |
+| `--scenario` | replay 数据集场景（`swe-bench` / `webarena` / `osworld`）；CLI 优先于 `replay.scenario`，显式 `replay.trajectory_dir` 则完全绕过 |
 | `-bm, --benchmark-mode` | `fixed` / `round_robin` |
 | `--round-count` / `--round-size` / `--test-duration` / `--benchmark-percent` | 覆盖压测参数 |
 | `--create-only` | 只创建+就绪检查+存 ID,然后退出(沙箱保留) |
@@ -335,8 +339,8 @@ coding 配置里的 `ubuntu-openclaw-coding-{ts,go,python}:24.04-arm64` 是占�
 
 ## 8. Replay 工作流
 
-`workflow_type: replay` 把录制的 SWE-bench agent 轨迹(有序 shell + `str_replace_editor`
-动作,带 per-step `delay_time`)通过 `provider.exec()` 原样回放。同一份压力曲线可跑在
+`workflow_type: replay` 把录制的 agent 轨迹(SWE-bench / WebArena / OSWorld;有序 shell +
+`str_replace_editor` 动作,带 per-step `delay_time`)通过 `provider.exec()` 原样回放。同一份压力曲线可跑在
 aenv / aenv-go(lifecycle pause/resume / 临时模式)、cubesandbox 或 e2b/docker(exec_only)上。
 `aenv-go` 从 `aenv` 继承全部 capability(lifecycle / ephemeral / snapshot),换 `--provider aenv-go`
 即把同一份回放压测切到 Go worker 客户端。
@@ -418,12 +422,11 @@ bench-core --provider aenv --config config/common/replay.yaml -n 768
 
 ### 8.3 轨迹格式与 template_manifest
 
-- **轨迹池。** 仓库里的 replay 配置已默认指向自带数据:`replay.scenario`(默认 `swe-bench`)
-  把 `replay.trajectory_dir` 解析到 `artifacts/traces/swe-bench/replays`(55 条)、
-  `replay.template_manifest` 解析到 `artifacts/traces/swe-bench/image-map.json`(逐轨迹
-  模板名)。换成自己的数据时改 `replay.scenario` 指向 `artifacts/traces/<name>/`,或显式写
-  这两个键(池子为空 = 回放 0 步);oversub driver 从 sweep 配置的 `base_config` / `scenario`
-  继承这份解析。
+- **轨迹池与场景。** 仓库自带三套 E2E 场景(SWE-bench / WebArena / OSWorld),目录约定、
+  选择优先级(`--scenario` > `replay.scenario` > 默认 `swe-bench`)、`dataset.yaml` 与
+  `image-map.json` 的语义见 [E2E Bench 指南](e2e-bench-zh.md)。显式写 `replay.trajectory_dir`
+  会完全绕过场景(池子为空 = 回放 0 步);oversub driver 从 sweep 配置的 `base_config` /
+  `scenario` 继承同一份解析。
 - bench-core 的 loader 期望每个轨迹 JSON 为
   `{instance_id, environment, trajectory:[{action, delay_time}, ...]}`,在首个
   `submit/finish/done` 处截断(见 `src/bench_core/payload/replay_payload.py`)。若你的轨迹是别的

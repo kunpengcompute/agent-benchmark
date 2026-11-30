@@ -118,8 +118,8 @@ task_batch:
 replay:
   # Trajectory pool + template map are resolved from replay.scenario (or the
   # --scenario CLI flag, which wins). Default swe-bench ->
-  # artifacts/traces/swe-bench/{replays,image-map.json,dataset.yaml}; a dataset
-  # is organized as one artifacts/traces/<scenario>/ dir. Set
+  # artifacts/swe-bench/traces/{replays,image-map.json,dataset.yaml}; a dataset
+  # is organized as one artifacts/<scenario>/traces/ dir. Set
   # replay.trajectory_dir explicitly to point at a custom pool instead.
   scenario: swe-bench
   # --- DIY alternative (legacy behavior, bypasses the scenario entirely):
