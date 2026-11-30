@@ -1,5 +1,7 @@
 # Metrics Reference
 
+[中文版](metrics-reference-zh.md)
+
 This document describes every metric produced by the **two active instrumentation paths** in Agent VM Bench:
 
 - **Part I — `bench_core` kernel** (`src/bench_core/`, `bench-core` CLI): the host-agnostic stress kernel. Sandbox **creation timing** + **workflow task metrics** (browser / coding / document).
@@ -550,7 +552,7 @@ jiffies are the authoritative source.
 > carried forward. CPU% and jiffies are read for every VM on every sample
 > regardless. Small and THP-backed fleets fit the budget and refresh every
 > sample (stride 1, the pre-existing behavior); a stride > 1 is logged once at
-> INFO. Measurements: [experiments/vm_monitor_perf](experiments/vm_monitor_perf/RESULTS.md).
+> INFO. Measurements from the internal 192-VM fleet experiment.
 
 | Metric | Formula |
 |--------|---------|
@@ -610,8 +612,7 @@ Per node, from `/sys/devices/system/node/node{N}/meminfo` (kB → /1024 → MB):
 | `Usage (%)` | `Used / Total × 100` (0 when `Total = 0`) |
 
 `SwapCached` / `Active` / `Inactive` / `AnonPages` / `FilePages` are passed
-through verbatim; only the seven sheet columns in [2.2](#numa_memory_timeline--focus-nodes-only)
-are exported, the rest stay in history.
+through verbatim; only the NUMA sheet columns (2.7) are exported, the rest stay in history.
 
 ### NUMA CPU (`collect_numa_cpu`)
 
