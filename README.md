@@ -110,7 +110,7 @@ MicroBench 不走 `replay` 工作流：没有轨迹池、没有模板清单，�
 
 ## 超分扫描
 
-只作用于 E2E replay：按超分比自动跑一组 trial，输出退化曲线。
+只作用于 E2E replay：按超分比自动跑一组 trial，输出退化曲线。1:1 基线是 384 个槽位（N），`ratios` 是 k，每个 trial 的 `total_count = k × 384`。
 
 ```bash
 oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.yaml

@@ -56,20 +56,20 @@ bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenar
 # 2) Per-trajectory validation: replay.multiplier: 1, one trajectory per slot
 bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario osworld -n 18
 
-# 3) Oversubscription sweep (N = pool size = 18)
+# 3) Oversubscription sweep (baseline 1:1 = 384 slots)
 oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.yaml \
-  --scenario osworld --running-concurrency 18
+  --scenario osworld --running-concurrency 384
 ```
 
 The profile is `config/common/replay-ephemeral.yaml`; `--scenario osworld` selects this dataset. Knobs to edit:
 
 - `replay.scenario` — set to `osworld` instead of passing `--scenario` on every command.
-- `replay.delay_scale` — `0.02` for a quick connectivity/step check, `1.0` for real numbers.
-- `replay.multiplier` — `1` for exactly one trajectory per slot (all 18 tasks), `2` (shipped default) for throughput.
+- `replay.delay_scale` — keep `1.0` (the shipped default) for recorded think time.
+- `replay.multiplier` — `1` for one trajectory per slot (all 18 tasks are reused across slots), `2` (shipped default) for throughput.
 - `test.duration` — the window; it must cover one trajectory's recorded duration (342 steps per task).
 - `sandbox.total_count` — prefer `-n`: it is applied after config validation, so `-n 18` works with the shipped 384. If you edit `total_count` in the YAML, also set `replay.running_concurrency` ≤ it.
 
-For the sweep, copy `config/oversub/exec-ephemeral-1to3.yaml` and edit `scenario: osworld`, `running_concurrency: 18` (N = one slot per task), `ratios` (k values), `multiplier` (M; use 1 for a per-task sweep), `test_duration`, and `provider`. The CLI equivalents are `--scenario osworld --running-concurrency 18 --ratios 1,2,3 --multiplier 1 --test-duration <sec>`.
+For the sweep, copy `config/oversub/exec-ephemeral-1to3.yaml` and edit `scenario: osworld`, `running_concurrency: 384` (the same 1:1 baseline as every scenario — the 384 slots replay the 18-task pool repeatedly), `ratios` (k values), `multiplier` (M; use 1 for a clean per-slot pass), `test_duration`, and `provider`. The CLI equivalents are `--scenario osworld --running-concurrency 384 --ratios 1,2,3 --multiplier 1 --test-duration <sec>`.
 
 Do not set `replay.trajectory_dir` or `replay.template_manifest`: an explicit pool bypasses the scenario, including its architecture selection.
 
