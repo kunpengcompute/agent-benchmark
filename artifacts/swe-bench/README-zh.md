@@ -50,15 +50,24 @@ python artifacts/swe-bench/images/build_template.py             # 校验架构 -
 ## 5. 跑法
 
 ```bash
-# 连通性 / 小规模：8 个槽位、10 分钟窗口
+# 1) 连通性 / 小规模：8 个槽位、10 分钟窗口
 bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8 --test-duration 600
 
-# 逐条验证：把 replay.multiplier 改成 1，再让每条轨迹各跑一次
+# 2) 逐条验证：replay.multiplier: 1，每条轨迹各跑一次
 bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 55
 
-# 超分扫描
+# 3) 超分扫描
 oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.yaml
 ```
+
+配置是 `config/common/replay-ephemeral.yaml`。常改的键：
+
+- `replay.delay_scale` —— `0.02` 用于连通性/步骤快速检查（思考时间压缩 50 倍），出真实数字用 `1.0`。
+- `replay.multiplier` —— `1` 表示每个槽位只跑一条轨迹（逐条全覆盖），`2`（出厂默认）用于吞吐。
+- `test.duration` —— 时间窗，必须覆盖一条轨迹的录制时长（scale 1.0 下最短约 3.5 分钟、中位约 20 分钟）。
+- `sandbox.total_count` —— 优先用 `-n`：它在配置校验之后生效，所以出厂 384 也能 `-n 8`。如果直接改 YAML 的 `total_count`，要同时把 `replay.running_concurrency` 降到 ≤ 它（exec_ephemeral 不用它，但校验仍会检查）。
+
+扫描配置复制 `config/oversub/exec-ephemeral-1to3.yaml`，改 `ratios`（k 值）、`running_concurrency`（N，ratio 基准）、`multiplier`（M）、`test_duration`、`provider`；这些也都有 CLI 覆盖（`--ratios 1,2,3 --running-concurrency 384 --multiplier 2 --test-duration 3600`）。
 
 短跑必须加 `-n`：这些 profile 默认声明 384 个沙箱。默认 `multiplier: 2` 时每个槽位连跑两条轨迹，`-n 14` 的 distinct 覆盖约 14 条；逐条验证请用 `multiplier: 1`。窗口短于一条轨迹时会继续执行步骤，但 `success = 0`——是「没跑完」，不是「没跑起来」。
 

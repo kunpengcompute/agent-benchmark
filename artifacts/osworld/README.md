@@ -50,10 +50,28 @@ Do **not** set `replay.trajectory_dir` or `replay.template_manifest` in the conf
 ## 5. Run
 
 ```bash
+# 1) Connectivity / small run: one slot, compressed think time
+bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario osworld -n 1 --test-duration 600
+
+# 2) Per-trajectory validation: replay.multiplier: 1, one trajectory per slot
 bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario osworld -n 18
+
+# 3) Oversubscription sweep (N = pool size = 18)
+oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.yaml \
+  --scenario osworld --running-concurrency 18
 ```
 
-For per-task coverage use `replay.multiplier: 1`; the profile defaults to 2, so `-n 18` runs 36 trajectory executions.
+The profile is `config/common/replay-ephemeral.yaml`; `--scenario osworld` selects this dataset. Knobs to edit:
+
+- `replay.scenario` — set to `osworld` instead of passing `--scenario` on every command.
+- `replay.delay_scale` — `0.02` for a quick connectivity/step check, `1.0` for real numbers.
+- `replay.multiplier` — `1` for exactly one trajectory per slot (all 18 tasks), `2` (shipped default) for throughput.
+- `test.duration` — the window; it must cover one trajectory's recorded duration (342 steps per task).
+- `sandbox.total_count` — prefer `-n`: it is applied after config validation, so `-n 18` works with the shipped 384. If you edit `total_count` in the YAML, also set `replay.running_concurrency` ≤ it.
+
+For the sweep, copy `config/oversub/exec-ephemeral-1to3.yaml` and edit `scenario: osworld`, `running_concurrency: 18` (N = one slot per task), `ratios` (k values), `multiplier` (M; use 1 for a per-task sweep), `test_duration`, and `provider`. The CLI equivalents are `--scenario osworld --running-concurrency 18 --ratios 1,2,3 --multiplier 1 --test-duration <sec>`.
+
+Do not set `replay.trajectory_dir` or `replay.template_manifest`: an explicit pool bypasses the scenario, including its architecture selection.
 
 ## 6. Verification and gotchas
 
