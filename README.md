@@ -89,9 +89,9 @@ WebArena 另外需要先起两个站点容器：
 
 ```bash
 docker run -d --name webarena-gitlab -p 8023:8023 -e SITE_HOST=<站点IP> \
-  swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-gitlab:latest
+  swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-gitlab@sha256:912abe82fa746e88e42bf36f0a23b5a9810db302ed8898f7d52c857744810a10
 docker run -d --name webarena-verified-shopping -p 7770:80 -e SITE_HOST=<站点IP> \
-  swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-verified-shopping:latest
+  swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-verified-shopping@sha256:75b7e9b55d003e779e36804c0762031a454373f7e90cea4518eae22a24d94155
 ```
 
 轨迹里记的是 `http://127.0.0.1:{8023,7770}` 占位，回放时用 `REPLAY_TARGET_HOST=<站点IP>` 或 `replay.target_host` 替换；`site_preflight` 会在创建沙箱前检查两个端口。完整机制见 [E2E Bench 指南](docs/guide/e2e-bench-zh.md)。

@@ -30,18 +30,18 @@ Actions record the sites as the placeholders `http://127.0.0.1:8023` and `http:/
 ## 3. Images and templates
 
 ```bash
-# 1) Start the site pair (public registry images)
+# 1) Start the site pair (public registry images, pinned to the validated digest)
 docker run -d --name webarena-gitlab -p 8023:8023 -e SITE_HOST=<site-ip> \
-  swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-gitlab:latest
+  swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-gitlab@sha256:912abe82fa746e88e42bf36f0a23b5a9810db302ed8898f7d52c857744810a10
 docker run -d --name webarena-verified-shopping -p 7770:80 -e SITE_HOST=<site-ip> \
-  swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-verified-shopping:latest
+  swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-verified-shopping@sha256:75b7e9b55d003e779e36804c0762031a454373f7e90cea4518eae22a24d94155
 
 # 2) Pull and build the browser template (dual-arch: x86_64 / arm64)
 bash artifacts/webarena/images/download-images.sh
 python artifacts/webarena/images/build-template.py
 ```
 
-`build-template.py` defaults to `--name browser-webarena`, `--cpu 2`, `--memory 4096`, `--timeout 1800`; override the image with `--image`. The image ships agent-browser 0.43.0 plus a hardening shim: CDP cold-start retry, SPA element retry, `ERR_ABORTED` retry, exit-code normalization (0.43.0 returns 2 on success), and `AGENT_BROWSER_PROFILE` session persistence. The site images are arm-only; on an x86 host deploy them on an arm machine and point `REPLAY_TARGET_HOST` at it.
+`build-template.py` defaults to `--name browser-webarena`, `--cpu 2`, `--memory 4096`, `--timeout 1800`; override the image with `--image`. The image ships agent-browser 0.43.0 plus a hardening shim: CDP cold-start retry, SPA element retry, `ERR_ABORTED` retry, exit-code normalization (0.43.0 returns 2 on success), and `AGENT_BROWSER_PROFILE` session persistence. The site images are dual-arch manifest lists (arm64 + amd64) pinned by digest to the build validated by the replay smoke; re-validate before bumping the digests (`:latest` tracks upstream and may drift). For a split deployment point `REPLAY_TARGET_HOST` at the site machine.
 
 ## 4. Config
 
