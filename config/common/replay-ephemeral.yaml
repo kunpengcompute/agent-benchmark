@@ -209,6 +209,7 @@ monitor:
   #   - hugepage
   #   - numa-cpu
   #   - host-stats
+  #   - psi
   # host_procs:
   #   - server:release/server
   # Log-capture rotation (monitor.log_rotation -> vm-monitor --log-rotation + knobs).
