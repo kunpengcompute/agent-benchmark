@@ -116,7 +116,8 @@ def main():
         if (not registry or registry.startswith(("-", "/")) or
                 "://" in registry or any(c.isspace() for c in registry)):
             raise ValueError("--registry must be an image prefix without a URL scheme")
-        basename = f"osworld-official-{image_arch}:latest"
+        image_tag = "no-opencv" if arch == "arm64" else "latest"
+        basename = f"osworld-official-{image_arch}:{image_tag}"
         case = {"name": name,
                 "remote": f"swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/{basename}",
                 "target": f"{registry}/{basename}"}

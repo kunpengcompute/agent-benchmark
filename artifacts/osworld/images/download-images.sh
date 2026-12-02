@@ -24,7 +24,7 @@ esac
 echo "Pulling OSWorld image for $image_arch ($machine_arch)"
 case "$image_arch" in
     arm64)
-        docker pull --platform linux/arm64 swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/osworld-official-arm64:latest
+        docker pull --platform linux/arm64 swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/osworld-official-arm64:no-opencv
         ;;
     x86)
         docker pull --platform linux/amd64 swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/osworld-official-amd64:latest
