@@ -3,6 +3,7 @@
 These are pure functions with no provider dependency; the stats collector and
 task runners use them to compute latency statistics and format output.
 """
+
 from __future__ import annotations
 
 import json
@@ -111,13 +112,14 @@ def setup_logging(
         )
         logging.getLogger().addHandler(fh)
 
-    # Silence the SDK HTTP transport (httpx/httpcore), which logs every
-    # request at INFO ("HTTP Request: POST <url> \"<status>\""). In replay
-    # lifecycle mode that is 3+ lines per sandbox per step (pause/connect/
-    # exec), drowning the kernel's own progress lines. Cap at WARNING so
-    # retries and connection failures still surface but the steady stream of
-    # 2xx lines does not. The E2B SDK uses httpx under the hood.
-    for name in ("httpx", "httpcore"):
+    # Silence per-request INFO logging from the HTTP stack: httpx/httpcore
+    # ("HTTP Request: ...") and the E2B SDK itself, which in some releases logs
+    # every API/envd call ("Request GET <url>" on e2b.api, "Request: GET <url>"
+    # on e2b.sandbox_sync.main). The sandbox-state sampler lists /v2/sandboxes
+    # every monitor interval, so these drown the kernel's own progress lines.
+    # Cap at WARNING so retries and connection failures still surface but the
+    # steady stream of 2xx lines does not.
+    for name in ("httpx", "httpcore", "e2b"):
         logging.getLogger(name).setLevel(logging.WARNING)
 
 
