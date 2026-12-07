@@ -137,7 +137,10 @@ replay:
   # ratio until k>=T). Per-template (not a global first-N) keeps every template
   # covered in a multi-template manifest. Omit / null = use the whole pool.
   # trajectory_limit: 20
-  workdir: "/"                            # exec cwd (no shell wrap); "/" = run at root
+  workdir: "/testbed"                     # swe-bench traces were recorded from /testbed
+  workdir_bootstrap_steps: 1              # step 0 is the `ln -sfn /<repo> /testbed` bootstrap --
+                                          # it creates /testbed, so run it with no cwd; the
+                                          # workdir applies from step 1 onward
   env: {}                                   # optional {PAGER: cat, ...} via exec env param
   action_timeout: 300                       # per-action exec timeout (same as lifecycle)
   delay_scale: 1.0                          # 1.0=realtime; 0=no delay; 0.1=10x compressed

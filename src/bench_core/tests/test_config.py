@@ -165,6 +165,7 @@ def test_from_raw_replay_section():
             "trajectory_dir": "trajectories/swe",
             "trajectory_glob": "*.replay.json",
             "workdir": "/testbed",
+            "workdir_bootstrap_steps": 2,
             "env": {"PAGER": "cat"},
             "action_timeout": 120,
             "delay_scale": 0.5,
@@ -179,6 +180,7 @@ def test_from_raw_replay_section():
     assert rc.replay_trajectory_dir == "trajectories/swe"
     assert rc.replay_trajectory_glob == "*.replay.json"
     assert rc.replay_workdir == "/testbed"
+    assert rc.replay_workdir_bootstrap_steps == 2
     assert rc.replay_env == {"PAGER": "cat"}
     assert rc.replay_action_timeout == 120
     assert rc.replay_delay_scale == 0.5
@@ -203,6 +205,7 @@ def test_replay_defaults():
     assert rc.replay_trajectory_dir == "trajectories"
     assert rc.replay_trajectory_glob == "*.replay.json"
     assert rc.replay_workdir == "/"
+    assert rc.replay_workdir_bootstrap_steps == 0
     assert rc.replay_env == {}
     assert rc.replay_action_timeout == 300
     assert rc.replay_delay_scale == 1.0

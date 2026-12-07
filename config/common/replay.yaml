@@ -154,7 +154,10 @@ replay:
   #   trajectory_dir: /srv/my-traces
   #   template_manifest: /srv/my-traces/image-map.json
   #   trajectory_glob: "*.json"            # omit -> *.replay.json
-  workdir: "/"                            # exec cwd (no shell wrap); "/" = run at root
+  workdir: "/testbed"                     # swe-bench traces were recorded from /testbed
+  workdir_bootstrap_steps: 1              # step 0 is the `ln -sfn /<repo> /testbed` bootstrap --
+                                          # it creates /testbed, so run it with no cwd; the
+                                          # workdir applies from step 1 onward
   env: {}                                   # optional {PAGER: cat, ...} via exec env param
   action_timeout: 300                      # per-action exec timeout (lifecycle timeouts below)
   delay_scale: 1.0                          # 1.0=realtime; 0=no delay; 0.1=10x compressed

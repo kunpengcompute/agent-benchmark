@@ -92,6 +92,14 @@ class ReplayConfig(WorkflowConfigBase):
     replay_multiplier: int | None = None
     replay_template_manifest: str | None = None
     replay_workdir: str = "/"
+    # Leading trajectory steps that bootstrap the workdir: they run with no
+    # imposed cwd (cwd=None) so the trajectory's own action can create the
+    # workdir target before subsequent steps cd into it. swe-bench traces'
+    # step 0 is the injected ``ln -sfn /<repo> /testbed`` bootstrap, so set 1
+    # alongside ``workdir: /testbed``. 0 (default) = the workdir pre-exists;
+    # apply it from step 0 (unchanged behavior). Scenario-declared, not
+    # inferred -- the kernel stays host/scenario-agnostic.
+    replay_workdir_bootstrap_steps: int = 0
     replay_env: dict[str, str] = field(default_factory=dict)
     replay_action_timeout: int = 300
     replay_delay_scale: float = 1.0
@@ -142,6 +150,7 @@ class ReplayConfig(WorkflowConfigBase):
             replay_multiplier=r.get("multiplier"),
             replay_template_manifest=r.get("template_manifest"),
             replay_workdir=r.get("workdir", "/"),
+            replay_workdir_bootstrap_steps=r.get("workdir_bootstrap_steps", 0),
             replay_env=r.get("env", {}),
             replay_action_timeout=r.get("action_timeout", 300),
             replay_delay_scale=r.get("delay_scale", 1.0),
