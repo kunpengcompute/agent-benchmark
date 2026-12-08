@@ -50,7 +50,7 @@ class _FakeSandboxCls:
     def __init__(self):
         self.created = []  # (template, timeout, envs, metadata, sbx)
 
-    def create(self, template, timeout=86400, envs=None, metadata=None):
+    def create(self, template, timeout=86400, envs=None, metadata=None, allow_internet_access=True, **kwargs):
         sbx = _FakeSandbox(f"sbx-{len(self.created) + 1}")
         self.created.append((template, timeout, envs, metadata, sbx))
         return sbx
@@ -71,7 +71,9 @@ class _FakeSandboxCls:
 class _FailingSandboxCls:
     """Stand-in for e2b.Sandbox whose create() always raises."""
 
-    def create(self, template, timeout=86400, envs=None, metadata=None):  # noqa: ARG002
+    def create(  # noqa: ARG002
+        self, template, timeout=86400, envs=None, metadata=None, allow_internet_access=True, **kwargs
+    ):
         raise RuntimeError("simulated create failure")
 
     def list(self):

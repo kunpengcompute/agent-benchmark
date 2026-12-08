@@ -176,7 +176,19 @@ type worker struct {
 	seq            atomic.Uint64
 }
 
-func str(m object, k string) string  { s, _ := m[k].(string); return s }
+func str(m object, k string) string { s, _ := m[k].(string); return s }
+
+func protoBool(m object, key string, defaultVal bool) bool {
+	v, ok := m[key]
+	if !ok {
+		return defaultVal
+	}
+	b, ok := v.(bool)
+	if !ok {
+		return defaultVal
+	}
+	return b
+}
 func num(m object, k string) float64 { n, _ := m[k].(float64); return n }
 func obj(m object, k string) object {
 	a, _ := m[k].(map[string]any)
@@ -567,7 +579,14 @@ func (w *worker) call(ctx context.Context, r request) (any, error) {
 	case "version":
 		return object{"protocol": protocolVersion, "go_version": runtime.Version()}, nil
 	case "create":
-		return w.sandbox(ctx, "/sandboxes", object{"templateID": p["template"], "timeout": p["timeout"], "secure": true, "allow_internet_access": true, "envVars": object{}, "metadata": p["metadata"]})
+		return w.sandbox(ctx, "/sandboxes", object{
+			"templateID":            p["template"],
+			"timeout":               p["timeout"],
+			"secure":                true,
+			"allow_internet_access": protoBool(p, "allow_internet_access", true),
+			"envVars":               object{},
+			"metadata":              p["metadata"],
+		})
 	case "resume":
 		return w.sandbox(ctx, "/sandboxes/"+id+"/connect", object{"timeout": p["timeout"]})
 	case "pause":

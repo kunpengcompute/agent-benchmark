@@ -244,6 +244,27 @@ def _apply_monitor_override(config: KernelConfig, args) -> None:
         config.monitor.enabled = args.vm_monitor
 
 
+def _apply_no_internet_override(raw: dict[str, Any], provider: str) -> None:
+    """Stamp ``allow_internet_access: false`` into provider YAML blocks for ``--no-internet``.
+
+    ``aenv-go`` merges ``aenv_go:`` over ``aenv:`` key-by-key, so an explicit
+    ``aenv_go.allow_internet_access: true`` would otherwise win if only ``aenv:``
+    were patched. Stamp both blocks for aenv-go; e2b/aenv only need their own.
+    """
+    if provider not in ("aenv", "aenv-go", "e2b"):
+        logger.warning(
+            "--no-internet applies only to aenv/aenv-go/e2b providers (got %s); ignoring",
+            provider,
+        )
+        return
+    if provider == "e2b":
+        raw.setdefault("e2b", {})["allow_internet_access"] = False
+        return
+    raw.setdefault("aenv", {})["allow_internet_access"] = False
+    if provider == "aenv-go":
+        raw.setdefault("aenv_go", {})["allow_internet_access"] = False
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     """Host-agnostic CLI. Provider packages add their own flags on top."""
     parser = argparse.ArgumentParser(description="Host-agnostic benchmark kernel")
@@ -295,6 +316,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--no-vm-monitor",
         action="store_true",
         help="Short-circuit vm_monitor off (overrides --vm-monitor and YAML).",
+    )
+    parser.add_argument(
+        "--no-internet",
+        action="store_true",
+        help="Create sandboxes with allow_internet_access=false (AENV/aenv-go offline "
+        "network stress; control-plane exec unchanged).",
     )
     return parser
 
@@ -373,6 +400,8 @@ def main() -> None:
         config.output_dir = args.output_dir
     if args.report_format:
         config.report_format = args.report_format
+    if getattr(args, "no_internet", False):
+        _apply_no_internet_override(raw, args.provider)
     _apply_monitor_override(config, args)
 
     # Stamp each run into its own subdir so the log, lifecycle series, report,

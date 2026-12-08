@@ -266,10 +266,25 @@ class GoSandboxAPI:
         return self.bridge.call(method, params, timeout)["result"]
 
     # -------------------------------------------------------------- sandbox ops
-    def create_sandbox(self, *, template: str, metadata: dict | None = None,
-                       timeout: float = 86400, request_timeout: float = 120) -> "GoSandbox":
-        data = self.invoke("create", {"template": template, "metadata": metadata or {},
-                                      "timeout": timeout}, request_timeout)
+    def create_sandbox(
+        self,
+        *,
+        template: str,
+        metadata: dict | None = None,
+        timeout: float = 86400,
+        request_timeout: float = 120,
+        allow_internet_access: bool = True,
+    ) -> "GoSandbox":
+        data = self.invoke(
+            "create",
+            {
+                "template": template,
+                "metadata": metadata or {},
+                "timeout": timeout,
+                "allow_internet_access": allow_internet_access,
+            },
+            request_timeout,
+        )
         return GoSandbox(self, data)
 
     def connect_sandbox(self, sandbox_id: str, *, timeout: float = 86400,

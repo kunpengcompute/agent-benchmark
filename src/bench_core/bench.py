@@ -912,7 +912,14 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
 # CLI symbols live in :mod:`bench_core.bench_cli` (split so the spine imports
 # without argparse). Re-exported lazily to keep the historical
 # ``from bench_core.bench import main`` path working.
-_CLI_EXPORTS = {"_apply_monitor_override", "_build_provider", "build_arg_parser", "load_config", "main"}
+_CLI_EXPORTS = {
+    "_apply_monitor_override",
+    "_apply_no_internet_override",
+    "_build_provider",
+    "build_arg_parser",
+    "load_config",
+    "main",
+}
 
 
 def __getattr__(name: str):

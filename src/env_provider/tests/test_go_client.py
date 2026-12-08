@@ -348,8 +348,8 @@ class _StubGoApi:
         self.closed = False
 
     # -- SandboxManager seam surface (create/list/connect via the shim) --
-    def create_sandbox(self, *, template=None, metadata=None, timeout=86400):
-        self.calls.append(("create", template))
+    def create_sandbox(self, *, template=None, metadata=None, timeout=86400, allow_internet_access=True):
+        self.calls.append(("create", template, allow_internet_access))
         sid = f"sbx{len(self.sandboxes) + 1:04d}"
         # GoSandbox reads data["sandboxID"] -- the worker's row shape.
         self.sandboxes[sid] = {"sandboxID": sid, "state": "running", "template": template or "tpl"}
@@ -491,7 +491,7 @@ class AenvGoProviderWiringTests(unittest.TestCase):
 
         inst = p.create_one(0, template="base-tpl")
         self.assertTrue(inst.id.startswith("sbx"))
-        self.assertIn(("create", "base-tpl"), stub.calls)
+        self.assertIn(("create", "base-tpl", True), stub.calls)
 
         # pause goes through the handle the shim created (GoSandbox.beta_pause).
         p.pause(inst)
@@ -503,6 +503,38 @@ class AenvGoProviderWiringTests(unittest.TestCase):
 
         p.kill_one(inst)
         self.assertIn(("kill", inst.id), stub.calls)
+
+    def test_create_forwards_allow_internet_access_false(self):
+        raw = {
+            "aenv": {
+                "template": "base-tpl",
+                "allow_internet_access": False,
+                "env": {"E2B_API_URL": "http://aenv:8000"},
+            },
+        }
+        stub = _StubGoApi("/stub/agent-benchmark-go")
+        p = self._provider(raw, stub)
+        p.create_one(0, template="base-tpl")
+        self.assertIn(("create", "base-tpl", False), stub.calls)
+
+    def test_aenv_go_true_overridden_when_cli_stamps_both_blocks(self):
+        """Mirrors --no-internet: aenv_go:true must not win after CLI stamps both."""
+        from bench_core.bench_cli import _apply_no_internet_override
+
+        raw = {
+            "aenv": {
+                "template": "base-tpl",
+                "allow_internet_access": True,
+                "env": {"E2B_API_URL": "http://aenv:8000"},
+            },
+            "aenv_go": {"allow_internet_access": True},
+        }
+        _apply_no_internet_override(raw, "aenv-go")
+        stub = _StubGoApi("/stub/agent-benchmark-go")
+        p = self._provider(raw, stub)
+        self.assertFalse(p._config.allow_internet_access)
+        p.create_one(0, template="base-tpl")
+        self.assertIn(("create", "base-tpl", False), stub.calls)
 
     def test_cleanup_all_closes_worker(self):
         stub = _StubGoApi("/stub/agent-benchmark-go")

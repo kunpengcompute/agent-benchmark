@@ -36,6 +36,37 @@ def test_cli_override_applied_to_config():
     assert cfg3.monitor.enabled == "true"
 
 
+def test_no_internet_stamps_aenv_and_aenv_go_blocks():
+    """CLI --no-internet must stamp both blocks so aenv_go:true cannot win the merge."""
+    from bench_core.bench import _apply_no_internet_override
+    from env_provider.e2b.config import Config
+
+    raw = {
+        "aenv": {"template": "base-tpl", "allow_internet_access": True},
+        "aenv_go": {"allow_internet_access": True, "go_client_bin": "/stub/go"},
+    }
+    _apply_no_internet_override(raw, "aenv-go")
+    assert raw["aenv"]["allow_internet_access"] is False
+    assert raw["aenv_go"]["allow_internet_access"] is False
+
+    # Same merge aenv_go.build_provider uses: aenv_go overrides aenv key-by-key.
+    base = dict(raw.get("aenv") or {})
+    go_block = dict(raw.get("aenv_go") or {})
+    base.pop("env", None)
+    go_block.pop("env", None)
+    merged = {**base, **go_block}
+    assert Config.from_raw({"aenv": merged}, block="aenv").allow_internet_access is False
+
+
+def test_no_internet_ignored_for_unsupported_provider():
+    from bench_core.bench import _apply_no_internet_override
+
+    raw: dict = {}
+    _apply_no_internet_override(raw, "docker")
+    assert "aenv" not in raw
+    assert "e2b" not in raw
+
+
 def test_provider_vmm_type_matches_the_shipped_providers():
     """Resolved from the class attribute alone -- no SDK, no provider instance."""
     from bench_core.bench import provider_vmm_type
