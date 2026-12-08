@@ -160,6 +160,9 @@ class Config:
     # Sandbox creation knobs
     template: str = "openclaw-browser-v1"
     create_timeout: int = 86400  # Sandbox creation timeout (seconds)
+    # AgentENV / E2B create API: when false, guest outbound internet is blocked
+    # (offline replay / stress). Control plane exec is unaffected. Default true.
+    allow_internet_access: bool = True
 
     # NUMA binding for sandbox creation (e2b-only). Accepts an int (single
     # node), a list of ints (round-robin across nodes), or null (no binding).
@@ -236,6 +239,7 @@ class Config:
             e2b_sandbox_url=env.get("E2B_SANDBOX_URL", ""),
             template=backend.get("template", "openclaw-browser-v1"),
             create_timeout=backend.get("create_timeout", 86400),
+            allow_internet_access=bool(backend.get("allow_internet_access", True)),
             # AENV has no NUMA-binding feature (firecracker ignores FC_BIND);
             # force-clear so even a stray aenv.numa_bind is a no-op. e2b honors it.
             numa_bind=None if block == "aenv" else _normalize_numa_bind(backend.get("numa_bind", 2)),

@@ -89,9 +89,9 @@ class _FakeSandboxCls:
         self.list_items: list[_FakeListed] = []
         self.connected: list[str] = []
 
-    def create(self, template, timeout=86400, envs=None, metadata=None):
+    def create(self, template, timeout=86400, envs=None, metadata=None, allow_internet_access=True, **kwargs):
         sbx = _FakeSandbox(f"sbx-{len(self.created) + 1}")
-        self.created.append((template, timeout, envs, sbx))
+        self.created.append((template, timeout, envs, sbx, allow_internet_access))
         return sbx
 
     def list(self):
@@ -127,7 +127,7 @@ class TestCreateSingle:
         assert s1.sandbox_obj is not None
         assert s1.creation_metrics.status.value == "created"
         assert s1.creation_metrics.create_elapsed >= 0.0
-        template, timeout, envs, _ = fake.created[0]
+        template, timeout, envs, *_ = fake.created[0]
         assert template == cfg.template
         assert envs == {"FC_BIND": "2"}  # sandbox 1 -> node 2
 
@@ -141,6 +141,12 @@ class TestCreateSingle:
         mgr = SandboxManager(_kc(total_count=1), Config(numa_bind=None), Event())
         mgr._create_single(mgr._new_state(1))
         assert fake.created[0][2] is None  # envs=None when no numa binding
+
+    def test_forwards_allow_internet_access_to_sdk(self, monkeypatch):
+        fake = _patch(monkeypatch, _FakeSandboxCls())
+        mgr = SandboxManager(_kc(total_count=1), Config(allow_internet_access=False), Event())
+        mgr._create_single(mgr._new_state(1))
+        assert fake.created[0][4] is False
 
     def test_create_exception_returns_failure(self, monkeypatch):
         fake = _FakeSandboxCls()

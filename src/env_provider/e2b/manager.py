@@ -25,7 +25,9 @@ except ImportError:
     # Mock for development/testing without E2B SDK
     class Sandbox:
         @staticmethod
-        def create(template, timeout=86400, envs=None, metadata=None):  # noqa: ARG001 - mock ignores args
+        def create(  # noqa: ARG001 - mock ignores args
+            template, timeout=86400, envs=None, metadata=None, allow_internet_access=True, **kwargs
+        ):
             class MockSandbox:
                 sandbox_id = "mock_sandbox_id"
 
@@ -169,6 +171,7 @@ class SandboxManager(BaseSandboxManager):
                     timeout=self.config.create_timeout,
                     envs=envs if envs else None,
                     metadata=metadata,
+                    allow_internet_access=self.config.allow_internet_access,
                 )
                 state.sandbox_obj = sbx
                 state.creation_metrics.create_ready_time = time.time()

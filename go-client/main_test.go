@@ -40,6 +40,25 @@ func fixture(t *testing.T, fn http.HandlerFunc) *worker {
 	t.Cleanup(w.http.CloseIdleConnections)
 	return w
 }
+func TestCreateAllowInternetAccess(t *testing.T) {
+	w := fixture(t, func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/sandboxes" {
+			t.Error(r.URL.Path)
+		}
+		var b object
+		json.NewDecoder(r.Body).Decode(&b)
+		if b["allow_internet_access"] != false {
+			t.Error(b)
+		}
+		fmt.Fprint(rw, `{"sandboxID":"s-offline"}`)
+	})
+	if _, e := w.call(context.Background(), request{Method: "create", Params: object{
+		"template": "fixture", "timeout": 86400, "allow_internet_access": false,
+	}}); e != nil {
+		t.Fatal(e)
+	}
+}
+
 func TestLifecycleAndPaginatedReconciliation(t *testing.T) {
 	calls := []string{}
 	w := fixture(t, func(rw http.ResponseWriter, r *http.Request) {
