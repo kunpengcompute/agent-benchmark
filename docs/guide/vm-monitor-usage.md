@@ -261,7 +261,7 @@ exports in ~370 MB, an 8 h one in ~690 MB).
 
 > The xlsx is written **last** deliberately — `bench-core`'s `MonitorController` polls for `resource_report.xlsx` as the "all artifacts written" signal and reaps the subprocess the moment it appears. SVG runs before xlsx so it isn't dropped by that reap.
 
-> `raw_data/` CSVs are pre-converted, **not raw kernel units**: `host_mem_raw.csv` is MB (not kB), `vm_cpu_raw.csv` is jiffies, `disk_io_raw.csv` is 512-byte sectors. Rate derivation formulas: [metrics-reference §2.7](../dev/metrics-reference.md#27-collection-sources-calculation-formulas).
+> `raw_data/` CSVs are pre-converted, **not raw kernel units**: `host_mem_raw.csv` is MB (not kB), `vm_cpu_raw.csv` is jiffies, `disk_io_raw.csv` is 512-byte sectors. Rate derivation formulas: [metrics-reference §2.7](../dev/metrics-reference.md#27-collection-sources--calculation-formulas).
 
 ## Reading the outputs (5 minutes)
 

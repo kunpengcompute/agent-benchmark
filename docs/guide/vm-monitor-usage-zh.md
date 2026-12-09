@@ -259,7 +259,7 @@ logs_<timestamp>/
 
 > xlsx 被**最后**写入是有意为之——`bench-core` 的 `MonitorController` 以 `resource_report.xlsx` 作为"全部产物已写入"的信号，在其出现的瞬间收割子进程。SVG 先于 xlsx 运行，以免被该收割切断。
 
-> `raw_data/` 的 CSV 是**预转换过的，不是内核原始单位**：`host_mem_raw.csv` 是 MB（不是 kB）、`vm_cpu_raw.csv` 是 jiffies、`disk_io_raw.csv` 是 512 字节扇区。速率推导公式见 [metrics-reference §2.7](../dev/metrics-reference.md#27-collection-sources-calculation-formulas)。
+> `raw_data/` 的 CSV 是**预转换过的，不是内核原始单位**：`host_mem_raw.csv` 是 MB（不是 kB）、`vm_cpu_raw.csv` 是 jiffies、`disk_io_raw.csv` 是 512 字节扇区。速率推导公式见 [metrics-reference §2.7](../dev/metrics-reference.md#27-collection-sources--calculation-formulas)。
 
 ## 读懂输出（5 分钟）
 
