@@ -158,6 +158,9 @@ replay:
   workdir_bootstrap_steps: 1              # step 0 is the `ln -sfn /<repo> /testbed` bootstrap --
                                           # it creates /testbed, so run it with no cwd; the
                                           # workdir applies from step 1 onward
+  testbed_real_dir: true                  # materialize /testbed as a real dir (cp -al hardlink
+                                          # copy of the repo) so `find /testbed` / `ls -la /testbed`
+                                          # resolve through it instead of hitting the symlink itself
   env: {}                                   # optional {PAGER: cat, ...} via exec env param
   action_timeout: 300                      # per-action exec timeout (lifecycle timeouts below)
   delay_scale: 1.0                          # 1.0=realtime; 0=no delay; 0.1=10x compressed
