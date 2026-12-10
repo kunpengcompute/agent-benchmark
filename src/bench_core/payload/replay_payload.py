@@ -90,13 +90,14 @@ def classify_action(action: str) -> str:
 # swaps it for replay.target_host (in-memory) when one is configured.
 _PLACEHOLDER_HOST = "127.0.0.1"
 
-# swe-bench bootstrap symlink: ``ln -sfn /<repo> /testbed``. When
-# replay.testbed_real_dir is set, rewrite to a hardlink copy so /testbed
-# is a real directory (find/ls resolve through it). Captures the repo path.
+# swe-bench bootstrap symlink: ``ln -sfn /<repo> /testbed``. By default the
+# loader rewrites it to a hardlink copy so /testbed is a real directory
+# (find/ls resolve through it); set replay.testbed_real_dir=false to keep the
+# recorded symlink. Captures the repo path.
 _TESTBED_LINK_RE = re.compile(r"ln -sfn (/\S+) /testbed")
 
 
-def load_trajectory(path: Path, target_host: str | None = None, testbed_real_dir: bool = False) -> Trajectory:
+def load_trajectory(path: Path, target_host: str | None = None, testbed_real_dir: bool = True) -> Trajectory:
     """Load one trajectory JSON, truncating at the first terminal action.
 
     The terminal action (``submit``/``finish``/``done``) marks "agent

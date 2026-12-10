@@ -106,8 +106,10 @@ class ReplayConfig(WorkflowConfigBase):
     # empty (exit 0) and ``ls -la /testbed`` shows only the link. When true,
     # the loader rewrites that bootstrap to ``rm -rf /testbed && cp -al
     # /<repo> /testbed`` (hardlink copy: real dir, near-zero extra disk).
-    # In-memory only; trace files stay pristine. Default false = as recorded.
-    replay_testbed_real_dir: bool = False
+    # In-memory only; trace files stay pristine. Default true so an
+    # unmodified config replays faithfully; set false to keep the recorded
+    # symlink verbatim.
+    replay_testbed_real_dir: bool = True
     replay_env: dict[str, str] = field(default_factory=dict)
     replay_action_timeout: int = 300
     replay_delay_scale: float = 1.0
@@ -159,7 +161,7 @@ class ReplayConfig(WorkflowConfigBase):
             replay_template_manifest=r.get("template_manifest"),
             replay_workdir=r.get("workdir", "/"),
             replay_workdir_bootstrap_steps=r.get("workdir_bootstrap_steps", 0),
-            replay_testbed_real_dir=r.get("testbed_real_dir", False),
+            replay_testbed_real_dir=r.get("testbed_real_dir", True),
             replay_env=r.get("env", {}),
             replay_action_timeout=r.get("action_timeout", 300),
             replay_delay_scale=r.get("delay_scale", 1.0),

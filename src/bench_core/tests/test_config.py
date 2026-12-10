@@ -206,6 +206,7 @@ def test_replay_defaults():
     assert rc.replay_trajectory_glob == "*.replay.json"
     assert rc.replay_workdir == "/"
     assert rc.replay_workdir_bootstrap_steps == 0
+    assert rc.replay_testbed_real_dir is True  # out-of-box: /testbed is a real dir
     assert rc.replay_env == {}
     assert rc.replay_action_timeout == 300
     assert rc.replay_delay_scale == 1.0
