@@ -151,12 +151,14 @@ EXPECTED = {
             report_format="both",
         ),
         view=dict(
-            # trajectory pointers dropped from the YAML; from_raw is
-            # dataset-agnostic (bench_cli --scenario resolution fills them).
+            # trajectory pointers, workdir and bootstrap are scenario knobs (the
+            # swe-bench dataset.yaml supplies /testbed + bootstrap=1);
+            # from_raw is dataset-agnostic and keeps the kernel defaults.
             replay_trajectory_dir="trajectories",
             replay_trajectory_glob="*.replay.json",
-            replay_workdir="/testbed",
-            replay_workdir_bootstrap_steps=1,
+            replay_workdir="/",
+            replay_workdir_bootstrap_steps=0,
+            replay_workdir_real_dir=False,
             replay_action_timeout=300,
             replay_delay_scale=1.0,
             replay_stop_on_error=False,

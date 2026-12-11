@@ -100,16 +100,17 @@ class ReplayConfig(WorkflowConfigBase):
     # apply it from step 0 (unchanged behavior). Scenario-declared, not
     # inferred -- the kernel stays host/scenario-agnostic.
     replay_workdir_bootstrap_steps: int = 0
-    # Materialize /testbed as a REAL directory instead of a symlink.
+    # Materialize the workdir as a REAL directory instead of a symlink.
     # swe-bench step 0 injects ``ln -sfn /<repo> /testbed``; GNU find does
-    # not follow a starting-point symlink, so ``find /testbed ...`` returns
-    # empty (exit 0) and ``ls -la /testbed`` shows only the link. When true,
-    # the loader rewrites that bootstrap to ``rm -rf /testbed && cp -al
-    # /<repo> /testbed`` (hardlink copy: real dir, near-zero extra disk).
-    # In-memory only; trace files stay pristine. Default true so an
-    # unmodified config replays faithfully; set false to keep the recorded
-    # symlink verbatim.
-    replay_testbed_real_dir: bool = True
+    # not follow a starting-point symlink, so ``find <workdir> ...`` returns
+    # empty (exit 0) and ``ls -la <workdir>`` shows only the link. When true,
+    # the loader rewrites any ``ln -sfn <repo> <workdir>`` to ``rm -rf
+    # <workdir> && cp -al <repo> <workdir>`` (hardlink copy: real dir,
+    # near-zero extra disk; self-contained, so per-trajectory replays in one
+    # sandbox stay correct). In-memory only; trace files stay pristine.
+    # Default false because the workdir shape is scenario-specific:
+    # artifacts/swe-bench/traces/dataset.yaml enables it for its runs.
+    replay_workdir_real_dir: bool = False
     replay_env: dict[str, str] = field(default_factory=dict)
     replay_action_timeout: int = 300
     replay_delay_scale: float = 1.0
@@ -161,7 +162,7 @@ class ReplayConfig(WorkflowConfigBase):
             replay_template_manifest=r.get("template_manifest"),
             replay_workdir=r.get("workdir", "/"),
             replay_workdir_bootstrap_steps=r.get("workdir_bootstrap_steps", 0),
-            replay_testbed_real_dir=r.get("testbed_real_dir", True),
+            replay_workdir_real_dir=r.get("workdir_real_dir", False),
             replay_env=r.get("env", {}),
             replay_action_timeout=r.get("action_timeout", 300),
             replay_delay_scale=r.get("delay_scale", 1.0),
@@ -188,6 +189,10 @@ class ReplayConfig(WorkflowConfigBase):
                 "their recorded 127.0.0.1 hosts (in-sandbox localhost), so browser "
                 "steps will fail unless the sites live there -- pass "
                 "REPLAY_TARGET_HOST=<site-host> or set replay.target_host"
+            )
+        if self.replay_workdir_real_dir and self.replay_workdir in {"", "/"}:
+            raise WorkflowConfigError(
+                "replay.workdir_real_dir requires replay.workdir to name the bootstrapped directory"
             )
         if self.replay_running_concurrency is not None:
             if self.replay_running_concurrency < 1:

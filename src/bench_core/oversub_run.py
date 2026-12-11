@@ -346,11 +346,10 @@ def _find_reusable_summary(trial_dir: Path, prefix: str) -> Path | None:
 
 
 def _scenario_of(base_yaml: dict, args: argparse.Namespace) -> str | None:
-    """The dataset scenario this trial will apply, or None when the base config
-    pins ``replay.trajectory_dir`` (the explicit pool bypasses the scenario)."""
+    """The dataset scenario this trial applies. An explicit ``replay.trajectory_dir``
+    pins the pool pointers, but the scenario still supplies its recording
+    conditions (workdir / bootstrap), so it is always recorded."""
     replay = base_yaml.get("replay") or {}
-    if "trajectory_dir" in replay:
-        return None
     return args.scenario or replay.get("scenario") or "swe-bench"
 
 

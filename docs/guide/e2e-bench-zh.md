@@ -37,9 +37,9 @@ YAML 里没写 `replay.trajectory_dir` 时，内核这样解析：
 - `replay.template_manifest` → `artifacts/<scenario>/traces/image-map.json`；
 - `replay.trajectory_glob` → `dataset.yaml` 里的 `glob`。
 
-显式写了 `replay.trajectory_dir` 就完全绕过场景（自定义 pool 的逃生口）。
+显式写了 `replay.trajectory_dir` 只覆盖池指针（自定义 pool 的逃生口）；场景的录制条件（workdir / bootstrap）在数据集元数据可读时仍会生效。
 
-`dataset.yaml` 携带 `glob`，可选 `trajectory_dirs`（架构 → 池目录；OSWorld 用 `replays-arm` / `replays-x86`）。`image-map.json` 是轨迹文件名 → 模板名的映射，也是**运行集的唯一来源**：不在映射里的轨迹（或映射到非字符串）会被跳过，不会回落到 provider 默认模板。不配 manifest 则走旧版单模板路径。
+`dataset.yaml` 携带 `glob`，可选 `trajectory_dirs`（架构 → 池目录；OSWorld 用 `replays-arm` / `replays-x86`），以及可选的 `replay:` 场景专属录制条件参数（swe-bench 在此声明 `/testbed` 工作目录、workdir bootstrap 与硬链接 bootstrap；键集合受限，数据集无法改动共享的 mode/profile 设置）。场景参数位于配置之下：配置里显式给出的值始终优先。`image-map.json` 是轨迹文件名 → 模板名的映射，也是**运行集的唯一来源**：不在映射里的轨迹（或映射到非字符串）会被跳过，不会回落到 provider 默认模板。不配 manifest 则走旧版单模板路径。
 
 AENV 每次 create 需要一个模板：SWE-bench 每条轨迹一个，WebArena 和 OSWorld 共用一个。`fake` / `docker` 不需要模板。
 

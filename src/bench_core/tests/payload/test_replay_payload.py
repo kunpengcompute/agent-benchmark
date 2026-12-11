@@ -198,10 +198,10 @@ def test_load_pool_concurrent_start_share_one_build(tmp_path, monkeypatch):
     calls: list[Path] = []
     real_load = replay_payload.load_trajectory
 
-    def slow_load(path, target_host=None, testbed_real_dir=True):
+    def slow_load(path, target_host=None, workdir_real_dir=None):
         calls.append(path)
         time.sleep(0.01)  # widen the I/O window: an unlocked cache races here
-        return real_load(path, target_host, testbed_real_dir)
+        return real_load(path, target_host, workdir_real_dir)
 
     monkeypatch.setattr(replay_payload, "load_trajectory", slow_load)
     replay_payload.reset_pool_cache()
@@ -835,20 +835,20 @@ def test_template_at_matches_template_fleet_on_zero_based():
         assert template_at(pool, k) == fleet[k]
 
 
-def test_load_trajectory_testbed_real_dir_rewrites_bootstrap(tmp_path):
-    """Default: the swe-bench `ln -sfn /<repo> /testbed` bootstrap becomes a
-    hardlink copy so /testbed is a real directory (find/ls resolve through it).
-    testbed_real_dir=False leaves the recorded symlink untouched; non-bootstrap
-    steps are never rewritten."""
+@pytest.mark.parametrize("workdir", ["/testbed", "/workspace"])
+def test_load_trajectory_workdir_real_dir_rewrites_bootstrap(tmp_path, workdir):
+    """Opt-in: `ln -sfn <repo> <workdir>` becomes a hardlink copy so the workdir
+    is a real directory (find/ls resolve through it). Default (None) leaves the
+    recorded symlink untouched; other steps are never rewritten."""
     p = tmp_path / "sucrase.replay.json"
     p.write_text(json.dumps({"environment": "main", "trajectory": [
-        {"action": "ln -sfn /sucrase /testbed && ls /testbed | head -3", "delay_time": 0},
+        {"action": f"ln -sfn /sucrase {workdir} && ls {workdir} | head -3", "delay_time": 0},
         {"action": "ls -la", "delay_time": 0},
     ]}), encoding="utf-8")
-    real = load_trajectory(p)
+    raw = load_trajectory(p)
+    assert raw.steps[0].action.startswith(f"ln -sfn /sucrase {workdir}")
+    real = load_trajectory(p, workdir_real_dir=workdir)
     assert real.steps[0].action == (
-        "rm -rf /testbed && cp -al /sucrase /testbed && ls /testbed | head -3"
+        f"rm -rf {workdir} && cp -al /sucrase {workdir} && ls {workdir} | head -3"
     )
     assert real.steps[1].action == "ls -la"
-    raw = load_trajectory(p, testbed_real_dir=False)
-    assert raw.steps[0].action.startswith("ln -sfn /sucrase /testbed")

@@ -206,7 +206,7 @@ def test_replay_defaults():
     assert rc.replay_trajectory_glob == "*.replay.json"
     assert rc.replay_workdir == "/"
     assert rc.replay_workdir_bootstrap_steps == 0
-    assert rc.replay_testbed_real_dir is True  # out-of-box: /testbed is a real dir
+    assert rc.replay_workdir_real_dir is False  # scenario metadata, not a global default
     assert rc.replay_env == {}
     assert rc.replay_action_timeout == 300
     assert rc.replay_delay_scale == 1.0
@@ -330,6 +330,12 @@ def test_replay_multiplier_validation_rejects_zero():
     """multiplier < 1 is rejected at validate time (from_raw runs validate)."""
     with pytest.raises(ValueError, match="replay_multiplier"):
         KernelConfig.from_raw({"workflow_type": "replay", "replay": {"mode": "exec_ephemeral", "multiplier": 0}})
+
+
+def test_replay_workdir_real_dir_requires_a_named_workdir():
+    """The flag rewrites `ln -sfn <repo> <workdir>`; "/" or "" would silently no-op."""
+    with pytest.raises(ValueError, match="workdir_real_dir"):
+        KernelConfig.from_raw({"workflow_type": "replay", "replay": {"workdir_real_dir": True}})
 
 
 def test_replay_multiplier_ignored_warning(caplog):
