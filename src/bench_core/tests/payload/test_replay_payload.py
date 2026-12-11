@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -197,10 +198,10 @@ def test_load_pool_concurrent_start_share_one_build(tmp_path, monkeypatch):
     calls: list[Path] = []
     real_load = replay_payload.load_trajectory
 
-    def slow_load(path, target_host=None):
+    def slow_load(path, target_host=None, testbed_real_dir=True):
         calls.append(path)
         time.sleep(0.01)  # widen the I/O window: an unlocked cache races here
-        return real_load(path)
+        return real_load(path, target_host, testbed_real_dir)
 
     monkeypatch.setattr(replay_payload, "load_trajectory", slow_load)
     replay_payload.reset_pool_cache()
@@ -832,3 +833,22 @@ def test_template_at_matches_template_fleet_on_zero_based():
     fleet = template_fleet(pool, 7)
     for k in range(7):
         assert template_at(pool, k) == fleet[k]
+
+
+def test_load_trajectory_testbed_real_dir_rewrites_bootstrap(tmp_path):
+    """Default: the swe-bench `ln -sfn /<repo> /testbed` bootstrap becomes a
+    hardlink copy so /testbed is a real directory (find/ls resolve through it).
+    testbed_real_dir=False leaves the recorded symlink untouched; non-bootstrap
+    steps are never rewritten."""
+    p = tmp_path / "sucrase.replay.json"
+    p.write_text(json.dumps({"environment": "main", "trajectory": [
+        {"action": "ln -sfn /sucrase /testbed && ls /testbed | head -3", "delay_time": 0},
+        {"action": "ls -la", "delay_time": 0},
+    ]}), encoding="utf-8")
+    real = load_trajectory(p)
+    assert real.steps[0].action == (
+        "rm -rf /testbed && cp -al /sucrase /testbed && ls /testbed | head -3"
+    )
+    assert real.steps[1].action == "ls -la"
+    raw = load_trajectory(p, testbed_real_dir=False)
+    assert raw.steps[0].action.startswith("ln -sfn /sucrase /testbed")

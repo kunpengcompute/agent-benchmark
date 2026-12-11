@@ -155,7 +155,8 @@ EXPECTED = {
             # dataset-agnostic (bench_cli --scenario resolution fills them).
             replay_trajectory_dir="trajectories",
             replay_trajectory_glob="*.replay.json",
-            replay_workdir="/",
+            replay_workdir="/testbed",
+            replay_workdir_bootstrap_steps=1,
             replay_action_timeout=300,
             replay_delay_scale=1.0,
             replay_stop_on_error=False,

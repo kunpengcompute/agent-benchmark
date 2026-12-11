@@ -216,6 +216,11 @@ def _print_header(config: KernelConfig, provider: EnvironmentProvider) -> None:
         assert isinstance(cfg, ReplayConfig)
         lines.append(f"  Traj dir:  {cfg.replay_trajectory_dir}")
         lines.append(f"  Workdir:   {cfg.replay_workdir}")
+        if cfg.replay_workdir_bootstrap_steps:
+            lines.append(
+                f"  Bootstrap: first {cfg.replay_workdir_bootstrap_steps} step(s) "
+                "run with no cwd (workdir created by the trajectory)"
+            )
         lines.append(f"  Mode:      {cfg.replay_mode}")
         lines.append(f"  Delay:     {cfg.replay_delay_scale}x")
     elif config.workflow_type != "browser":
