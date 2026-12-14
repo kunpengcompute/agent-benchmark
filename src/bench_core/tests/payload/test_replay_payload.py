@@ -852,3 +852,16 @@ def test_load_trajectory_workdir_real_dir_rewrites_bootstrap(tmp_path, workdir):
         f"rm -rf {workdir} && cp -al /sucrase {workdir} && ls {workdir} | head -3"
     )
     assert real.steps[1].action == "ls -la"
+
+
+@pytest.mark.parametrize("other_dir", ["/testbed2", "/testbed-old", "/testbed/sub"])
+def test_load_trajectory_workdir_real_dir_requires_tail_boundary(tmp_path, other_dir):
+    """A path that merely shares the workdir's prefix stays verbatim: without
+    the tail boundary, `ln -sfn /repo /testbed2` rewrites into
+    `rm -rf /testbed && cp -al /repo /testbed2` (workdir destroyed)."""
+    p = tmp_path / "prefix.replay.json"
+    p.write_text(json.dumps({"environment": "main", "trajectory": [
+        {"action": f"ln -sfn /repo {other_dir} && ls {other_dir}", "delay_time": 0},
+    ]}), encoding="utf-8")
+    real = load_trajectory(p, workdir_real_dir="/testbed")
+    assert real.steps[0].action == f"ln -sfn /repo {other_dir} && ls {other_dir}"

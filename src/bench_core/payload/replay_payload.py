@@ -122,7 +122,10 @@ def load_trajectory(path: Path, target_host: str | None = None, workdir_real_dir
 
     link_re = None
     if workdir_real_dir:
-        link_re = re.compile(rf"ln -sfn (/\S+) {re.escape(workdir_real_dir)}")
+        # Tail boundary so a longer path merely sharing the prefix (/testbed2,
+        # /testbed-old, /testbed/sub) is NOT rewritten as if it were the
+        # workdir itself -- that would destroy the workdir.
+        link_re = re.compile(rf"ln -sfn (/\S+) {re.escape(workdir_real_dir)}(?=\s|$|&&|;|\|)")
 
     steps: list[ReplayStep] = []
     for idx, entry in enumerate(raw_steps):
