@@ -338,6 +338,26 @@ def test_replay_workdir_real_dir_requires_a_named_workdir():
         KernelConfig.from_raw({"workflow_type": "replay", "replay": {"workdir_real_dir": True}})
 
 
+def test_replay_legacy_testbed_real_dir_maps_with_warning(caplog):
+    """!25 shipped the knob as testbed_real_dir; the legacy key keeps working
+    and warns, so an upgraded config never silently changes replay behavior."""
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="bench_core.task_runner.replay_config"):
+        cfg = KernelConfig.from_raw(
+            {"workflow_type": "replay", "replay": {"workdir": "/testbed", "testbed_real_dir": True}}
+        )
+    assert cfg.workflow_config.replay_workdir_real_dir is True
+    assert "testbed_real_dir" in caplog.text and "workdir_real_dir" in caplog.text
+
+
+def test_replay_workdir_real_dir_wins_over_legacy_key():
+    cfg = KernelConfig.from_raw(
+        {"workflow_type": "replay", "replay": {"workdir": "/testbed", "testbed_real_dir": True, "workdir_real_dir": False}}
+    )
+    assert cfg.workflow_config.replay_workdir_real_dir is False
+
+
 def test_replay_multiplier_ignored_warning(caplog):
     """multiplier set under a non-exec_ephemeral mode is a warned no-op (the bound
     lives in the fixed exec_ephemeral branch), not a hard error: constructed fine,

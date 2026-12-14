@@ -153,6 +153,16 @@ class ReplayConfig(WorkflowConfigBase):
     @classmethod
     def from_raw(cls, raw: dict) -> ReplayConfig:
         r = raw or {}
+        # !25 shipped this knob as testbed_real_dir. Map the legacy key beneath
+        # the new one and warn, so an upgraded config never silently falls back
+        # to the default and changes replay behavior.
+        workdir_real_dir = r.get("workdir_real_dir")
+        if workdir_real_dir is None and "testbed_real_dir" in r:
+            workdir_real_dir = r.get("testbed_real_dir")
+            logger.warning(
+                "replay.testbed_real_dir is deprecated (renamed to replay.workdir_real_dir); "
+                f"applied its value {workdir_real_dir!r} -- rename the key in the config"
+            )
         return cls(
             replay_trajectory_dir=r.get("trajectory_dir", "trajectories"),
             replay_trajectory_glob=r.get("trajectory_glob", "*.replay.json"),
@@ -162,7 +172,7 @@ class ReplayConfig(WorkflowConfigBase):
             replay_template_manifest=r.get("template_manifest"),
             replay_workdir=r.get("workdir", "/"),
             replay_workdir_bootstrap_steps=r.get("workdir_bootstrap_steps", 0),
-            replay_workdir_real_dir=r.get("workdir_real_dir", False),
+            replay_workdir_real_dir=workdir_real_dir if workdir_real_dir is not None else False,
             replay_env=r.get("env", {}),
             replay_action_timeout=r.get("action_timeout", 300),
             replay_delay_scale=r.get("delay_scale", 1.0),
