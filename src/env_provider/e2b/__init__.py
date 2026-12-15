@@ -72,6 +72,11 @@ class E2BProvider(EnvironmentProvider):
         self._config = config
         self._stop_event = stop_event
         self._manager: SandboxManager | None = None
+        # First access is concurrent under exec_ephemeral (every runner thread
+        # calls create_one -> manager at once). Unlocked, each racer builds its
+        # own manager and the last assignment wins, losing every handle the
+        # earlier managers already created ("No E2B handle" mid-trajectory).
+        self._manager_lock = threading.Lock()
 
     @property
     def manager(self) -> SandboxManager:
@@ -79,10 +84,13 @@ class E2BProvider(EnvironmentProvider):
 
         Lazy so the kernel's preflight / prepare_env / header-print can run (and
         fail) before any SDK client is built. Tests inject a mock by setting
-        ``_manager`` directly.
+        ``_manager`` directly. The double-checked lock makes construction
+        single-instance under concurrent first access.
         """
         if self._manager is None:
-            self._manager = SandboxManager(self._kernel_config, self._config, self._stop_event)
+            with self._manager_lock:
+                if self._manager is None:
+                    self._manager = SandboxManager(self._kernel_config, self._config, self._stop_event)
         return self._manager
 
     # ------------------------------------------------------------------ lifecycle

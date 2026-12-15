@@ -108,6 +108,10 @@ class CubesandboxProvider(EnvironmentProvider):
         self._config = config
         self._stop_event = stop_event
         self._manager: CubesandboxManager | None = None
+        # First access is concurrent under exec_ephemeral (create_one runs on
+        # every runner thread); unlocked, each racer builds its own manager and
+        # the last assignment wins, losing handles created by the earlier ones.
+        self._manager_lock = threading.Lock()
 
     @property
     def manager(self) -> CubesandboxManager:
@@ -115,10 +119,13 @@ class CubesandboxProvider(EnvironmentProvider):
 
         Lazy so the kernel's preflight / prepare_env / header-print can run (and
         fail) before any SDK client is built. Tests inject a mock by setting
-        ``_manager`` directly.
+        ``_manager`` directly. The double-checked lock makes construction
+        single-instance under concurrent first access.
         """
         if self._manager is None:
-            self._manager = CubesandboxManager(self._kernel_config, self._config, self._stop_event)
+            with self._manager_lock:
+                if self._manager is None:
+                    self._manager = CubesandboxManager(self._kernel_config, self._config, self._stop_event)
         return self._manager
 
     # ------------------------------------------------------------------ lifecycle

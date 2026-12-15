@@ -42,7 +42,7 @@ from env_provider.e2b.config import Config
 logger = logging.getLogger(__name__)
 
 
-def build_provider(config: KernelConfig, raw_config: dict) -> "AenvGoProvider":
+def build_provider(config: KernelConfig, raw_config: dict) -> AenvGoProvider:
     """Construct an AenvGoProvider from a raw YAML dict (kernel smoke path).
 
     Same shape as ``env_provider.aenv.build_provider``: kernel config already
@@ -166,8 +166,12 @@ class AenvGoProvider(AenvProvider):
         # E2BProvider.manager property, extended: the Go shim class is passed
         # to THIS manager instance via the sandbox_cls seam (no module globals
         # are swapped; see _build_manager) before the first create/probe/list.
+        # Shares E2BProvider's double-checked `_manager_lock` -- concurrent
+        # first access from a large exec_ephemeral fleet must build one manager.
         if self._manager is None:
-            self._manager = self._build_manager()
+            with self._manager_lock:
+                if self._manager is None:
+                    self._manager = self._build_manager()
         return self._manager
 
     def _build_manager(self):

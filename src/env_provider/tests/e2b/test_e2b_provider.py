@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
+import time
 from threading import Event
 from unittest.mock import Mock
 
@@ -473,3 +475,37 @@ def e2b_build_provider(raw_config: dict) -> E2BProvider:
     # Mirror bench_core.bench.main: the kernel builds KernelConfig from the raw
     # dict's shared sections, then build_provider splits off the e2b block.
     return build_provider(KernelConfig.from_raw(raw_config), raw_config)
+
+
+def test_manager_property_single_instance_under_concurrent_first_access(monkeypatch):
+    """exec_ephemeral starts every runner at once; they all hit ``.manager``
+    for the first time concurrently (``create_one`` -> manager). The lazy build
+    must yield ONE manager: two managers mean two handle tables, and every
+    sandbox created in the losing one fails mid-trajectory with "No E2B handle
+    for sandbox index N" (observed at 384 concurrent slots).
+    """
+    builds: list[int] = []
+
+    class _SlowManager:
+        def __init__(self, *args, **kwargs):
+            builds.append(1)
+            time.sleep(0.05)  # widen the window the unlocked check-then-build raced in
+
+    monkeypatch.setattr("env_provider.e2b.SandboxManager", _SlowManager)
+    provider = E2BProvider(KernelConfig(), Config(), Event())
+
+    barrier = threading.Barrier(8)
+    managers: list[object] = []
+
+    def _first_access() -> None:
+        barrier.wait()
+        managers.append(provider.manager)
+
+    threads = [threading.Thread(target=_first_access) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(builds) == 1, f"manager constructed {len(builds)} times"
+    assert len({id(manager) for manager in managers}) == 1
