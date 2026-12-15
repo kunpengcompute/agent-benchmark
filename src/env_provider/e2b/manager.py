@@ -93,6 +93,36 @@ from .schemas import SandboxState
 
 logger = logging.getLogger(__name__)
 
+# ``dns_fail_fast``: /etc/resolv.conf content written into every fresh sandbox
+# (as root, before its readiness probe). 127.0.0.1 has no resolver listening,
+# so a lookup is refused at once (~1-3 ms) instead of retrying an unreachable
+# nameserver until the client timeout (~8 s per lookup in our image).
+DNS_FAIL_FAST_NAMESERVER = "127.0.0.1"
+DNS_FAIL_FAST_RESOLV_CONF = f"nameserver {DNS_FAIL_FAST_NAMESERVER}\n"
+# Single-line portable printf (no embedded newline) + read-back verification.
+_DNS_FAIL_FAST_CMD = (
+    f"printf 'nameserver %s\\n' '{DNS_FAIL_FAST_NAMESERVER}' > /etc/resolv.conf && cat /etc/resolv.conf"
+)
+_DNS_FAIL_FAST_EXEC_TIMEOUT = 30
+_DNS_FAIL_FAST_MAX_ATTEMPTS = 3
+_DNS_FAIL_FAST_RETRY_INTERVAL = 1.0
+
+
+def _exception_exit_code(exc: BaseException) -> int | None:
+    """Return the integer command exit code on an SDK exit exception, or None.
+
+    Real E2B SDK ``commands.run`` raises ``CommandExitException`` on non-zero
+    exit (carrying ``exit_code``), whereas ``aenv-go`` returns a result object.
+    Intentionally excludes generic ``.code`` so HTTP/gRPC status codes (e.g.
+    502/503) remain classified as retryable transport errors rather than shell
+    exit failures.
+    """
+    for attr in ("exit_code", "return_code", "exit_status"):
+        value = getattr(exc, attr, None)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    return None
+
 
 class SandboxManager(BaseSandboxManager):
     """E2B sandbox lifecycle: SDK seams over the shared lifecycle template.
@@ -122,6 +152,11 @@ class SandboxManager(BaseSandboxManager):
         # Serializes create+pin when pin_cpus is set so pgrep -fn reliably returns
         # THIS sandbox's just-spawned FC (see _pin_and_verify_fc). Inert otherwise.
         self._pin_lock = Lock()
+        if e2b_config.dns_fail_fast and e2b_config.allow_internet_access:
+            logger.warning(
+                "dns_fail_fast=true with allow_internet_access=true: guest DNS lookups will fail "
+                "even though outbound internet is allowed (intended for offline sandboxes)"
+            )
 
     # --------------------------------------------------------- subclass seams
     def _new_state(self, index: int, *, batch_id: int = -1, external_id: str = "") -> SandboxState:
@@ -187,6 +222,17 @@ class SandboxManager(BaseSandboxManager):
                     "error": f"firecracker cpu pin not verified: {pin_err}",
                     "template": resolved,
                 }
+            dns_err = self._apply_dns_fail_fast(state)
+            if dns_err:
+                # The sandbox exists but cannot be put into the requested
+                # condition: tear it down so a failed create leaks nothing.
+                self._kill_tracked(state)
+                return {
+                    "success": False,
+                    "create_elapsed": state.creation_metrics.create_elapsed,
+                    "error": dns_err,
+                    "template": resolved,
+                }
             return {
                 "success": True,
                 "create_elapsed": state.creation_metrics.create_elapsed,
@@ -201,6 +247,66 @@ class SandboxManager(BaseSandboxManager):
                 "error": str(e),
                 "template": resolved,
             }
+
+    # ----------------------------------------------------- offline dns fail-fast
+    def _create_header_extras(self) -> list[str]:
+        extras: list[str] = []
+        if not self.config.allow_internet_access:
+            extras.append("Internet access: disabled (allow_internet_access=false)")
+        if self.config.dns_fail_fast:
+            extras.append(f"DNS fail-fast: enabled (/etc/resolv.conf -> {DNS_FAIL_FAST_NAMESERVER})")
+        return extras
+
+    def _apply_dns_fail_fast(self, state: SandboxState) -> str | None:
+        """Point a fresh sandbox's resolver at a nameserver that refuses queries.
+
+        No-op unless ``config.dns_fail_fast`` is set. Runs as root through the
+        ``_exec_probe`` seam and verifies the read-back contains exclusively the
+        target ``nameserver`` entry, so a read-only or partially rewritten
+        ``/etc/resolv.conf`` fails the create instead of silently measuring the
+        slow-DNS path.
+
+        Because this runs inside ``_create_single`` (concurrently, before
+        ``ReadyChecker``), a freshly created sandbox's ``envd`` service may
+        still be coming online under burst concurrency. Transport exceptions
+        (no command exit code) are retried briefly while honoring
+        ``stop_event``; a completed command that exited non-zero (including E2B
+        SDK ``CommandExitException``) fails immediately without retrying.
+        """
+        if not self.config.dns_fail_fast:
+            return None
+        expected_line = f"nameserver {DNS_FAIL_FAST_NAMESERVER}"
+        last_error = ""
+        for attempt in range(_DNS_FAIL_FAST_MAX_ATTEMPTS):
+            try:
+                code, out, err = self._exec_probe(
+                    self._handle_of(state), _DNS_FAIL_FAST_CMD, _DNS_FAIL_FAST_EXEC_TIMEOUT
+                )
+            except Exception as exc:
+                exit_code = _exception_exit_code(exc)
+                if exit_code is not None:
+                    out = getattr(exc, "stdout", "") or ""
+                    err = getattr(exc, "stderr", "") or str(exc)
+                    return (
+                        f"dns fail-fast preparation failed: exit={exit_code} "
+                        f"stdout={out.strip()[:80]!r} stderr={err.strip()[:120]!r}"
+                    )
+                last_error = f"dns fail-fast preparation failed: {exc}"
+                if attempt + 1 >= _DNS_FAIL_FAST_MAX_ATTEMPTS:
+                    return last_error
+                if self.stop_event.wait(_DNS_FAIL_FAST_RETRY_INTERVAL):
+                    return f"{last_error} (aborted by stop event)"
+                continue
+            # Check nameserver lines specifically: rejects stale/appended
+            # nameserver entries while tolerating login-shell banner lines.
+            ns_lines = [line.strip() for line in out.splitlines() if line.strip().startswith("nameserver")]
+            if code == 0 and ns_lines == [expected_line]:
+                return None
+            return (
+                f"dns fail-fast preparation failed: exit={code} "
+                f"stdout={out.strip()[:80]!r} stderr={err.strip()[:120]!r}"
+            )
+        return last_error  # pragma: no cover
 
     # ----------------------------------------------------- fc cpu pin (aenv cold-start perf)
     @staticmethod

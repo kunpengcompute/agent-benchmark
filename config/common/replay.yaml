@@ -63,6 +63,9 @@ aenv:
   template: "openclaw-coding-python-v1"  # AENV snapshot-capable image (same /testbed shape)
   create_timeout: 86400
   # allow_internet_access: false  # offline network (replay_manual --offline); default true
+  # dns_fail_fast: true  # pair with allow_internet_access: false -- rewrites each new
+  #                      # sandbox's /etc/resolv.conf to 127.0.0.1 so DNS lookups fail
+  #                      # immediately instead of waiting out resolver timeouts; default false
   sandbox_ids_file: "sandboxs_replay_aenv.txt"
   # AENV server home path -- the primary source for the snapshot-scan base.
   # The persisted-sandboxes tree lives under <aenv_home_path>/persisted-

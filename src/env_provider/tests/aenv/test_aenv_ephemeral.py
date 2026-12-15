@@ -28,16 +28,25 @@ class _RunResult:
 class _FakeCommands:
     """e2b Sandbox.commands: returns a responsive uname for the replay probe."""
 
+    def __init__(self, *, dns_ok: bool = True):
+        self._dns_ok = dns_ok
+        self.calls: list[str] = []
+
     def run(self, cmd, user="root", timeout=60, **kwargs):  # noqa: ARG002
+        self.calls.append(cmd)
+        if "resolv.conf" in cmd:
+            if self._dns_ok:
+                return _RunResult(0, "nameserver 127.0.0.1\n", "")
+            return _RunResult(1, "", "read-only file system")
         return _RunResult(0, "Linux sbx 5.4.0 #1 x86_64 GNU/Linux", "")
 
 
 class _FakeSandbox:
     """A single e2b Sandbox handle (created or connected)."""
 
-    def __init__(self, sid):
+    def __init__(self, sid, *, dns_ok: bool = True):
         self.sandbox_id = sid
-        self.commands = _FakeCommands()
+        self.commands = _FakeCommands(dns_ok=dns_ok)
         self.killed = False
 
     def kill(self):
@@ -47,11 +56,12 @@ class _FakeSandbox:
 class _FakeSandboxCls:
     """Stand-in for the ``e2b.Sandbox`` class (static create/list/connect)."""
 
-    def __init__(self):
+    def __init__(self, *, dns_ok: bool = True):
+        self._dns_ok = dns_ok
         self.created = []  # (template, timeout, envs, metadata, sbx)
 
     def create(self, template, timeout=86400, envs=None, metadata=None, allow_internet_access=True, **kwargs):
-        sbx = _FakeSandbox(f"sbx-{len(self.created) + 1}")
+        sbx = _FakeSandbox(f"sbx-{len(self.created) + 1}", dns_ok=self._dns_ok)
         self.created.append((template, timeout, envs, metadata, sbx))
         return sbx
 
@@ -89,11 +99,11 @@ class _FailingSandboxCls:
         return _FakeSandbox(sid)
 
 
-def _make_provider(monkeypatch, fake=None):
+def _make_provider(monkeypatch, fake=None, *, config: Config | None = None):
     fake = fake or _FakeSandboxCls()
     monkeypatch.setattr("env_provider.e2b.manager.Sandbox", fake)
     cfg = KernelConfig(workflow_type="replay", total_count=1)
-    return AenvProvider(cfg, Config(), threading.Event()), fake
+    return AenvProvider(cfg, config or Config(), threading.Event()), fake
 
 
 def test_aenv_satisfies_ephemeral_capable(monkeypatch):
@@ -194,3 +204,31 @@ def test_kill_one_safe_after_failed_create(monkeypatch):
     inst = SandboxInstance(id="x", index=1)
     provider.kill_one(inst)  # must not raise
     assert inst.is_alive is False
+
+
+def test_create_one_applies_dns_fail_fast_before_ready_probe(monkeypatch):
+    provider, fake = _make_provider(
+        monkeypatch,
+        config=Config(allow_internet_access=False, dns_fail_fast=True),
+    )
+    inst = provider.create_one(1, template="swb-a")
+    assert inst.ready is True
+    calls = fake.created[0][4].commands.calls
+    assert len(calls) == 2
+    assert "resolv.conf" in calls[0]
+    assert "uname" in calls[1]
+
+
+def test_create_one_dns_fail_fast_failure_kills_sandbox_and_raises(monkeypatch):
+    provider, fake = _make_provider(
+        monkeypatch,
+        fake=_FakeSandboxCls(dns_ok=False),
+        config=Config(allow_internet_access=False, dns_fail_fast=True),
+    )
+    with pytest.raises(RuntimeError, match="dns fail-fast preparation failed"):
+        provider.create_one(1, template="swb-a")
+    sbx = fake.created[0][4]
+    assert sbx.killed is True
+    state = provider.manager.sandbox_states[1]
+    assert state.torn_down is True
+    assert state.is_alive is False

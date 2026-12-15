@@ -19,8 +19,9 @@ from threading import Event
 import pytest
 
 from bench_core.config import KernelConfig
+from env_provider.e2b import manager as manager_mod
 from env_provider.e2b.config import Config
-from env_provider.e2b.manager import SandboxManager
+from env_provider.e2b.manager import DNS_FAIL_FAST_NAMESERVER, DNS_FAIL_FAST_RESOLV_CONF, SandboxManager
 
 
 # -------------------------------------------------------------------- e2b fakes
@@ -156,6 +157,186 @@ class TestCreateSingle:
         result = mgr._create_single(mgr._new_state(1))
         assert result["success"] is False
         assert "create failed" in result["error"]
+
+
+# --------------------------------------------------------------------- dns_fail_fast
+class _FakeCommandExitError(RuntimeError):
+    """Mirrors real e2b SDK CommandExitException (carries exit_code/stdout/stderr)."""
+
+    def __init__(self, exit_code: int, stdout: str = "", stderr: str = ""):
+        super().__init__(stderr or f"exit status {exit_code}")
+        self.exit_code = exit_code
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+class _ResolvConfCommands(_FakeCommands):
+    """``commands`` answering the dns_fail_fast rewrite like a live sandbox.
+
+    Supports scripted outcomes (ok, read-only exit, E2B SDK CommandExitException,
+    stale nameserver output, transient transport errors with optional recovery).
+    Any non-resolv.conf command falls through to the readiness probe.
+    """
+
+    def __init__(
+        self,
+        *,
+        applied: bool = True,
+        raises: bool = False,
+        sdk_exit_exc: bool = False,
+        stdout_override: str | None = None,
+        fail_times: int = 0,
+    ):
+        super().__init__()
+        self._applied = applied
+        self._raises = raises
+        self._sdk_exit_exc = sdk_exit_exc
+        self._stdout_override = stdout_override
+        self._fail_times = fail_times
+        self.dns_calls: list[tuple[str, str, int]] = []
+        self.log: list[str] = []
+
+    def run(self, cmd, user="root", timeout=60):
+        if "resolv.conf" not in cmd:
+            self.log.append("probe")
+            return super().run(cmd, user=user, timeout=timeout)
+        self.log.append("dns")
+        self.dns_calls.append((cmd, user, timeout))
+        if self._fail_times > 0:
+            self._fail_times -= 1
+            raise RuntimeError("502 envd not ready yet")
+        if self._raises:
+            raise RuntimeError("envd connection closed")
+        if self._sdk_exit_exc:
+            raise _FakeCommandExitError(1, "", "can't create /etc/resolv.conf: read-only file system")
+        if self._stdout_override is not None:
+            return _RunResult(0, self._stdout_override, "")
+        if self._applied:
+            return _RunResult(0, DNS_FAIL_FAST_RESOLV_CONF, "")
+        return _RunResult(1, "", "can't create /etc/resolv.conf: read-only file system")
+
+
+class _ResolvConfSandboxCls(_FakeSandboxCls):
+    """``_FakeSandboxCls`` whose created sandboxes answer the resolv.conf rewrite."""
+
+    def __init__(self, **kw):
+        super().__init__()
+        self._commands_kw = kw
+
+    def create(self, *a, **kw):
+        sbx = super().create(*a, **kw)
+        sbx.commands = _ResolvConfCommands(**self._commands_kw)
+        return sbx
+
+
+class TestDnsFailFast:
+    def test_rewrites_resolv_conf_as_root_with_single_line_command(self, monkeypatch):
+        fake = _patch(monkeypatch, _ResolvConfSandboxCls())
+        cfg = Config(allow_internet_access=False, dns_fail_fast=True)
+        mgr = SandboxManager(_kc(total_count=1), cfg, Event())
+
+        assert mgr._create_single(mgr._new_state(1))["success"] is True
+        [(cmd, user, _timeout)] = fake.created[0][3].commands.dns_calls
+        assert "\n" not in cmd  # single-line command; printf handles newline escape
+        assert DNS_FAIL_FAST_NAMESERVER in cmd
+        assert "/etc/resolv.conf" in cmd
+        assert user == "root"
+
+    def test_tolerates_login_shell_banner_around_nameserver_line(self, monkeypatch):
+        banner_out = f"Welcome to Ubuntu 24.04\n{DNS_FAIL_FAST_RESOLV_CONF}"
+        _patch(monkeypatch, _ResolvConfSandboxCls(stdout_override=banner_out))
+        cfg = Config(allow_internet_access=False, dns_fail_fast=True)
+        mgr = SandboxManager(_kc(total_count=1), cfg, Event())
+
+        assert mgr._create_single(mgr._new_state(1))["success"] is True
+
+    def test_off_by_default_runs_no_command(self, monkeypatch):
+        fake = _patch(monkeypatch, _ResolvConfSandboxCls())
+        mgr = SandboxManager(_kc(total_count=1), Config(), Event())
+
+        mgr._create_single(mgr._new_state(1))
+        assert fake.created[0][3].commands.log == []
+
+    def test_create_all_rewrites_before_the_ready_probe(self, monkeypatch):
+        fake = _patch(monkeypatch, _ResolvConfSandboxCls())
+        cfg = Config(allow_internet_access=False, dns_fail_fast=True)
+        mgr = SandboxManager(_kc(total_count=1), cfg, Event())
+
+        states = mgr.create_all()
+        assert states[1].creation_metrics.status.value == "port_ready"
+        assert fake.created[0][3].commands.log[0] == "dns"  # rewrite first, probe after
+
+    @pytest.mark.parametrize(
+        ("commands_kw", "expected_attempts"),
+        [
+            ({"applied": False}, 1),
+            ({"sdk_exit_exc": True}, 1),
+            ({"stdout_override": f"nameserver 8.8.8.8\n{DNS_FAIL_FAST_RESOLV_CONF}"}, 1),
+            ({"raises": True}, manager_mod._DNS_FAIL_FAST_MAX_ATTEMPTS),
+        ],
+        ids=["read-only", "sdk-exit-exc", "stale-nameserver", "exec-error"],
+    )
+    def test_unrewritable_resolv_conf_fails_create_and_tears_down(self, monkeypatch, commands_kw, expected_attempts):
+        monkeypatch.setattr(manager_mod, "_DNS_FAIL_FAST_RETRY_INTERVAL", 0.0)
+        fake = _patch(monkeypatch, _ResolvConfSandboxCls(**commands_kw))
+        cfg = Config(allow_internet_access=False, dns_fail_fast=True)
+        mgr = SandboxManager(_kc(total_count=1), cfg, Event())
+
+        state = mgr._new_state(1)
+        result = mgr._create_single(state)
+        assert result["success"] is False
+        assert result["error"].startswith("dns fail-fast preparation failed")
+        assert state.creation_metrics.create_elapsed >= 0.0  # API create time is still reported
+        assert len(fake.created[0][3].commands.dns_calls) == expected_attempts
+        assert fake.created[0][3].killed is True
+        assert state.is_alive is False
+        assert state.torn_down is True
+
+    @pytest.mark.parametrize(
+        "commands_kw",
+        [{"applied": False}, {"sdk_exit_exc": True}],
+        ids=["exit-result", "sdk-exit-exc"],
+    )
+    def test_read_only_resolv_conf_error_names_the_cause(self, monkeypatch, commands_kw):
+        _patch(monkeypatch, _ResolvConfSandboxCls(**commands_kw))
+        cfg = Config(allow_internet_access=False, dns_fail_fast=True)
+        mgr = SandboxManager(_kc(total_count=1), cfg, Event())
+
+        result = mgr._create_single(mgr._new_state(1))
+        assert "read-only file system" in result["error"]
+
+    def test_transient_exec_error_recovers_on_retry(self, monkeypatch):
+        monkeypatch.setattr(manager_mod, "_DNS_FAIL_FAST_RETRY_INTERVAL", 0.0)
+        fake = _patch(monkeypatch, _ResolvConfSandboxCls(fail_times=2))
+        cfg = Config(allow_internet_access=False, dns_fail_fast=True)
+        mgr = SandboxManager(_kc(total_count=1), cfg, Event())
+
+        state = mgr._new_state(1)
+        result = mgr._create_single(state)
+        assert result["success"] is True
+        assert len(fake.created[0][3].commands.dns_calls) == 3
+        assert fake.created[0][3].killed is False
+
+    def test_warns_when_enabled_with_internet_access_allowed(self, monkeypatch, caplog):
+        import logging
+
+        _patch(monkeypatch, _ResolvConfSandboxCls())
+        caplog.set_level(logging.WARNING, logger="env_provider.e2b.manager")
+        SandboxManager(_kc(total_count=1), Config(allow_internet_access=True, dns_fail_fast=True), Event())
+        assert any("dns_fail_fast=true with allow_internet_access=true" in r.message for r in caplog.records)
+
+        caplog.clear()
+        SandboxManager(_kc(total_count=1), Config(allow_internet_access=False, dns_fail_fast=True), Event())
+        assert not any("dns_fail_fast=true with allow_internet_access=true" in r.message for r in caplog.records)
+
+    def test_create_header_extras_surfaces_offline_knobs(self, monkeypatch):
+        _patch(monkeypatch, _ResolvConfSandboxCls())
+        assert SandboxManager(_kc(total_count=1), Config(), Event())._create_header_extras() == []
+        extras = SandboxManager(
+            _kc(total_count=1), Config(allow_internet_access=False, dns_fail_fast=True), Event()
+        )._create_header_extras()
+        assert any("allow_internet_access=false" in line for line in extras)
+        assert any("DNS fail-fast" in line for line in extras)
 
 
 # --------------------------------------------------------------------- _list_existing

@@ -918,6 +918,7 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
 # without argparse). Re-exported lazily to keep the historical
 # ``from bench_core.bench import main`` path working.
 _CLI_EXPORTS = {
+    "_apply_dns_fail_fast_override",
     "_apply_monitor_override",
     "_apply_no_internet_override",
     "_build_provider",

@@ -67,6 +67,38 @@ def test_no_internet_ignored_for_unsupported_provider():
     assert "e2b" not in raw
 
 
+def test_dns_fail_fast_cli_flag_and_override():
+    """CLI --dns-fail-fast parses and stamps both aenv/aenv_go blocks (and ignores unsupported providers)."""
+    from bench_core.bench import _apply_dns_fail_fast_override
+    from env_provider.e2b.config import Config
+
+    assert _parse(["--config", "x"]).dns_fail_fast is False
+    assert _parse(["--config", "x", "--dns-fail-fast"]).dns_fail_fast is True
+
+    raw = {
+        "aenv": {"template": "base-tpl", "dns_fail_fast": False},
+        "aenv_go": {"dns_fail_fast": False, "go_client_bin": "/stub/go"},
+    }
+    _apply_dns_fail_fast_override(raw, "aenv-go")
+    assert raw["aenv"]["dns_fail_fast"] is True
+    assert raw["aenv_go"]["dns_fail_fast"] is True
+
+    base = dict(raw.get("aenv") or {})
+    go_block = dict(raw.get("aenv_go") or {})
+    base.pop("env", None)
+    go_block.pop("env", None)
+    assert Config.from_raw({"aenv": {**base, **go_block}}, block="aenv").dns_fail_fast is True
+
+    raw_e2b: dict = {}
+    _apply_dns_fail_fast_override(raw_e2b, "e2b")
+    assert raw_e2b["e2b"]["dns_fail_fast"] is True
+
+    raw_docker: dict = {}
+    _apply_dns_fail_fast_override(raw_docker, "docker")
+    assert "aenv" not in raw_docker
+    assert "e2b" not in raw_docker
+
+
 def test_provider_vmm_type_matches_the_shipped_providers():
     """Resolved from the class attribute alone -- no SDK, no provider instance."""
     from bench_core.bench import provider_vmm_type
