@@ -131,7 +131,7 @@ sandbox:
   create_only: false
 
 create_batch:
-  size: 96
+  size: 5
   interval: 1              # NOTE: int seconds. Fine-grained per-VM launch pacing
                            # (launch_interval_sec) is exec_ephemeral-mode only; lifecycle
                            # pre-creates via create_all in batches, so use batch
