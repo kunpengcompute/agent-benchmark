@@ -244,25 +244,36 @@ def _apply_monitor_override(config: KernelConfig, args) -> None:
         config.monitor.enabled = args.vm_monitor
 
 
-def _apply_no_internet_override(raw: dict[str, Any], provider: str) -> None:
-    """Stamp ``allow_internet_access: false`` into provider YAML blocks for ``--no-internet``.
+def _stamp_e2b_family_flag(raw: dict[str, Any], provider: str, *, key: str, value: Any, flag: str) -> None:
+    """Stamp a boolean knob into e2b/aenv/aenv_go provider YAML blocks.
 
     ``aenv-go`` merges ``aenv_go:`` over ``aenv:`` key-by-key, so an explicit
-    ``aenv_go.allow_internet_access: true`` would otherwise win if only ``aenv:``
-    were patched. Stamp both blocks for aenv-go; e2b/aenv only need their own.
+    value in ``aenv_go:`` would win if only ``aenv:`` were patched. Stamp both
+    blocks for aenv-go; e2b/aenv only need their own.
     """
     if provider not in ("aenv", "aenv-go", "e2b"):
         logger.warning(
-            "--no-internet applies only to aenv/aenv-go/e2b providers (got %s); ignoring",
+            "%s applies only to aenv/aenv-go/e2b providers (got %s); ignoring",
+            flag,
             provider,
         )
         return
     if provider == "e2b":
-        raw.setdefault("e2b", {})["allow_internet_access"] = False
+        raw.setdefault("e2b", {})[key] = value
         return
-    raw.setdefault("aenv", {})["allow_internet_access"] = False
+    raw.setdefault("aenv", {})[key] = value
     if provider == "aenv-go":
-        raw.setdefault("aenv_go", {})["allow_internet_access"] = False
+        raw.setdefault("aenv_go", {})[key] = value
+
+
+def _apply_no_internet_override(raw: dict[str, Any], provider: str) -> None:
+    """Stamp ``allow_internet_access: false`` into provider YAML blocks for ``--no-internet``."""
+    _stamp_e2b_family_flag(raw, provider, key="allow_internet_access", value=False, flag="--no-internet")
+
+
+def _apply_dns_fail_fast_override(raw: dict[str, Any], provider: str) -> None:
+    """Stamp ``dns_fail_fast: true`` into provider YAML blocks for ``--dns-fail-fast``."""
+    _stamp_e2b_family_flag(raw, provider, key="dns_fail_fast", value=True, flag="--dns-fail-fast")
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -322,6 +333,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Create sandboxes with allow_internet_access=false (AENV/aenv-go offline "
         "network stress; control-plane exec unchanged).",
+    )
+    parser.add_argument(
+        "--dns-fail-fast",
+        action="store_true",
+        help="Rewrite /etc/resolv.conf to 127.0.0.1 in each new sandbox so offline DNS "
+        "lookups fail immediately (pair with --no-internet; aenv/aenv-go/e2b only).",
     )
     return parser
 
@@ -402,6 +419,8 @@ def main() -> None:
         config.report_format = args.report_format
     if getattr(args, "no_internet", False):
         _apply_no_internet_override(raw, args.provider)
+    if getattr(args, "dns_fail_fast", False):
+        _apply_dns_fail_fast_override(raw, args.provider)
     _apply_monitor_override(config, args)
 
     # Stamp each run into its own subdir so the log, lifecycle series, report,
