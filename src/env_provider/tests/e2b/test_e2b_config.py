@@ -249,6 +249,14 @@ def test_from_raw_reads_allow_internet_access():
     assert Config.from_raw({"aenv": {}}, block="aenv").allow_internet_access is True
 
 
+def test_from_raw_reads_dns_fail_fast():
+    """from_raw reads dns_fail_fast from either block; the default is off."""
+    assert Config.from_raw({"aenv": {"dns_fail_fast": True}}, block="aenv").dns_fail_fast is True
+    assert Config.from_raw({"e2b": {"dns_fail_fast": True}}).dns_fail_fast is True
+    assert Config.from_raw({"aenv": {}}, block="aenv").dns_fail_fast is False
+    assert Config().dns_fail_fast is False
+
+
 def test_from_raw_reads_fc_cpu_pin_only_for_aenv():
     """from_raw honors pin_cpus / pin_cmd_prefix ONLY from the aenv block.
 

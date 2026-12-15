@@ -171,6 +171,17 @@ class Config:
     # AgentENV / E2B create API: when false, guest outbound internet is blocked
     # (offline replay / stress). Control plane exec is unaffected. Default true.
     allow_internet_access: bool = True
+    # Offline DNS fast-fail (pairs with allow_internet_access: false). When
+    # true, every freshly created sandbox gets /etc/resolv.conf rewritten as
+    # root -- before the readiness probe -- to a nameserver that refuses
+    # queries (127.0.0.1), so lookups fail in ~1-3 ms instead of retrying an
+    # unreachable resolver until the client timeout (~8 s per lookup in our
+    # image). Tools that resolve a name on every start (npm/npx, mvn, pip, go)
+    # would otherwise pay that fixed wait per invocation, diluting CPU-overcommit
+    # latency signals. Opt-in (off by default). A sandbox whose resolv.conf
+    # cannot be rewritten fails the create and is torn down, so a run never
+    # silently measures the slow-DNS path. See SandboxManager._apply_dns_fail_fast.
+    dns_fail_fast: bool = False
 
     # NUMA binding for sandbox creation (e2b-only). Accepts an int (single
     # node), a list of ints (round-robin across nodes), or null (no binding).
@@ -249,6 +260,7 @@ class Config:
             create_timeout=backend.get("create_timeout", 86400),
             create_request_timeout=float(backend.get("create_request_timeout", 300.0)),
             allow_internet_access=bool(backend.get("allow_internet_access", True)),
+            dns_fail_fast=bool(backend.get("dns_fail_fast", False)),
             # AENV has no NUMA-binding feature (firecracker ignores FC_BIND);
             # force-clear so even a stray aenv.numa_bind is a no-op. e2b honors it.
             numa_bind=None if block == "aenv" else _normalize_numa_bind(backend.get("numa_bind", 2)),
