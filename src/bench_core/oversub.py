@@ -253,11 +253,12 @@ def build_trial_config(
     cfg.setdefault("report", {})
     cfg["report"]["output_dir"] = trial_dir
     cfg["report"]["filename_prefix"] = prefix
-    # multiplier (M): N>0 -> switch this trial to fixed+exec_ephemeral+M (each of
-    # the ratio*N sandboxes runs exactly M trajectories then exits,
-    # stop-when-done); 0 -> explicitly disable M (clear any base replay.multiplier
-    # so the kernel's stop_when_done triple cannot fire on a stray base value,
-    # and keep the base benchmark_mode); None -> leave the base untouched.
+    # multiplier (M): N>0 -> switch this trial to fixed+exec_ephemeral+M (the
+    # fleet runs M trajectories per shell of work -- ratio*N*M in total -- from
+    # one shared queue, then exits, stop-when-done); 0 -> explicitly disable M
+    # (clear any base replay.multiplier so the kernel's stop_when_done triple
+    # cannot fire on a stray base value, and keep the base benchmark_mode);
+    # None -> leave the base untouched.
     # total_count/round_size/trajectory_limit are retained for config-object
     # compatibility but unused under fixed+M -- the per-slot bound is
     # replay.multiplier; round_count/round_size are round_robin knobs.
@@ -296,8 +297,10 @@ def compute_valid(
         (mode-agnostic: a non-M trial runs ONE round, so ``total`` -- the
         trajectory-attempt count since run_summary schema 2 -- ~= k*N >= 0.9*N
         on a healthy run). When ``multiplier`` (M) is set
-        (fixed+exec_ephemeral+M), each of the k*N sandboxes runs M trajectories,
-        so ``expected = M * k * N`` and the floor reads ``throughput.succeeded``
+        (fixed+exec_ephemeral+M), the fleet runs M trajectories per shell of
+        work (drawn from one shared queue, so the split varies by shell while
+        the total does not), so ``expected = M * k * N`` and the floor reads
+        ``throughput.succeeded``
         (the trajectory-completion count = ``sum(trajectory_completions)`` =
         M*k*N on a healthy run) -- NOT ``throughput.total`` (attempts shrink
         when a slot gives up on persistent create-failure, so only completions

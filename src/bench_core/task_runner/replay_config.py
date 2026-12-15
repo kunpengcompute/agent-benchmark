@@ -83,12 +83,15 @@ class ReplayConfig(WorkflowConfigBase):
     # a global first-N could starve a template whose trajectories sort after
     # another's.
     replay_trajectory_limit: int | None = None
-    # Per-sandbox trajectory count (M) for fixed exec_ephemeral: each of the N
-    # running slots runs exactly M trajectories (total = M * concurrency), then
-    # the run stops -- continuous (no barrier) + stop-when-done. Corresponds to
-    # reference B's ``--total-multiplier`` (renamed for brevity; reference B is a
-    # separate script). Ignored outside fixed+exec_ephemeral (the bound lives in
-    # the fixed runner's exec_ephemeral branch; round_robin uses round_count).
+    # Per-sandbox trajectory count (M) for fixed exec_ephemeral: the fleet runs
+    # M trajectories per shell of work (total = M * concurrency), then the run
+    # stops -- continuous (no barrier) + stop-when-done. The work is drawn from
+    # one fleet-shared queue, so a shell that finishes early runs more than M
+    # while a slower sibling runs fewer; the totals stay M * concurrency.
+    # Corresponds to reference B's ``--total-multiplier`` (renamed for brevity;
+    # reference B is a separate script). Ignored outside fixed+exec_ephemeral
+    # (the bound lives in the fixed runner's exec_ephemeral branch; round_robin
+    # uses round_count).
     replay_multiplier: int | None = None
     replay_template_manifest: str | None = None
     replay_workdir: str = "/"

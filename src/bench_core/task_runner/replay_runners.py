@@ -90,38 +90,50 @@ class ReplayTaskRunner(ReplayBaseRunner):
 
         if self.cfg.replay_mode == "exec_ephemeral":
             # exec_ephemeral: ephemeral (create_one/kill_one per trajectory via
-            # _run_trajectory) with NO create_all, so state.template is None --
-            # derive this worker's template from its shell index (template_at)
-            # and affinity-filter to its sub-pool, then cycle the sub-pool by
-            # within-template rank to total_count trajectories. The cursor never
-            # leaves my_pool, so the issue SET stays fixed (count_t per
-            # template) across ratios. round_robin (not fixed) is the oversub
-            # linearity path; fixed keeps the same invariant so direct runs
-            # don't drift the pool either.
-            my_tpl = template_at(pool, self.state.index)
-            my_pool = [t for t in pool if t.template == my_tpl]
-            if not my_pool:
-                logger.warning(
-                    f"[Sandbox{self.state.index}] template {my_tpl!r} "
-                    f"has no trajectory in the pool; skipping (orphan)"
-                )
-                self.state.replay_metrics.record_orphan_skip()
-                return
-            # M (replay.multiplier) sets a per-sandbox trajectory count: each of
-            # the N running slots runs exactly M trajectories, then this loop
-            # exits (the bench spine's stop-when-done waits on all slots). Falls
-            # back to total_count when M is unset (backward compat).
-            target = self.cfg.replay_multiplier or self.config.total_count
-            run = 0
-            cursor = within_template_rank(pool, self.state.index) % len(my_pool)
-            while not self.stop_event.is_set() and self._slot_continuable() and run < target:
-                traj = my_pool[cursor]
-                try:
-                    self._run_trajectory(traj)
-                except ShutdownInterrupted:
-                    break
-                cursor = (cursor + 1) % len(my_pool)
-                run += 1
+            # _run_trajectory) with NO create_all, so state.template is None.
+            # With replay.multiplier the spine supplies ONE shared work queue:
+            # a shell that finishes early refills at once, so the fleet stays
+            # at full concurrency until the work is gone. Without it
+            # (multiplier unset) the legacy static assignment applies: derive
+            # this worker's template from its shell index (template_at),
+            # affinity-filter to its sub-pool, then cycle it by within-template
+            # rank -- the cursor never leaves my_pool, so the issue set stays
+            # fixed across ratios.
+            if self._trajectory_queue is not None:
+                while not self.stop_event.is_set() and self._slot_continuable():
+                    next_traj = self._trajectory_queue.claim()
+                    if next_traj is None:
+                        break  # fleet work exhausted
+                    traj = next_traj
+                    try:
+                        self._run_trajectory(traj)
+                    except ShutdownInterrupted:
+                        break
+            else:
+                my_tpl = template_at(pool, self.state.index)
+                my_pool = [t for t in pool if t.template == my_tpl]
+                if not my_pool:
+                    logger.warning(
+                        f"[Sandbox{self.state.index}] template {my_tpl!r} has no trajectory in the pool; skipping (orphan)"
+                    )
+                    self.state.replay_metrics.record_orphan_skip()
+                    return
+                # M (replay.multiplier) sets a per-sandbox trajectory count: each
+                # of the N running slots runs exactly M trajectories, then this
+                # loop exits (the bench spine's stop-when-done waits on all
+                # slots). Falls back to total_count when M is unset (backward
+                # compat).
+                target = self.cfg.replay_multiplier or self.config.total_count
+                run = 0
+                cursor = within_template_rank(pool, self.state.index) % len(my_pool)
+                while not self.stop_event.is_set() and self._slot_continuable() and run < target:
+                    traj = my_pool[cursor]
+                    try:
+                        self._run_trajectory(traj)
+                    except ShutdownInterrupted:
+                        break
+                    cursor = (cursor + 1) % len(my_pool)
+                    run += 1
         else:
             # Non-ephemeral (exec_only / lifecycle): affinity-filter the pool so
             # this sandbox only runs trajectories matching its template. Legacy

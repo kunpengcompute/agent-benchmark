@@ -383,3 +383,75 @@ def test_fixed_exec_ephemeral_passes_stay_distinct_run_rows():
         assert r["create_sec"] > 0.0  # its OWN create, not the doubled sum
         # elapsed = create + kill + stress, exact to the rounding boundary.
         assert abs(r["elapsed_sec"] - (r["create_sec"] + r["kill_sec"] + r["stress_sec"])) < 1e-4
+
+
+def test_trajectory_queue_from_pool_preserves_work_set():
+    """The shared queue holds the static per-shell assignment's work: every
+    trajectory appears the same number of times, balanced across templates."""
+    from collections import Counter
+    from pathlib import Path
+
+    from bench_core.payload.replay_payload import Trajectory
+    from bench_core.task_runner.replay_queue import TrajectoryQueue
+
+    def _traj(template: str, name: str) -> Trajectory:
+        return Trajectory(path=Path(name), instance_id=name, environment="main", steps=(), template=template)
+
+    pool = (_traj("a", "a1"), _traj("a", "a2"), _traj("b", "b1"), _traj("b", "b2"))
+    queue = TrajectoryQueue.from_pool(pool, total_count=4, multiplier=2)
+
+    assert len(queue) == 8
+    claimed = [queue.claim().instance_id for _ in range(len(queue))]
+    # Balanced fleet: 4 shells -> 2 per template, 2 passes each -> 2 per trajectory.
+    assert Counter(claimed) == {"a1": 2, "a2": 2, "b1": 2, "b2": 2}
+    assert queue.claim() is None, "work is claimed exactly once, then the queue is empty"
+
+    assert len(TrajectoryQueue.from_pool((), total_count=4, multiplier=2)) == 0
+
+
+def test_exec_ephemeral_shared_queue_keeps_fleet_work_total():
+    """Shells claim from ONE queue built by the spine: whichever finishes first
+    takes the next trajectory, and the fleet still runs exactly
+    total_count*multiplier trajectories in total."""
+    from pathlib import Path
+
+    from bench_core.payload.replay_payload import load_pool, reset_pool_cache
+    from bench_core.task_runner.replay import ReplayTaskRunner
+    from bench_core.task_runner.replay_queue import TrajectoryQueue
+
+    reset_pool_cache()
+    config = KernelConfig(
+        workflow_type="replay",
+        total_count=2,
+        workflow_config=ReplayConfig(
+            replay_trajectory_dir=str(Path(__file__).parent.parent / "fixtures" / "replay"),
+            replay_trajectory_glob="no_terminal.json",  # one trajectory, 2 steps
+            replay_delay_scale=0.0,
+            replay_mode="exec_ephemeral",
+            replay_multiplier=3,
+        ),
+    )
+    queue = TrajectoryQueue.from_pool(load_pool(config), config.total_count, config.workflow_config.replay_multiplier)
+    assert len(queue) == 6
+
+    provider = FakeProvider(count=2)
+    states = [BenchSandbox(id=f"fake-{i}", index=i, workflow_type="replay", ready=True) for i in (1, 2)]
+    runners = [
+        ReplayTaskRunner(
+            RunContext(
+                state=state,
+                config=config,
+                stop_event=threading.Event(),
+                provider=provider,
+                trajectory_queue=queue,
+            )
+        )
+        for state in states
+    ]
+    for runner in runners:
+        runner.start()
+    for runner in runners:
+        runner.join(timeout=10)
+
+    assert sum(s.replay_metrics.trajectory_completions for s in states) == 6
+    assert queue.claim() is None

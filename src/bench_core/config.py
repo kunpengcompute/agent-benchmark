@@ -119,11 +119,12 @@ class KernelConfig:
 
     @property
     def stop_when_done(self) -> bool:
-        """True iff the fixed replay run blocks until every slot finishes M
-        trajectories (exec_ephemeral + ``replay.multiplier`` set + fixed mode).
+        """True iff the fixed replay run blocks until the fleet's M trajectories
+        per shell are done (exec_ephemeral + ``replay.multiplier`` set + fixed).
 
-        Centralizes the rule so the fixed runner's per-slot bound (M) and the
-        bench spine's stop mode stay in sync -- both key off the same triple.
+        Centralizes the rule so the fleet work amount (M x shells, drawn from
+        the shared trajectory queue) and the bench spine's stop mode stay in
+        sync -- both key off the same triple.
         Duck-typed over ``workflow_config`` (getattr) so config.py need not
         import ``ReplayConfig`` (circular: replay_config imports KernelConfig).
         Non-replay workflows lack ``replay_mode``/``replay_multiplier`` -> the

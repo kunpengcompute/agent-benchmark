@@ -625,6 +625,23 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
     # exec_ephemeral (the only mode left with a per-trajectory create).
     trajectory_launch_pacer = LaunchPacer() if (rcfg is not None and rcfg.replay_mode == "exec_ephemeral") else None
 
+    # Fixed+exec_ephemeral+M: ONE fleet-wide work queue (a shell that finishes
+    # early refills immediately). Built here like the launch pacer because the
+    # queue is shared state.
+    # ponytail: process-scoped -- a sharded trial gives each shard its own queue
+    # over its N-slot fleet; a cross-process cursor only if shard imbalance ever
+    # measures material.
+    trajectory_queue = None
+    if rcfg is not None and config.stop_when_done:
+        from bench_core.payload.replay_payload import load_pool
+        from bench_core.task_runner.replay_queue import TrajectoryQueue
+
+        trajectory_queue = TrajectoryQueue.from_pool(load_pool(config), config.total_count, rcfg.replay_multiplier)
+        logger.info(
+            f"  Trajectory queue: {len(trajectory_queue)} trajectories "
+            f"({config.total_count} shells x multiplier={rcfg.replay_multiplier}), work-conserving"
+        )
+
     # Install a cooperative SIGTERM handler so a driver-initiated terminate
     # (oversub _run_subprocess) unwinds into the finally below for a partial
     # artifact flush instead of a hard die. Linux-only; see _make_sigterm_handler.
@@ -666,18 +683,20 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
                 series=series_writer,
                 admission=admission,
                 launch_pacer=trajectory_launch_pacer,
+                trajectory_queue=trajectory_queue,
                 scanner=snapshot_scanner,
             )
             task_manager.start_all()
             if config.stop_when_done:
-                # Fixed+exec_ephemeral: each running slot runs M trajectories
-                # (replay.multiplier) then exits; block until all done or the
-                # test_duration safety ceiling -- not a plain timed sleep.
+                # Fixed+exec_ephemeral: the fleet runs M trajectories per shell
+                # of work (replay.multiplier) from the shared queue, then the
+                # shells exit; block until all done or the test_duration safety
+                # ceiling -- not a plain timed sleep.
                 wf = config.workflow_config
                 m = getattr(wf, "replay_multiplier", None)
                 logger.info(
-                    f"\n[Phase 5] stop-when-done active: each slot runs multiplier={m} "
-                    f"trajectories (safety ceiling {config.test_duration}s)..."
+                    f"\n[Phase 5] stop-when-done active: {m} trajectories per shell, shared queue "
+                    f"(safety ceiling {config.test_duration}s)..."
                 )
                 try:
                     finished = task_manager.wait_for_completion(config.test_duration)

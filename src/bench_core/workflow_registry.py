@@ -70,6 +70,7 @@ class RunContext:
     series: LifecycleSeriesWriter | None = None
     admission: Admission | None = None
     launch_pacer: Any | None = None  # LaunchPacer — replay trajectory pacing
+    trajectory_queue: Any | None = None  # TrajectoryQueue — shared exec_ephemeral work
     scanner: Any | None = None  # SnapshotScanner — replay snapshot-size scan
     # Designated buffer for future workflow-specific params (see class docstring).
     ext: dict[str, object] = field(default_factory=dict)

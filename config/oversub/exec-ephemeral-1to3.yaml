@@ -29,7 +29,7 @@ provider: aenv-go
 
 ratios: [1, 2, 3]              # k values: total_count = k * N per trial
 modes: [exec_ephemeral]        # ephemeral create_one/kill_one per round, no lifecycle
-multiplier: 2                 # per-sandbox M: each slot runs exactly 2 trajectories (fixed + stop-when-done)
+multiplier: 2                 # M trajectories per shell of work, claimed from one shared fleet queue (fixed + stop-when-done)
 repeats: 1                    # repeats per (mode, ratio) for medians
 
 test_duration: 3600           # hard ceiling per trial (sec); exec_ephemeral runs

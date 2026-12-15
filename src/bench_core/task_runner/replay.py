@@ -71,6 +71,9 @@ class ReplayBaseRunner(TaskRunner):
         # instance is shared across the whole fleet by the spine so the
         # next-launch deadline is visible to every worker.
         self._launch_pacer = ctx.launch_pacer
+        # Fixed+exec_ephemeral+M: ONE fleet-wide work queue so shells claim the
+        # next trajectory as they free up instead of each owning a static pair.
+        self._trajectory_queue = ctx.trajectory_queue
         # Per-sandbox 1-based pause counter for snapshot_size events.
         self._pause_seq = 0
         # Run identity for the series layer. Series events key a run by

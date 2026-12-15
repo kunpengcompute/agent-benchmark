@@ -167,7 +167,7 @@ keys are **rejected** (a typo like `repeat:` vs `repeats:` fails loudly).
 | `running_concurrency` | base `replay.running_concurrency` | ratio basis N; lifecycle scales it to k×N per trial (full-scale fleet) |
 | `ratios` | `1,2,3` | k values (list or `"1,2,3"`); `total_count = k×N` |
 | `modes` | `exec_ephemeral,lifecycle` | replay modes to sweep (one curve each; default = exec_ephemeral pure-COW first, then lifecycle); a WARNING fires when the driver auto-applies the default |
-| `multiplier` | `2` | per-sandbox trajectory count M (exec_ephemeral + fixed only; each sandbox runs M then self-stops; unset = 2 per sandbox; `--multiplier 0` disables M and keeps the base `benchmark_mode` — round-based only when that base is `round_robin`, e.g. `replay.yaml`/template) |
+| `multiplier` | `2` | trajectories per shell of work M (exec_ephemeral + fixed only; the fleet runs M × slots trajectories from one shared queue — early finishers immediately claim the next queued trajectory — then self-stops; unset = 2 per shell; `--multiplier 0` disables M and keeps the base `benchmark_mode` — round-based only when that base is `round_robin`, e.g. `replay.yaml`/template) |
 | `repeats` | `1` | repeats per `(mode, ratio)` (medians across repeats) |
 | `test_duration` | base `test.duration` (3600 in the shipped profiles) | hard ceiling per trial (sec) |
 | `failure_tolerance` | `0.0` | max `failure_rate` for a trial to count valid |

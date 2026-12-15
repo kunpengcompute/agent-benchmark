@@ -416,7 +416,7 @@ The modes differ by **sandbox lifecycle**, not by "whether a rate limiter is att
 |------|-------------------|----------|-------------------------------|-------------|
 | `exec_only` | pre-created, **long-lived**; no create/kill across the run | exec only | none | pure exec-replay cost baseline; backends without lifecycle/ephemeral capability (e2b/docker/fake) |
 | `lifecycle` | pre-created, **long-lived**; not killed across the run | resume → exec → pause (step granularity) | full-scale: `k×N` sandboxes all pause/resume **concurrently** (`running_concurrency = total_count`; a running-slot cap applies only when set below `total_count`) | pause/resume snapshot overhead + concurrent-resume load; needs `LifecycleCapable` (aenv) |
-| `exec_ephemeral` | **ephemeral**; create_one → … → kill_one per trajectory | exec only (no pause/resume) | none (admission-free `k×N` concurrent; `launch_interval_sec` paces the per-round `create_one` burst) | frequent create/kill overhead; needs `EphemeralCapable` (aenv); `replay.multiplier` M runs exactly M trajectories per sandbox |
+| `exec_ephemeral` | **ephemeral**; create_one → … → kill_one per trajectory | exec only (no pause/resume) | none (admission-free `k×N` concurrent; `launch_interval_sec` paces the per-round `create_one` burst) | frequent create/kill overhead; needs `EphemeralCapable` (aenv); `replay.multiplier` M adds M trajectories per shell of work, claimed from one fleet-shared queue (early finishers refill immediately) |
 
 **exec_only vs exec_ephemeral** — the difference is *not* "a rate limiter":
 
