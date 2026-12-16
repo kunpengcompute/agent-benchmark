@@ -123,6 +123,10 @@ class ReplayConfig(WorkflowConfigBase):
     replay_control_plane_qps: float | None = None
     replay_control_plane_inflight_cap: int | None = None
     replay_ready_probe: bool = True
+    # Transient control-plane retries (lifecycle resume/pause, and the
+    # per-trajectory kill in exec_ephemeral). A kill that stays unconfirmed
+    # after these attempts retires its slot so the live sandbox count cannot
+    # exceed the slot count.
     replay_lifecycle_retries: int = 2
     replay_launch_interval_sec: float = 0.0
     replay_pause_duration_sec: float = 0.0

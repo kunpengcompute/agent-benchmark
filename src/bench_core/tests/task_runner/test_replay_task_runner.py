@@ -455,3 +455,82 @@ def test_exec_ephemeral_shared_queue_keeps_fleet_work_total():
 
     assert sum(s.replay_metrics.trajectory_completions for s in states) == 6
     assert queue.claim() is None
+
+
+def test_exec_ephemeral_kill_retry_recovers():
+    """A transient DELETE failure (the slow-teardown signature: 502/timeout) is
+    retried in-slot; the sandbox is confirmed gone before the slot moves on."""
+    from pathlib import Path
+
+    from bench_core.task_runner.replay import ReplayTaskRunner
+
+    config = KernelConfig(
+        workflow_type="replay",
+        total_count=1,
+        workflow_config=ReplayConfig(
+            replay_trajectory_dir=str(Path(__file__).parent.parent / "fixtures" / "replay"),
+            replay_trajectory_glob="no_terminal.json",
+            replay_delay_scale=0.0,
+            replay_mode="exec_ephemeral",
+            replay_multiplier=1,
+            replay_lifecycle_retries=1,
+        ),
+    )
+
+    class _FlakyKillProvider(FakeProvider):
+        kill_attempts = 0
+
+        def kill_one(self, inst):
+            type(self).kill_attempts += 1
+            if type(self).kill_attempts == 1:
+                raise RuntimeError("504 Gateway Timeout")
+            return super().kill_one(inst)
+
+    provider = _FlakyKillProvider(count=1)
+    state = _make_state()
+    runner = ReplayTaskRunner(
+        RunContext(state=state, config=config, stop_event=threading.Event(), provider=provider)
+    )
+    runner.run()
+
+    assert type(provider).kill_attempts == 2, "kill was retried after the transient 504"
+    assert state.replay_metrics.trajectory_completions == 1
+    assert runner._kill_unconfirmed is False
+
+
+def test_exec_ephemeral_unconfirmed_kill_retires_slot():
+    """If the DELETE never confirms, the slot must stop creating: a slot whose
+    previous sandbox may still be alive cannot take another trajectory without
+    pushing the live sandbox count past the slot count (the oversub ratio)."""
+    from pathlib import Path
+
+    from bench_core.task_runner.replay import ReplayTaskRunner
+
+    config = KernelConfig(
+        workflow_type="replay",
+        total_count=1,
+        workflow_config=ReplayConfig(
+            replay_trajectory_dir=str(Path(__file__).parent.parent / "fixtures" / "replay"),
+            replay_trajectory_glob="no_terminal.json",
+            replay_delay_scale=0.0,
+            replay_mode="exec_ephemeral",
+            replay_multiplier=3,
+            replay_lifecycle_retries=0,  # one attempt: fail fast for the test
+        ),
+    )
+
+    class _DeadKillProvider(FakeProvider):
+        def kill_one(self, inst):
+            raise RuntimeError("504 Gateway Timeout")
+
+    provider = _DeadKillProvider(count=1)
+    state = _make_state()
+    runner = ReplayTaskRunner(
+        RunContext(state=state, config=config, stop_event=threading.Event(), provider=provider)
+    )
+    runner.run()
+
+    # One attempt, then the slot retired -- it did NOT run the remaining M-1.
+    assert state.replay_metrics.trajectory_attempts == 1
+    assert runner._kill_unconfirmed is True
+    assert state.is_alive is False

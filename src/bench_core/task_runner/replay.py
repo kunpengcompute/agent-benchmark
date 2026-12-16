@@ -74,6 +74,11 @@ class ReplayBaseRunner(TaskRunner):
         # Fixed+exec_ephemeral+M: ONE fleet-wide work queue so shells claim the
         # next trajectory as they free up instead of each owning a static pair.
         self._trajectory_queue = ctx.trajectory_queue
+        # A slot may hold at most ONE live sandbox: if a per-trajectory kill is
+        # still unconfirmed after retries, this slot must stop creating (the
+        # leaked sandbox is retried by provider cleanup). Never overshoot the
+        # slot count -- the oversub ratio IS the number of live sandboxes.
+        self._kill_unconfirmed = False
         # Per-sandbox 1-based pause counter for snapshot_size events.
         self._pause_seq = 0
         # Run identity for the series layer. Series events key a run by
@@ -892,39 +897,98 @@ class ReplayBaseRunner(TaskRunner):
         # completion, regardless of kill outcome.
         if completed and not self.stop_event.is_set():
             self.state.replay_metrics._mark_completion()
-        # G1: single kill call (torn-down cleanup on success; see PR #253).
-        t0 = time.perf_counter()
-        try:
-            self.provider.kill_one(self.state)
-        except Exception as e:
-            logger.warning(f"[Sandbox{self.state.index}] kill failed: {str(e)[:80]}")
-            kill_sec = time.perf_counter() - t0
-            self._series_write(
-                {
-                    "event": "trajectory_kill",
-                    "sandbox_index": self.state.index,
-                    "timestamp": time.time(),
-                    "trajectory_id": traj.instance_id,
-                    "round_id": getattr(self, "round_id", None),
-                    "kill_sec": kill_sec,
-                    "success": False,
-                    "error_type": type(e).__name__,
-                    "error": str(e)[:120],
-                }
+        # Kill the per-trajectory sandbox; the slot may not reuse its index until the
+        # server confirms the teardown (otherwise live sandboxes exceed slots).
+        kill_sec, kill_ok = self._kill_one_with_retry(traj.instance_id)
+        if not kill_ok:
+            # Keep this slot alive (its orphan is retried by cleanup) but stop it
+            # from creating the next sandbox: one live sandbox per slot is what
+            # keeps the fleet's peak equal to the oversub ratio's slot count.
+            self._kill_unconfirmed = True
+            self.state.is_alive = False
+            logger.error(
+                f"[Sandbox{self.state.index}] kill unconfirmed after retries; "
+                f"retiring this slot (leaked sandbox is retried by cleanup)"
             )
-        else:
-            kill_sec = time.perf_counter() - t0
-            self._series_write(
-                {
-                    "event": "trajectory_kill",
-                    "sandbox_index": self.state.index,
-                    "timestamp": time.time(),
-                    "trajectory_id": traj.instance_id,
-                    "round_id": getattr(self, "round_id", None),
-                    "kill_sec": kill_sec,
-                    "success": True,
-                }
-            )
+        self._series_write(
+            {
+                "event": "trajectory_kill",
+                "sandbox_index": self.state.index,
+                "timestamp": time.time(),
+                "trajectory_id": traj.instance_id,
+                "round_id": getattr(self, "round_id", None),
+                "kill_sec": kill_sec,
+                "success": kill_ok,
+            }
+        )
+
+    def _kill_one_with_retry(self, trajectory_id: str) -> tuple[float, bool]:
+        """Kill this trajectory's sandbox, retrying transient control-plane errors.
+
+        A DELETE that times out / 502s is normally the server still completing
+        the teardown (a slow delete under memory pressure), not a dead sandbox:
+        retry until the server confirms it gone (a 404 counts as gone). Blocking
+        here is deliberate backpressure -- the slot must not create the next
+        sandbox while the previous one may still be alive. Returns
+        ``(elapsed_sec, confirmed)`` where ``confirmed`` False means the slot
+        must be retired.
+        """
+        attempts = self.cfg.replay_lifecycle_retries + 1
+        started = time.perf_counter()
+        for attempt in range(attempts):
+            attempt_started = time.perf_counter()
+            try:
+                self.provider.kill_one(self.state)
+                return time.perf_counter() - started, True
+            except Exception as e:
+                transient = is_transient_sandbox_error(e)
+                if attempt + 1 >= attempts or not transient:
+                    self._series_write(
+                        {
+                            "event": "retry_exhausted",
+                            "sandbox_index": self.state.index,
+                            "trajectory_id": trajectory_id,
+                            "round_id": getattr(self, "round_id", None),
+                            "timestamp": time.time(),
+                            "operation": "kill",
+                            "attempt": attempt + 1,
+                            "retryable": transient,
+                            "error_type": type(e).__name__,
+                            "error": str(e)[:120],
+                        }
+                    )
+                    logger.warning(
+                        f"[Sandbox{self.state.index}] kill failed after {attempt + 1} attempt(s): {str(e)[:100]}"
+                    )
+                    return time.perf_counter() - started, False
+                delay = min(2.0**attempt, 30.0)
+                self._series_write(
+                    {
+                        "event": "retry_queued",
+                        "sandbox_index": self.state.index,
+                        "trajectory_id": trajectory_id,
+                        "round_id": getattr(self, "round_id", None),
+                        "timestamp": time.time(),
+                        "operation": "kill",
+                        "attempt": attempt + 1,
+                        "max_attempts": attempts,
+                        "error_type": type(e).__name__,
+                        "error": str(e)[:120],
+                        "retry_delay_sec": delay,
+                    }
+                )
+                self.state.replay_metrics.record_retry_event(
+                    "retry_queued",
+                    operation="kill",
+                    time_lost_sec=time.perf_counter() - attempt_started,
+                )
+                logger.warning(
+                    f"[Sandbox{self.state.index}] kill transient error "
+                    f"(attempt {attempt + 1}/{attempts}): {str(e)[:80]}; retrying in {delay:.0f}s"
+                )
+                if self.stop_event.wait(delay):
+                    return time.perf_counter() - started, False
+        return time.perf_counter() - started, False  # pragma: no cover - loop returns
 
     def _failed_step_result(self, step: ReplayStep) -> StepResult:
         """Synthesize a zero-duration failed StepResult for an exception path."""
@@ -996,11 +1060,16 @@ class ReplayBaseRunner(TaskRunner):
     def _slot_continuable(self) -> bool:
         """Ephemeral slot continuation gate (checked between trajectories).
 
-        True unless the slot hit persistent create-failure. ``stop_event`` and
-        ``run < target`` are checked in the loop condition itself; this only
-        answers "should this slot run another trajectory after a kill_one".
+        True unless the slot hit persistent create-failure, or a per-trajectory
+        kill was never confirmed. The latter is the live-sandbox bound: a slot
+        whose previous sandbox may still be alive must not create another, or
+        the fleet would exceed its slot count (the oversub ratio). ``stop_event``
+        and ``run < target`` are checked in the loop condition itself.
         """
-        return self.state.consecutive_failures < self._TRAJECTORY_GIVEUP_THRESHOLD
+        return (
+            self.state.consecutive_failures < self._TRAJECTORY_GIVEUP_THRESHOLD
+            and not self._kill_unconfirmed
+        )
 
     def _record_trajectory_failure(self, traj: Trajectory, *, create_sec: float, kill_sec: float) -> None:
         """Record a failed trajectory (create failed before any step)."""
