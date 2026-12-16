@@ -334,9 +334,20 @@ def test_build_shard_config_leaves_monitor_alone_when_driver_does_not_own_it(tmp
 def test_build_shard_config_scales_launch_interval_to_preserve_global_rate(tmp_path):
     plan = plan_shards(trial_dir=tmp_path, mode="exec_ephemeral", ratio=3, n=4, setting="auto")
     cfg_in = _trial_cfg()
-    cfg_in["replay"]["launch_interval_sec"] = 0.5
+    cfg_in["create_batch"] = {"interval_sec": 0.5}
     cfg = build_shard_config(cfg_in, plan.specs[0], count=plan.count)
-    assert cfg["replay"]["launch_interval_sec"] == pytest.approx(1.5)  # P * interval
+    assert cfg["create_batch"]["interval_sec"] == pytest.approx(1.5)  # P * interval
+
+
+def test_build_shard_config_scales_legacy_pacing_keys_to_preserve_global_rate(tmp_path):
+    # Legacy keys still map in KernelConfig; shard scaling must cover them too.
+    plan = plan_shards(trial_dir=tmp_path, mode="exec_ephemeral", ratio=3, n=4, setting="auto")
+    cfg_in = _trial_cfg()
+    cfg_in["replay"]["launch_interval_sec"] = 0.5
+    cfg_in["create_batch"] = {"interval": 1}
+    cfg = build_shard_config(cfg_in, plan.specs[0], count=plan.count)
+    assert cfg["replay"]["launch_interval_sec"] == pytest.approx(1.5)
+    assert cfg["create_batch"]["interval"] == 3
 
 
 def test_build_shard_config_scales_batch_intervals_to_preserve_global_rate(tmp_path):
@@ -344,10 +355,10 @@ def test_build_shard_config_scales_batch_intervals_to_preserve_global_rate(tmp_p
     # global rate: create_batch/task_batch intervals scale by P too.
     plan = plan_shards(trial_dir=tmp_path, mode="exec_ephemeral", ratio=2, n=4, setting="auto")
     cfg_in = _trial_cfg()
-    cfg_in["create_batch"] = {"interval": 1}
+    cfg_in["create_batch"] = {"interval_sec": 1}
     cfg_in["task_batch"] = {"interval": 2}
     cfg = build_shard_config(cfg_in, plan.specs[0], count=plan.count)
-    assert cfg["create_batch"]["interval"] == 2
+    assert cfg["create_batch"]["interval_sec"] == 2
     assert cfg["task_batch"]["interval"] == 4
 
 

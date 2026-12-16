@@ -1,5 +1,5 @@
 # Lifecycle oversubscription replay benchmark config — backend-agnostic
-# (aenv lifecycle; e2b/docker fall back to exec_only).
+# (explicit lifecycle baseline; requires a LifecycleCapable provider, e.g. aenv).
 #
 # Workflow type: replay — re-executes recorded SWE-bench agent trajectories
 #   (ordered shell + str_replace_editor actions with per-step delay_time) as
@@ -131,15 +131,8 @@ sandbox:
   create_only: false
 
 create_batch:
-  size: 5
-  interval: 1              # NOTE: int seconds. Fine-grained per-VM launch pacing
-                           # (launch_interval_sec) is exec_ephemeral-mode only; lifecycle
-                           # pre-creates via create_all in batches, so use batch
-                           # intervals as a coarse approximation. See §8.1.
-
-task_batch:
-  size: 5
-  interval: 1
+  interval_sec: 0.2        # 0.2s per sandbox (5 creates/s, global), shared by
+                           # lifecycle pre-create and exec_ephemeral create_one.
 
 # Replay configuration (host-agnostic; the sandbox runs the recorded commands).
 replay:
@@ -162,7 +155,7 @@ replay:
   # workdir defaults to "/" (exec cwd, no shell wrap); a scenario dataset may
                                           # set it (swe-bench: /testbed).
   env: {}                                   # optional {PAGER: cat, ...} via exec env param
-  action_timeout: 300                      # per-action exec timeout (lifecycle timeouts below)
+  action_timeout: 800                      # per-action exec timeout (lifecycle timeouts below)
   delay_scale: 1.0                          # 1.0=realtime; 0=no delay; 0.1=10x compressed
   stop_on_error: false                      # abort current trajectory, advance to next (not the sandbox)
 
@@ -195,8 +188,8 @@ replay:
   pause_duration_sec: 0.0     # extra pause beyond recorded think-time
   ready_probe: true           # post-resume `true` probe (lifecycle only)
   lifecycle_retries: 2        # transient resume/pause retry attempts (0 = no retry)
-  # launch_interval_sec: 0.0  # exec_ephemeral-mode only (per-sandbox create pacing);
-                              # no effect in lifecycle (creation is batched up front).
+  # Per-create launch pacing comes from create_batch.interval_sec, shared by
+  # lifecycle pre-create and exec_ephemeral create_one.
 
 test:
   duration: 3600      # hard time ceiling: round_robin stops at duration OR when all

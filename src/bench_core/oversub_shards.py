@@ -41,9 +41,9 @@ Known simplifications (measured, not assumed away):
   The host report therefore lives at a fixed ``<trial_dir>/vm_monitor/`` and
   survives any one shard crashing; shard 0 keeps only the provider-backed fleet
   gauge (``monitor.api_state: true``), which the driver cannot poll.
-- ``launch_interval_sec`` is scaled by P per shard: each shard paces its own
-  creates at ``P * interval``, preserving the GLOBAL average create rate (the
-  control-plane protection the knob exists for) without cross-process IPC.
+- ``create_batch.interval_sec`` is scaled by P per shard: each shard paces its
+  own creates at ``P * interval_sec``, preserving the GLOBAL average create rate
+  (the control-plane protection the knob exists for) without cross-process IPC.
   Round-boundary bursts can still align across shards (up to P concurrent
   creates); a parent-side pacer would remove that if it ever hurts.
 - Multi-template manifests with ``N % T != 0``: a group-aligned shard offset
@@ -238,9 +238,10 @@ def build_shard_config(trial_cfg: dict, spec: ShardSpec, *, count: int, owns_col
     to the shard dir, the docker container prefix is suffixed so parallel
     shards never collide on ``{prefix}-{index}`` names (the suffix keeps
     ``startswith(base)`` true, so prefix-based cleanup still reaches every
-    shard), and the pacing knobs (``launch_interval_sec``, ``create_batch.interval``,
-    ``task_batch.interval``) scale by P so P independently-pacing shards keep the
-    GLOBAL average create/dispatch rate of the single-process trial.
+    shard), and the pacing knobs (``create_batch.interval_sec``,
+    ``task_batch.interval``; legacy ``create_batch.interval`` /
+    ``replay.launch_interval_sec``) scale by P so P independently-pacing shards
+    keep the GLOBAL average create/dispatch rate of the single-process trial.
     ``trajectory_limit`` stays untouched (the issue pool is global by design --
     every shard replays the same first-N pool; with group-aligned shard sizes
     the merged run set matches the single-process trial per trajectory, not
@@ -289,12 +290,17 @@ def build_shard_config(trial_cfg: dict, spec: ShardSpec, *, count: int, owns_col
     if isinstance(docker, dict) and docker.get("container_prefix"):
         docker["container_prefix"] = f"{docker['container_prefix']}-s{spec.index}"
     replay = cfg.get("replay")
-    if isinstance(replay, dict) and replay.get("launch_interval_sec"):
+    create_batch = cfg.get("create_batch")
+    if isinstance(create_batch, dict):
+        if create_batch.get("interval_sec") is not None:
+            create_batch["interval_sec"] = create_batch["interval_sec"] * count
+        if create_batch.get("interval") is not None:  # legacy alias
+            create_batch["interval"] = create_batch["interval"] * count
+    if isinstance(replay, dict) and replay.get("launch_interval_sec") is not None:  # legacy alias
         replay["launch_interval_sec"] = replay["launch_interval_sec"] * count
-    for section in ("create_batch", "task_batch"):
-        block = cfg.get(section)
-        if isinstance(block, dict) and block.get("interval"):
-            block["interval"] = block["interval"] * count
+    task_batch = cfg.get("task_batch")
+    if isinstance(task_batch, dict) and task_batch.get("interval") is not None:
+        task_batch["interval"] = task_batch["interval"] * count
     return cfg
 
 

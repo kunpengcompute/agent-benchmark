@@ -1,7 +1,7 @@
 """Tests for the :class:`BaseSandboxManager` lifecycle template.
 
 The e2b/docker provider tests mock the manager, so the real lifecycle skeleton
-(create_all / _create_batched / detect_existing / cleanup_all + the result→status
+(create_all / paced launch / detect_existing / cleanup_all + the result→status
 mapping driven by ReadyChecker) has no direct coverage. A toy subclass supplies
 SDK seams; these tests lock the skeleton's behavior so a backend migration
 (e2b/docker inheriting the base) can rely on it.
@@ -96,13 +96,13 @@ class FakeManager(BaseSandboxManager):
         return checker
 
 
-def _kernel_config(total_count=4, create_batch_size=None, create_batch_interval=0):
+def _kernel_config(total_count=4, create_batch_size=None, create_batch_interval_sec=None):
     from bench_core.config import KernelConfig
 
     return KernelConfig(
         total_count=total_count,
         create_batch_size=create_batch_size,
-        create_batch_interval=create_batch_interval,
+        create_batch_interval_sec=create_batch_interval_sec,
         workflow_type="coding",
     )
 
@@ -118,16 +118,29 @@ class TestCreateAll:
         assert states[1].sandbox_obj is not None
         assert sorted(mgr.created) == [1, 2, 3]  # order is non-deterministic (concurrent)
 
-    def test_batched_create_runs_in_batches(self):
+    def test_create_all_paced_and_concurrency_capped(self):
         mgr = FakeManager(
-            _kernel_config(total_count=4, create_batch_size=2, create_batch_interval=0),
+            _kernel_config(total_count=4, create_batch_size=2, create_batch_interval_sec=0),
             Event(),
         )
         states = mgr.create_all()
 
         assert sorted(states) == [1, 2, 3, 4]
-        assert all(s.batch_id in (0, 1) for s in states.values())
-        assert states[1].batch_id == 0 and states[3].batch_id == 1
+        assert all(s.batch_id == 0 for s in states.values())
+
+    def test_create_all_spaces_launch_starts(self):
+        mgr = FakeManager(
+            _kernel_config(total_count=3, create_batch_interval_sec=0.05),
+            Event(),
+        )
+        import time
+
+        t0 = time.monotonic()
+        states = mgr.create_all()
+        elapsed = time.monotonic() - t0
+
+        assert sorted(states) == [1, 2, 3]
+        assert elapsed >= 0.08  # 3 starts spaced 0.05s -> at least two gaps
 
     def test_create_fail_marks_failed(self):
         mgr = FakeManager(_kernel_config(total_count=3), Event(), create_fails={2})
@@ -145,16 +158,16 @@ class TestCreateAll:
         assert "timeout" in states[3].creation_metrics.port_check_error
         assert states[1].creation_metrics.status == BackendSandboxStatus.PORT_READY
 
-    def test_stop_event_aborts_batched_creation(self):
+    def test_stop_event_aborts_paced_creation(self):
         stop = Event()
         stop.set()
         mgr = FakeManager(
-            _kernel_config(total_count=4, create_batch_size=2, create_batch_interval=0),
+            _kernel_config(total_count=4, create_batch_size=2, create_batch_interval_sec=0),
             stop,
         )
         states = mgr.create_all()
 
-        assert states == {}  # aborted before any batch
+        assert states == {}  # aborted before any create
         assert mgr.created == []
 
 
@@ -316,8 +329,8 @@ class TestCreateAllTemplates:
         assert mgr._slot_templates[2] == "swb-b"  # failure path still records
         assert mgr._states[2].creation_metrics.status == BackendSandboxStatus.FAILED
 
-    def test_create_batched_threads_templates(self):
-        cfg = _kernel_config(total_count=4, create_batch_size=2, create_batch_interval=0)
+    def test_create_paced_threads_templates(self):
+        cfg = _kernel_config(total_count=4, create_batch_size=2, create_batch_interval_sec=0)
         mgr = FakeManager(cfg, Event())
         mgr.create_all(templates={0: "t0", 1: "t1", 2: "t2", 3: "t3"})
         seen = {i: t for i, t in mgr.seen_templates}

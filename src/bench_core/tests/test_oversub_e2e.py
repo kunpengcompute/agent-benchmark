@@ -284,10 +284,14 @@ def test_load_sweep_config_rejects_unknown_keys(tmp_path):
 
 def test_shipped_example_sweep_config_loads():
     repo = Path(__file__).resolve().parents[3]  # repo root
-    cfg = load_sweep_config(repo / "config" / "oversub" / "lifecycle-1to3.yaml")
-    assert cfg["base_config"] == "config/common/replay.yaml"
+    cfg = load_sweep_config(repo / "config" / "oversub" / "exec-ephemeral-1to3.yaml")
+    assert cfg["base_config"] == "config/common/replay-ephemeral.yaml"
     assert cfg["ratios"] == [1, 2, 3]
-    assert cfg["modes"] == ["lifecycle", "exec_only"]
+    assert cfg["modes"] == ["exec_ephemeral"]
+    lifecycle = load_sweep_config(repo / "config" / "oversub" / "lifecycle-1to6.yaml")
+    assert lifecycle["base_config"] == "config/common/replay.yaml"
+    assert lifecycle["ratios"] == [1, 2, 3, 4, 5, 6]
+    assert lifecycle["modes"] == ["lifecycle"]
     # template should load too (every key must be known).
     load_sweep_config(repo / "config" / "oversub" / "template.yaml")
 
@@ -316,11 +320,11 @@ def test_main_default_trial_timeout_is_nonzero(tmp_path):
 
 
 def test_shipped_lifecycle_sweep_does_not_disable_trial_timeout():
-    """The shipped 1:1/1:2/1:3 sweep must not force trial_timeout_sec: 0 (a
+    """The shipped lifecycle sweep must not force trial_timeout_sec: 0 (a
     hung kernel would block the sweep forever). Omitting it inherits the
     nonzero built-in default."""
     repo = Path(__file__).resolve().parents[3]
-    cfg = load_sweep_config(repo / "config" / "oversub" / "lifecycle-1to3.yaml")
+    cfg = load_sweep_config(repo / "config" / "oversub" / "lifecycle-1to6.yaml")
     assert cfg.get("trial_timeout_sec", 1) != 0
 
 

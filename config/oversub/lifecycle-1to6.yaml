@@ -19,6 +19,9 @@ base_config: config/common/replay.yaml
 
 provider: aenv-go
 
+scenario: swe-bench           # replay dataset under artifacts/<scenario>/traces/; written into
+                              # every trial's replay.scenario. Sweep via this file to switch datasets.
+
 # N is the ratio basis; per-trial running_concurrency = k*N for lifecycle
 # (full-scale: all k*N sandboxes pause/resume concurrently), N for exec modes.
 # PIN running_concurrency so both archs use the same N (same RAM -> same

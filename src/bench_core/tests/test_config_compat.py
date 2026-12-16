@@ -43,7 +43,7 @@ EXPECTED = {
             workflow_type="browser",
             total_count=100,
             create_batch_size=20,
-            create_batch_interval=3,
+            create_batch_interval_sec=3,  # legacy create_batch.interval key
             task_batch_size=10,
             task_batch_interval=5,
             warmup_only=False,
@@ -70,7 +70,7 @@ EXPECTED = {
             workflow_type="browser",
             total_count=10,
             create_batch_size=5,
-            create_batch_interval=10,
+            create_batch_interval_sec=10,  # legacy create_batch.interval key
             test_duration=160,
             benchmark_mode="fixed",
             round_size=5,
@@ -156,10 +156,10 @@ EXPECTED = {
             # from_raw is dataset-agnostic and keeps the kernel defaults.
             replay_trajectory_dir="trajectories",
             replay_trajectory_glob="*.replay.json",
-            replay_workdir="/",
+replay_workdir="/",
             replay_workdir_bootstrap_steps=0,
             replay_workdir_real_dir=False,
-            replay_action_timeout=300,
+            replay_action_timeout=800,
             replay_delay_scale=1.0,
             replay_stop_on_error=False,
             replay_mode="lifecycle",  # explicit lifecycle 1:1 baseline
@@ -180,13 +180,14 @@ EXPECTED = {
         ),
         view=dict(
             replay_mode="exec_only",
-            replay_action_timeout=300,
-            replay_running_concurrency=384,
-            replay_control_plane_qps=1000.0,
-            replay_control_plane_inflight_cap=1024,
+            replay_action_timeout=800,
+            # exec_only has no admission: the lifecycle-only knobs are absent
+            # and resolve to their defaults.
+            replay_running_concurrency=None,
+            replay_control_plane_qps=None,
+            replay_control_plane_inflight_cap=None,
             # ReplayConfig.__post_init__ force-disables the ready probe in exec_only.
             replay_ready_probe=False,
-            replay_lifecycle_retries=2,
         ),
     ),
 }
@@ -263,7 +264,6 @@ _MOVED_FLAT_FIELDS = (
     "replay_control_plane_inflight_cap",
     "replay_ready_probe",
     "replay_lifecycle_retries",
-    "replay_launch_interval_sec",
     "replay_pause_duration_sec",
 )
 

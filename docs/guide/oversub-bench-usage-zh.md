@@ -31,8 +31,8 @@ sweep 文件里只有**扫描**旋钮。凭据、后端地址、镜像都在它�
 **前置:轨迹池。** base profile 已默认指向仓库自带的 55 条 —— `replay.scenario: swe-bench`
 (默认)解析到 `artifacts/swe-bench/traces/{replays,image-map.json}`。换成自己的轨迹包时改
 `replay.scenario` / sweep 的 `scenario:`,或显式写 `replay.trajectory_dir` /
-`replay.template_manifest`;场景机制见 [E2E Bench 指南](e2e-bench-zh.md)。WebArena 有现成的
-`config/oversub/webarena-exec-ephemeral-1to3.yaml`。没有轨迹池时每个 trial 都回放 **0 个 step**、
+`replay.template_manifest`;场景机制见 [E2E Bench 指南](e2e-bench-zh.md)。WebArena 用共享扫描配置
+加 `--config config/common/webarena-replay.yaml --scenario webarena` 即可。没有轨迹池时每个 trial 都回放 **0 个 step**、
 全部判 invalid(exec_ephemeral 还会先把机队建起来再空跑)。
 文件格式见 [bench-core-usage-zh.md §8.3](bench-core-usage-zh.md#83-轨迹格式与-template_manifest)。
 
@@ -114,7 +114,7 @@ oversub-bench --config config/common/replay-exec-only.yaml --provider fake --mod
 ### 1.3 现成扫描与单旋钮覆盖
 
 ```bash
-oversub-bench --sweep-config config/oversub/lifecycle-1to3.yaml          # 一个现成扫描
+oversub-bench --sweep-config config/oversub/lifecycle-1to6.yaml          # 一个现成扫描
 oversub-bench --sweep-config config/oversub/template.yaml --ratios 4     # 覆盖单个旋钮
 oversub-bench --config config/common/replay.yaml --provider aenv --ratios 1,2,3   # 无 sweep-config
 ```
@@ -142,8 +142,7 @@ oversub-bench --config config/common/replay.yaml --provider aenv --ratios 1,2,3 
 
 ## 2. 写一个 sweep-config
 
-`config/oversub/template.yaml` 是带注释模板;`lifecycle-1to3.yaml` / `exec-ephemeral-1to3.yaml` /
-`lifecycle-1to6.yaml` 是现成扫描,复制其一再改。未知键**会被拒绝**(`repeat:` 笔误成 `repeats`
+`config/oversub/template.yaml` 是带注释模板;`exec-ephemeral-1to3.yaml` / `lifecycle-1to6.yaml` 是现成扫描,复制其一再改。未知键**会被拒绝**(`repeat:` 笔误成 `repeats`
 直接报错)。
 
 | 键 | 默认 | 含义 |
@@ -214,7 +213,7 @@ client-bound)。`shards` 把一个 trial 的 k×N slot 拆成 P 个 `bench-core`
   的采集窗口里顺带打计数;其余 shard 强制不发计数,避免 P 个进程重复打控制面。
 - 每个 shard 是完整独立的 kernel run:`trial_dir/shard-{i:02d}/` 下有 `shard.yaml`(total_count/
   round_size = 份额、`report.output_dir` = 本 shard 目录、docker `container_prefix` 加 `-s{i}`
-  后缀防容器重名、pacing 旋钮 `launch_interval_sec` / `create_batch.interval` /
+  后缀防容器重名、pacing 旋钮 `create_batch.interval_sec` /
   `task_batch.interval` ×P 保持全局创建/派发速率)+ `driver.log` + kernel 产物;`trial.yaml`
   保留为未分片的逻辑 provenance。
 - driver 把 P 份产物合并回契约形状:`trial_dir/merged/{prefix}_run_summary.json` +

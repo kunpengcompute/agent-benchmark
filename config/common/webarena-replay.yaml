@@ -40,37 +40,24 @@ sandbox:
   detect_existing: false
   create_only: false
 create_batch:
-  size: 384
-  interval: 1
-task_batch:
-  size: 5
-  interval: 1
+  interval_sec: 0.2        # 0.2s per sandbox (5 creates/s, global), shared by
+                           # pre-create and exec_ephemeral create_one.
 replay:
   scenario: webarena
   target_host: null
   site_preflight: true
   workdir: /
   env: {}
-  action_timeout: 300
+  action_timeout: 800
   delay_scale: 1.0
   stop_on_error: false
   mode: exec_ephemeral
   multiplier: 2
-  running_concurrency: 384
-  control_plane_qps: 1000.0
-  control_plane_inflight_cap: 1024
-  pause_duration_sec: 0.0
-  ready_probe: true
-  lifecycle_retries: 2
-  launch_interval_sec: 0.0
 test:
   duration: 1800
   stats_interval: 10
   benchmark_percent: 1.0
   benchmark_mode: fixed
-  round_size: 8
-  round_count: 1
-  round_interval: 0
 report:
   output_dir: results/webarena-replay
   filename_prefix: webarena_replay

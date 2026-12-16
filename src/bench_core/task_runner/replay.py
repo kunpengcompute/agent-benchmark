@@ -67,10 +67,10 @@ class ReplayBaseRunner(TaskRunner):
         self.scanner = ctx.scanner
         self.admission = ctx.admission
         self._prev_pause_end_monotonic: float | None = None
-        # G5: shared no-catch-up launch pacer (exec_ephemeral). One LaunchPacer
-        # instance is shared across the whole fleet by the spine so the
-        # next-launch deadline is visible to every worker.
-        self._launch_pacer = ctx.launch_pacer
+        # G5: shared create gate (exec_ephemeral). One CreateGate instance is
+        # shared across the whole fleet by the spine so the next-launch deadline
+        # and in-flight create cap are visible to every worker.
+        self._create_gate = ctx.create_gate
         # Fixed+exec_ephemeral+M: ONE fleet-wide work queue so shells claim the
         # next trajectory as they free up instead of each owning a static pair.
         self._trajectory_queue = ctx.trajectory_queue
@@ -764,24 +764,19 @@ class ReplayBaseRunner(TaskRunner):
             self.stop_event.wait(gap)
 
     # --- exec_ephemeral (G8): per-trajectory create -> steps -> kill ---
-    def _wait_for_launch_turn(self) -> None:
+    def _wait_for_launch_turn(self) -> bool:
         """G5: no-catch-up pacing of trajectory starts.
 
         ``next_launch_at = max(now, next_launch_at) + interval`` -- never let
         multiple workers start in the same instant to "catch up". The shared
-        :class:`LaunchPacer` owns the lock + deadline cell so every worker in
-        the fleet sees the same advancing deadline. No-op when the interval is
-        0 or no pacer is wired (the spine wires one for exec_ephemeral).
+        :class:`~env_provider._pace.CreateGate` owns the lock + deadline cell
+        so every worker in the fleet sees the same advancing deadline. No-op
+        when no gate is wired (the spine wires one for exec_ephemeral).
+        Returns False when stop_event fired while waiting.
         """
-        if self._launch_pacer is None:
-            return
-        interval = self.cfg.replay_launch_interval_sec or 0.0
-        if interval <= 0:
-            return
-        wait_until = self._launch_pacer.claim_turn(interval)
-        delay = wait_until - time.monotonic()
-        if delay > 0 and not self.stop_event.is_set():
-            self.stop_event.wait(delay)
+        if self._create_gate is None:
+            return True
+        return self._create_gate.wait_turn(self.stop_event)
 
     def _begin_pass(self) -> None:
         """Pass-identity hook: stamp THIS pass's ``round_id`` before any event.
@@ -810,7 +805,7 @@ class ReplayBaseRunner(TaskRunner):
         model. No running-slot lease exists on this path: the spine builds the
         Admission controller only for lifecycle, so the ephemeral path is
         admission-free by construction (create/kill run ungated; only the
-        traffic-light LaunchPacer paces create starts).
+        shared create gate paces create starts and caps creates in flight).
         """
         self._begin_pass()
         self.state.replay_metrics._mark_attempt()
@@ -822,13 +817,22 @@ class ReplayBaseRunner(TaskRunner):
         # The M-loop continuation is gated by _slot_continuable() (persistent
         # create-failure), NOT is_alive.
         self.state.is_alive = True
-        self._wait_for_launch_turn()
-        # G1: single create call, no retry.
+        if not self._wait_for_launch_turn():
+            return
+        # G1: single create call, no retry. The gate's in-flight cap wraps the
+        # call but not the pacing wait above (never hold a permit while parked).
         t0 = time.perf_counter()
+        gate = self._create_gate
         try:
-            self.provider.create_one(
-                self.state.index, template=traj.template, metadata={"trajectory_id": traj.instance_id}
-            )
+            if gate is not None:
+                gate.acquire()
+            try:
+                self.provider.create_one(
+                    self.state.index, template=traj.template, metadata={"trajectory_id": traj.instance_id}
+                )
+            finally:
+                if gate is not None:
+                    gate.release()
         except Exception as e:
             if isinstance(e, SandboxCreateUnconfirmed):
                 # The server may still finish this launch; the slot must not

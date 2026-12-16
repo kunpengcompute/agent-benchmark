@@ -226,11 +226,13 @@ def _print_header(config: KernelConfig, provider: EnvironmentProvider) -> None:
     elif config.workflow_type != "browser":
         raise ValueError(f"Unsupported workflow_type: {config.workflow_type}")
 
-    if config.create_batch_size:
-        lines.append(
-            f"  Create Batch: {config.create_batch_count} x {config.create_batch_size} "
-            f"(interval {config.create_batch_interval}s)"
-        )
+    if config.create_batch_size or config.create_batch_interval_sec:
+        parts = []
+        if config.create_batch_size:
+            parts.append(f"max concurrent {config.create_batch_size}")
+        if config.create_batch_interval_sec:
+            parts.append(f"launch interval {config.create_batch_interval_sec}s")
+        lines.append(f"  Create Batch: {', '.join(parts)}")
     else:
         lines.append("  Create Batch: Full concurrent creation")
     if not config.create_only:
@@ -573,7 +575,8 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
 
     # P2.6: Admission controllers (lifecycle-only). Construct only when a knob
     # is set; thread through both managers into the replay runners.
-    from bench_core.admission import Admission, LaunchPacer, QpsRateLimiter, RunningSlotScheduler
+    from bench_core.admission import Admission, QpsRateLimiter, RunningSlotScheduler
+    from env_provider._pace import CreateGate
 
     admission: Admission | None = None
     admission_snapshot: dict | None = None
@@ -618,12 +621,15 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
                 f"qps={admission_snapshot['qps']}, inflight_cap={admission_snapshot['inflight_cap']}"
             )
 
-    # G5: shared no-catch-up launch pacer (one per fleet). Paces per-trajectory
-    # create_one starts so multiple workers don't burst-create in the same
-    # instant. The pacer's lock + deadline cell are shared across all workers (a
-    # per-runner field would let each read its own 0.0 and burst). None outside
-    # exec_ephemeral (the only mode left with a per-trajectory create).
-    trajectory_launch_pacer = LaunchPacer() if (rcfg is not None and rcfg.replay_mode == "exec_ephemeral") else None
+    # G5: shared create gate (one per fleet; exec_ephemeral). The same
+    # create_batch config governs lifecycle pre-create in BaseSandboxManager:
+    # interval_sec paces create starts (no-catch-up), size caps creates in
+    # flight. None outside exec_ephemeral (there is no per-trajectory create).
+    create_gate = (
+        CreateGate(config.create_batch_interval_sec or 0.0, config.create_batch_size)
+        if (rcfg is not None and rcfg.replay_mode == "exec_ephemeral")
+        else None
+    )
 
     # Fixed+exec_ephemeral+M: ONE fleet-wide work queue (a shell that finishes
     # early refills immediately). Built here like the launch pacer because the
@@ -668,7 +674,7 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
                 provider,
                 series=series_writer,
                 admission=admission,
-                launch_pacer=trajectory_launch_pacer,
+                create_gate=create_gate,
                 scanner=snapshot_scanner,
             )
             round_robin.run()
@@ -682,7 +688,7 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
                 provider,
                 series=series_writer,
                 admission=admission,
-                launch_pacer=trajectory_launch_pacer,
+                create_gate=create_gate,
                 trajectory_queue=trajectory_queue,
                 scanner=snapshot_scanner,
             )

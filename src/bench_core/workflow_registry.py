@@ -69,7 +69,7 @@ class RunContext:
     # Replay-only knobs (None for browser/coding/document; replay asserts non-None).
     series: LifecycleSeriesWriter | None = None
     admission: Admission | None = None
-    launch_pacer: Any | None = None  # LaunchPacer — replay trajectory pacing
+    create_gate: Any | None = None  # CreateGate — shared create launch pacing/cap
     trajectory_queue: Any | None = None  # TrajectoryQueue — shared exec_ephemeral work
     scanner: Any | None = None  # SnapshotScanner — replay snapshot-size scan
     # Designated buffer for future workflow-specific params (see class docstring).

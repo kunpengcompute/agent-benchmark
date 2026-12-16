@@ -38,13 +38,11 @@ def test_validation_rejects_bad_round_size():
         KernelConfig(round_size=0).validate()
 
 
-def test_create_batch_count_concurrent_when_unset():
-    assert KernelConfig().create_batch_count == 1
-
-
-def test_create_batch_count_rounds_up():
-    c = KernelConfig(total_count=10, create_batch_size=3)
-    assert c.create_batch_count == 4
+def test_create_batch_validation_rejects_bad_values():
+    with pytest.raises(ValueError):
+        KernelConfig(create_batch_size=0).validate()
+    with pytest.raises(ValueError):
+        KernelConfig(create_batch_interval_sec=-0.1).validate()
 
 
 # --- KernelConfig.from_raw: the shared loader (unified YAML schema) ---
@@ -58,7 +56,7 @@ def _unified_raw(**overrides):
     raw = {
         "workflow_type": "browser",
         "sandbox": {"total_count": 100, "detect_existing": False, "create_only": False},
-        "create_batch": {"size": 20, "interval": 3},
+        "create_batch": {"size": 20, "interval_sec": 3},
         "task_batch": {"size": 10, "interval": 5},
         "browser": {
             "urls": ["http://x/page.html"],
@@ -94,7 +92,7 @@ def test_from_raw_reads_nested_sections():
     assert c.create_only is False
     # create_batch / task_batch
     assert c.create_batch_size == 20
-    assert c.create_batch_interval == 3
+    assert c.create_batch_interval_sec == 3
     assert c.task_batch_size == 10
     assert c.task_batch_interval == 5
     # browser (incl warmup) -> BrowserConfig view
@@ -208,7 +206,7 @@ def test_replay_defaults():
     assert rc.replay_workdir_bootstrap_steps == 0
     assert rc.replay_workdir_real_dir is False  # scenario metadata, not a global default
     assert rc.replay_env == {}
-    assert rc.replay_action_timeout == 300
+    assert rc.replay_action_timeout == 800
     assert rc.replay_delay_scale == 1.0
     assert rc.replay_stop_on_error is False
     assert rc.replay_mode is None
@@ -241,7 +239,6 @@ def test_from_raw_replay_mode_none_when_absent():
 def test_config_defaults_replay_retries_and_pacing():
     rc = ReplayConfig()
     assert rc.replay_lifecycle_retries == 2
-    assert rc.replay_launch_interval_sec == 0.0
     assert rc.replay_pause_duration_sec == 0.0
 
 
@@ -256,8 +253,9 @@ def test_config_rejects_negative_retries():
 
 
 def test_config_rejects_negative_launch_interval():
+    cfg = KernelConfig.from_raw({"create_batch": {"interval_sec": -0.1}})
     with pytest.raises(ValueError):
-        KernelConfig.from_raw({"workflow_type": "replay", "replay": {"launch_interval_sec": -0.1}})
+        cfg.validate()
 
 
 def test_config_rejects_negative_pause_duration():
@@ -274,14 +272,26 @@ def test_config_rejects_removed_trajectory_mode():
 def test_config_from_raw_reads_lifecycle_knobs():
     raw = {
         "workflow_type": "replay",
-        "replay": {"mode": "lifecycle", "lifecycle_retries": 5, "launch_interval_sec": 1.5},
+        "create_batch": {"interval_sec": 1.5},
+        "replay": {"mode": "lifecycle", "lifecycle_retries": 5},
     }
     cfg = KernelConfig.from_raw(raw)
     assert isinstance(cfg.workflow_config, ReplayConfig)
     rc = cfg.workflow_config
     assert rc.replay_mode == "lifecycle"
     assert rc.replay_lifecycle_retries == 5
-    assert rc.replay_launch_interval_sec == 1.5
+    assert cfg.create_batch_interval_sec == 1.5
+
+
+def test_config_maps_legacy_create_launch_keys(caplog):
+    cfg = KernelConfig.from_raw({"create_batch": {"interval": 2}})
+    assert cfg.create_batch_interval_sec == 2
+    assert "create_batch.interval is deprecated" in caplog.text
+
+    caplog.clear()
+    cfg = KernelConfig.from_raw({"replay": {"launch_interval_sec": 0.5}})
+    assert cfg.create_batch_interval_sec == 0.5
+    assert "replay.launch_interval_sec is deprecated" in caplog.text
 
 
 # --- exec_ephemeral multiplier (M) + stop-when-done ---

@@ -253,7 +253,7 @@ class SandboxSchedProvider(EnvironmentProvider):
     ) -> SandboxInstance:
         """Create a single sandbox on demand (trajectory mode, EphemeralCapable).
 
-        Mirrors the single-sandbox path of ``_create_batch_concurrent``: build a
+        Mirrors the single-sandbox path of ``create_all``: build a
         state, run ``_create_single`` (forwarding ``metadata`` + ``template``),
         populate ``_slot_templates`` so ``_to_instance`` stamps the resolved
         template onto ``SandboxInstance.template``, run the base readiness

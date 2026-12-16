@@ -34,8 +34,9 @@ file you edit first. Skipping it is the usual "the sweep started but every trial
 — the default `replay.scenario: swe-bench` resolves them to
 `artifacts/swe-bench/traces/{replays,image-map.json}`. Change `replay.scenario` / the sweep's
 `scenario:` for your own pack, or write `replay.trajectory_dir` / `replay.template_manifest`
-explicitly (scenario mechanics: [E2E Bench](e2e-bench.md)). WebArena ships
-`config/oversub/webarena-exec-ephemeral-1to3.yaml`. Without a pool every trial replays **zero
+explicitly (scenario mechanics: [E2E Bench](e2e-bench.md)). For WebArena, point the shared
+exec_ephemeral sweep at its base config with `--config config/common/webarena-replay.yaml
+--scenario webarena`. Without a pool every trial replays **zero
 steps** and comes back invalid (and, in `exec_ephemeral`, the fleet is created first and then runs
 nothing). The expected file shape is in
 [bench-core-usage.md §8.3](bench-core-usage.md#83-trajectory-format-and-template_manifest).
@@ -126,7 +127,7 @@ with the right structure.
 ### 1.3 Shipped sweeps and single-knob overrides
 
 ```bash
-oversub-bench --sweep-config config/oversub/lifecycle-1to3.yaml          # a ready-made sweep
+oversub-bench --sweep-config config/oversub/lifecycle-1to6.yaml          # a ready-made sweep
 oversub-bench --sweep-config config/oversub/template.yaml --ratios 4     # override one knob
 oversub-bench --config config/common/replay.yaml --provider aenv --ratios 1,2,3   # no sweep-config
 ```
@@ -156,8 +157,8 @@ follow. This is a behaviour change:
 
 ## 2. Writing a sweep-config
 
-`config/oversub/template.yaml` is the annotated template; `lifecycle-1to3.yaml` /
-`exec-ephemeral-1to3.yaml` / `lifecycle-1to6.yaml` are ready-made sweeps. Copy one and edit. Unknown
+`config/oversub/template.yaml` is the annotated template; `exec-ephemeral-1to3.yaml` /
+`lifecycle-1to6.yaml` are ready-made sweeps. Copy one and edit. Unknown
 keys are **rejected** (a typo like `repeat:` vs `repeats:` fails loudly).
 
 | key | default | meaning |
@@ -233,8 +234,8 @@ the driver only composes it:
   off to avoid P duplicate control-plane polls.
 - Each shard is a complete independent kernel run: `trial_dir/shard-{i:02d}/` holds `shard.yaml`
   (its total_count/round_size share, its own `report.output_dir`, docker `container_prefix` suffixed
-  `-s{i}` to avoid container-name collisions, pacing knobs `launch_interval_sec` /
-  `create_batch.interval` / `task_batch.interval` ×P to preserve the global create/dispatch rate) +
+  `-s{i}` to avoid container-name collisions, pacing knobs `create_batch.interval_sec` /
+  `task_batch.interval` ×P to preserve the global create/dispatch rate) +
   `driver.log` + kernel artifacts; `trial.yaml` remains the unscaled logical provenance.
 - The driver merges P copies back to contract shape: `trial_dir/merged/{prefix}_run_summary.json` +
   `merged/trajectories/index.json` + `merged/{prefix}_lifecycle_series.jsonl` (counts summed, wall =

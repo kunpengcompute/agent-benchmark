@@ -53,7 +53,7 @@ class TaskManager:
         *,
         series: LifecycleSeriesWriter | None = None,
         admission: Admission | None = None,
-        launch_pacer=None,
+        create_gate=None,
         trajectory_queue=None,
         scanner: SnapshotSizeScanner | None = None,
     ):
@@ -64,7 +64,7 @@ class TaskManager:
         self.series = series
         self.scanner = scanner
         self.admission = admission
-        self.launch_pacer = launch_pacer
+        self.create_gate = create_gate
         self.trajectory_queue = trajectory_queue
         self.runners: list[threading.Thread] = []
         self.warmup_runners: list[threading.Thread] = []
@@ -86,7 +86,7 @@ class TaskManager:
             round_id=round_id,
             series=self.series,
             admission=self.admission,
-            launch_pacer=self.launch_pacer,
+            create_gate=self.create_gate,
             trajectory_queue=self.trajectory_queue,
             scanner=self.scanner,
         )

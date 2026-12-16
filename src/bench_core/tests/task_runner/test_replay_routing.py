@@ -282,10 +282,10 @@ def test_exec_ephemeral_create_one_passes_template(tmp_path, monkeypatch):
     stop = threading.Event()
     stop.set()  # pre-set so the step loop exits immediately after create
 
-    # launch_pacer=None keeps _wait_for_launch_turn a no-op; explicit so a
+    # create_gate=None keeps _wait_for_launch_turn a no-op; explicit so a
     # future default pacer can't silently break or hang this test.
     runner = ReplayTaskRunner(
-        RunContext(state=state, config=cfg, stop_event=stop, provider=provider, launch_pacer=None)
+        RunContext(state=state, config=cfg, stop_event=stop, provider=provider, create_gate=None)
     )
 
     # Bypass post-create machinery that FakeProvider doesn't implement.
@@ -363,7 +363,7 @@ def test_exec_ephemeral_kills_and_recreates_between_rounds(tmp_path, monkeypatch
     traj = _ephemeral_traj()
     for rid in (0, 1):
         runner = ReplayRoundRunner(
-            RunContext(state=state, config=cfg, stop_event=stop, round_id=rid, provider=provider, launch_pacer=None)
+            RunContext(state=state, config=cfg, stop_event=stop, round_id=rid, provider=provider, create_gate=None)
         )
         runner._run_trajectory(traj)
     assert events == ["create:0", "kill:0", "create:0", "kill:0"]
@@ -394,7 +394,7 @@ def test_exec_ephemeral_step_exception_still_kills(tmp_path, monkeypatch):
     state.ready = True
     stop = threading.Event()
     runner = ReplayRoundRunner(
-        RunContext(state=state, config=cfg, stop_event=stop, round_id=0, provider=provider, launch_pacer=None)
+        RunContext(state=state, config=cfg, stop_event=stop, round_id=0, provider=provider, create_gate=None)
     )
     runner._run_trajectory(_ephemeral_traj())
     assert killed == [0]  # kill_one ran despite the step exception

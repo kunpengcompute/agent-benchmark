@@ -116,7 +116,7 @@ MicroBench 不走 `replay` 工作流：没有轨迹池、没有模板清单，�
 oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.yaml
 ```
 
-sweep 配置里改 `ratios` 调超分比，改 `test_duration` 调每轮时间窗（真实曲线至少 2 小时）。先加 `--dry-run` 可以只看它生成什么、不创建沙箱。WebArena 有现成的 `config/oversub/webarena-exec-ephemeral-1to3.yaml`。五步说明见 [oversub-bench 指南 §1.1](docs/guide/oversub-bench-usage-zh.md)。
+sweep 配置里改 `ratios` 调超分比，改 `test_duration` 调每轮时间窗（真实曲线至少 2 小时）。先加 `--dry-run` 可以只看它生成什么、不创建沙箱。WebArena 用共享扫描配置加 `--config config/common/webarena-replay.yaml --scenario webarena`。五步说明见 [oversub-bench 指南 §1.1](docs/guide/oversub-bench-usage-zh.md)。
 
 ## bench-core
 

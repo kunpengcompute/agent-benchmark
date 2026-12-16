@@ -39,36 +39,41 @@ python artifacts/osworld/images/build-template.py  # inspect -> tag -> push -> a
 
 ## 4. Config
 
-The shared reuse profile, with the scenario on the command line:
+Mode → config mapping (this dataset is selected with `--scenario osworld`, or
+`scenario: osworld` in a copied sweep config):
 
-```bash
-config/common/replay-ephemeral.yaml + --scenario osworld
-```
+- `lifecycle` → `config/common/replay.yaml`
+- `exec_ephemeral` (ephemeral) → `config/common/replay-ephemeral.yaml`
 
 Do **not** set `replay.trajectory_dir` or `replay.template_manifest` in the config: an explicit pool bypasses the scenario, including its architecture selection.
 
 ## 5. Run
 
 ```bash
-# 1) Connectivity / small run: one slot, compressed think time
-bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario osworld -n 1 --test-duration 600
+# Unified entry: oversub-bench --sweep-config + --scenario osworld
+# ephemeral -- base config: config/common/replay-ephemeral.yaml
+oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml --scenario osworld
+# lifecycle -- base config: config/common/replay.yaml
+oversub-bench --sweep-config config/oversub/lifecycle-1to6.yaml --scenario osworld
 
-# 2) Per-trajectory validation: replay.multiplier: 1, one trajectory per slot
-bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario osworld -n 18
+# Override knobs on the CLI (CLI flags beat the sweep config)
+oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml --scenario osworld \
+  --ratios 1,2 --multiplier 1 --test-duration <sec>
 
-# 3) Oversubscription sweep (N defaults to 384 from the base profile)
-oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.yaml --scenario osworld
+# Optional single-run smoke / per-trajectory validation (bench-core direct)
+bench-core --provider aenv-go --config config/common/replay-ephemeral.yaml --scenario osworld -n 1 --test-duration 600
+bench-core --provider aenv-go --config config/common/replay-ephemeral.yaml --scenario osworld -n 18
 ```
 
-The profile is `config/common/replay-ephemeral.yaml`; `--scenario osworld` selects this dataset. Knobs to edit:
+The ephemeral profile is `config/common/replay-ephemeral.yaml` (lifecycle uses `config/common/replay.yaml`); `--scenario osworld` selects this dataset. Knobs to edit:
 
 - `replay.scenario` — set to `osworld` instead of passing `--scenario` on every command.
 - `replay.delay_scale` — keep `1.0` (the shipped default) for recorded think time.
 - `replay.multiplier` — `1` for one trajectory per slot (all 18 tasks are reused across slots), `2` (shipped default) for throughput.
 - `test.duration` — the window; it must cover one trajectory's recorded duration (342 steps per task).
-- `sandbox.total_count` — prefer `-n`: it is applied after config validation, so `-n 18` works with the shipped 384. If you edit `total_count` in the YAML, also set `replay.running_concurrency` ≤ it.
+- `sandbox.total_count` — prefer `-n`: it is applied after config validation, so `-n 18` works with the shipped 384. Editing `total_count` in the YAML is also fine (exec_ephemeral needs no `replay.running_concurrency`).
 
-For the sweep, copy `config/oversub/exec-ephemeral-1to3.yaml` and edit `scenario: osworld`, `ratios` (k values), `multiplier` (M; use 1 for a clean per-slot pass), `test_duration`, and `provider`. Leave `running_concurrency` unset: it defaults to the base profile's 384, and those 384 slots replay the 18-task pool repeatedly. The CLI equivalents are `--scenario osworld --ratios 1,2,3 --multiplier 1 --test-duration <sec>`.
+For the sweep, either pass `--scenario osworld` on the CLI (as above) or copy `config/oversub/exec-ephemeral-1to3.yaml` and edit `scenario: osworld`, `ratios` (k values), `multiplier` (M; use 1 for a clean per-slot pass), `test_duration`, and `provider`. The profile pins `running_concurrency: 384` (the ratio basis); change it only to use a different baseline, and note those 384 slots replay the 18-task pool repeatedly. The CLI equivalents are `--scenario osworld --ratios 1,2,3 --multiplier 1 --test-duration <sec>`.
 
 Do not set `replay.trajectory_dir` or `replay.template_manifest`: an explicit pool bypasses the scenario, including its architecture selection.
 

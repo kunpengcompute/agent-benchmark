@@ -196,7 +196,7 @@ class _FakeManagerCls:
 def kernel_config():
     cfg = KernelConfig()
     cfg.total_count = 3
-    cfg.create_batch_size = 0
+    cfg.create_batch_size = None
     # coding/replay probe = uname -a until non-empty stdout; the fake commands
     # run returns a uname-shaped string, so the ready-check passes immediately
     # (browser would poll ports for READY_MAX_WAIT=300s -> test hang).

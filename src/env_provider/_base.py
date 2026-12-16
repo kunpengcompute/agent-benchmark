@@ -10,10 +10,9 @@ here rather than in each backend's package:
    workflow-neutral contract status in :mod:`env_provider` (READY/READY_FAILED)
    is a *different* enum the adapters translate into via ``_STATUS_MAP``.
 
-2. **The lifecycle skeleton.** ``create_all`` (batched vs concurrent dispatch),
-   ``_create_batched`` (batch loop + stop-event + inter-batch sleep),
-   ``_create_batch_concurrent`` (ThreadPoolExecutor + post-create result→status
-   mapping driven by :class:`ReadyChecker`), ``detect_existing`` (list → attach →
+2. **The lifecycle skeleton.** ``create_all`` (paced dispatch: global
+   ``create_batch.interval_sec`` spacing + ``create_batch.size`` in-flight cap,
+   the same knobs exec_ephemeral uses), ``detect_existing`` (list → attach →
    ready-check → set status), and ``cleanup_all`` (iterate → kill → set flags)
    are byte-for-byte identical except for the SDK calls. The base owns them; a
    subclass supplies the SDK seams via a handful of abstract methods + class
@@ -34,6 +33,7 @@ from enum import Enum
 from threading import Event
 from typing import Any, Protocol
 
+from env_provider._pace import CreateGate
 from env_provider._ready import BROWSER_REQUIRED_PORTS, READY_INTERVAL, READY_MAX_WAIT, ReadyChecker
 
 logger = logging.getLogger(__name__)
@@ -144,68 +144,62 @@ class BaseSandboxManager(ABC):
 
     # ------------------------------------------------------------- create_all
     def create_all(self, *, templates: dict[int, str | None] | None = None) -> dict[int, BackendState]:
-        """Batched (if ``create_batch_size`` set) or full-concurrent creation."""
-        if self.kernel_config.create_batch_size and self.kernel_config.create_batch_size > 0:
-            return self._create_batched(templates)
-        return self._create_concurrent(templates)
+        """Create the fleet, paced by ``create_batch.interval_sec`` / capped by ``size``.
 
-    def _create_batched(self, templates: dict[int, str | None] | None = None) -> dict[int, BackendState]:
+        These are the same two knobs exec_ephemeral reads (per-trajectory
+        ``create_one``): ``interval_sec`` is the global spacing between
+        consecutive create STARTS (no catch-up), ``size`` caps concurrent
+        in-flight creates (None = ``total_count``). There is no batch barrier
+        between waves -- a fast create never waits for its peers.
+        """
         total = self.kernel_config.total_count
-        batch_size = self.kernel_config.create_batch_size
-        batch_count = self.kernel_config.create_batch_count
+        interval_sec = self.kernel_config.create_batch_interval_sec or 0.0
+        max_inflight = self.kernel_config.create_batch_size
+        max_workers = min(total, max_inflight) if max_inflight and max_inflight > 0 else max(1, total)
 
         logger.info(f"\n{'=' * 60}")
-        logger.info(f"Batched {self._noun} Creation")
+        logger.info(f"Creating {self._noun}s")
         for extra in self._create_header_extras():
             logger.info(f"  {extra}")
         logger.info(f"  Total: {total} {self._noun.lower()}s")
-        logger.info(f"  Batches: {batch_count} x {batch_size}")
-        logger.info(f"  Interval: {self.kernel_config.create_batch_interval}s")
+        logger.info(f"  Max in-flight: {max_workers}")
+        if interval_sec > 0:
+            logger.info(f"  Launch interval: {interval_sec}s ({1.0 / interval_sec:.2f}/s global)")
+        else:
+            logger.info("  Launch interval: none (burst up to max in-flight)")
         logger.info(f"{'=' * 60}")
 
-        for batch_id in range(batch_count):
-            if self.stop_event.is_set():
-                logger.info("Stop event detected, aborting creation")
-                break
+        gate = CreateGate(interval_sec)
 
-            start_idx = batch_id * batch_size
-            end_idx = min(start_idx + batch_size, total)
-            logger.info(
-                f"\n[Batch {batch_id}/{batch_count - 1}] " f"Creating {self._noun.lower()}s {start_idx + 1}-{end_idx}"
-            )
+        def _create_paced(state: BackendState, template: str | None) -> dict | None:
+            if not gate.wait_turn(self.stop_event):
+                return None
+            return self._create_single(state, template=template)
 
-            # Concurrent creation of the current batch (mutates self._states in
-            # place -- _create_batch_concurrent writes each state before submit).
-            self._create_batch_concurrent(batch_id, start_idx, end_idx, templates=templates)
-
-            if batch_id < batch_count - 1 and self.kernel_config.create_batch_interval:
-                logger.info(f"Waiting {self.kernel_config.create_batch_interval}s before next batch...")
-                time.sleep(self.kernel_config.create_batch_interval)
-
-        return self._states
-
-    def _create_batch_concurrent(
-        self, batch_id: int, start: int, end: int, *, templates: dict[int, str | None] | None = None
-    ) -> dict[int, BackendState]:
-        states: dict[int, BackendState] = {}
-
-        with ThreadPoolExecutor(max_workers=end - start) as executor:
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = {}
-            for i in range(start, end):
+            for i in range(total):
+                if self.stop_event.is_set():
+                    logger.info("Stop event detected, aborting creation")
+                    break
                 index = i + 1
-                state = self._new_state(index, batch_id=batch_id)
+                state = self._new_state(index, batch_id=0)
                 self._states[index] = state
                 slot_template = templates.get(i) if templates else None
-                future = executor.submit(self._create_single, state, template=slot_template)
+                future = executor.submit(_create_paced, state, slot_template)
                 futures[future] = index
 
             for future in as_completed(futures):
                 index = futures[future]
                 state = self._states[index]
                 label = f"{self._noun}{index}"
-
                 try:
                     result = future.result()
+                    if result is None:
+                        # stop_event fired while waiting for the launch slot;
+                        # no sandbox was created for this slot.
+                        self._states.pop(index, None)
+                        continue
                     self._slot_templates[index] = result.get("template")
                     if result["success"]:
                         logger.info(f"[{label}] Created in {result['create_elapsed']:.1f}s, checking ready...")
@@ -224,17 +218,7 @@ class BaseSandboxManager(ABC):
                     state.creation_metrics.error_msg = str(e)
                     logger.error(f"[{label}] Exception: {str(e)[:80]}")
 
-        return {i + 1: self._states[i + 1] for i in range(start, end)}
-
-    def _create_concurrent(self, templates: dict[int, str | None] | None = None) -> dict[int, BackendState]:
-        total = self.kernel_config.total_count
-        logger.info(f"\n{'=' * 60}")
-        logger.info(f"Concurrent {self._noun} Creation")
-        for extra in self._create_header_extras():
-            logger.info(f"  {extra}")
-        logger.info(f"  Total: {total} {self._noun.lower()}s (full concurrent)")
-        logger.info(f"{'=' * 60}")
-        return self._create_batch_concurrent(batch_id=0, start=0, end=total, templates=templates)
+        return self._states
 
     # ---------------------------------------------------------- detect_existing
     def detect_existing(self) -> dict[int, BackendState]:

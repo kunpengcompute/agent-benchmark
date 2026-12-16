@@ -115,7 +115,7 @@ class ReplayConfig(WorkflowConfigBase):
     # artifacts/swe-bench/traces/dataset.yaml enables it for its runs.
     replay_workdir_real_dir: bool = False
     replay_env: dict[str, str] = field(default_factory=dict)
-    replay_action_timeout: int = 300
+    replay_action_timeout: int = 800
     replay_delay_scale: float = 1.0
     replay_stop_on_error: bool = False
     replay_mode: str | None = None
@@ -128,7 +128,6 @@ class ReplayConfig(WorkflowConfigBase):
     # after these attempts retires its slot so the live sandbox count cannot
     # exceed the slot count.
     replay_lifecycle_retries: int = 2
-    replay_launch_interval_sec: float = 0.0
     replay_pause_duration_sec: float = 0.0
     # Runtime host retargeting. The repo's webArena traces canonically record
     # the site pair as http://127.0.0.1:{7770,8023}; set this to the host that
@@ -181,7 +180,7 @@ class ReplayConfig(WorkflowConfigBase):
             replay_workdir_bootstrap_steps=r.get("workdir_bootstrap_steps", 0),
             replay_workdir_real_dir=workdir_real_dir if workdir_real_dir is not None else False,
             replay_env=r.get("env", {}),
-            replay_action_timeout=r.get("action_timeout", 300),
+            replay_action_timeout=r.get("action_timeout", 800),
             replay_delay_scale=r.get("delay_scale", 1.0),
             replay_stop_on_error=r.get("stop_on_error", False),
             replay_mode=r.get("mode"),
@@ -190,7 +189,6 @@ class ReplayConfig(WorkflowConfigBase):
             replay_control_plane_inflight_cap=r.get("control_plane_inflight_cap"),
             replay_ready_probe=r.get("ready_probe", True),
             replay_lifecycle_retries=r.get("lifecycle_retries", 2),
-            replay_launch_interval_sec=r.get("launch_interval_sec", 0.0),
             replay_pause_duration_sec=r.get("pause_duration_sec", 0.0),
             replay_target_host=_normalize_target_host(
                 os.environ.get("REPLAY_TARGET_HOST") or r.get("target_host")
@@ -251,8 +249,6 @@ class ReplayConfig(WorkflowConfigBase):
             raise WorkflowConfigError("replay_control_plane_inflight_cap must be >= 1")
         if self.replay_lifecycle_retries < 0:
             raise WorkflowConfigError(f"replay_lifecycle_retries must be >= 0, got {self.replay_lifecycle_retries}")
-        if self.replay_launch_interval_sec < 0:
-            raise WorkflowConfigError(f"replay_launch_interval_sec must be >= 0, got {self.replay_launch_interval_sec}")
         if self.replay_pause_duration_sec < 0:
             raise WorkflowConfigError(f"replay_pause_duration_sec must be >= 0, got {self.replay_pause_duration_sec}")
         if self.replay_mode not in (None, "exec_only", "exec_ephemeral", "lifecycle"):

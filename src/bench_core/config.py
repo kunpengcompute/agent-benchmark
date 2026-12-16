@@ -17,11 +17,14 @@ live in :mod:`bench_core.payload.coding_payload`.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from bench_core.observability.monitor import MonitorConfig
 from bench_core.workflow_registry import WORKFLOW_REGISTRY, WorkflowConfigError, ensure_workflow_registered
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     # Annotation-only (the field is a string under `from __future__ import
@@ -61,9 +64,11 @@ class KernelConfig:
     create_only: bool = False
     cleanup_only: bool = False  # --cleanup: list + kill existing sandboxes, then exit
 
-    # --- batch control (None = full concurrent) ---
+    # --- create_batch control (shared by pre-create and exec_ephemeral) ---
+    # size: max concurrent in-flight creates (None = total_count)
+    # interval_sec: global spacing between consecutive create STARTs (None/0 = unlimited)
     create_batch_size: int | None = None
-    create_batch_interval: int | None = None
+    create_batch_interval_sec: float | None = None
     task_batch_size: int | None = None
     task_batch_interval: int | None = None
 
@@ -103,13 +108,6 @@ class KernelConfig:
     def benchmark_count(self) -> int:
         """Sandbox count for the benchmark phase (floored at 1)."""
         return max(1, int(self.total_count * self.benchmark_percent))
-
-    @property
-    def create_batch_count(self) -> int:
-        """Number of creation batches (1 when concurrent / unset)."""
-        if not self.create_batch_size:
-            return 1
-        return (self.total_count + self.create_batch_size - 1) // self.create_batch_size
 
     @property
     def task_batch_count(self) -> int:
@@ -153,6 +151,12 @@ class KernelConfig:
             raise WorkflowConfigError(f"round_size must be > 0, got {self.round_size}")
         if self.benchmark_mode not in {"fixed", "round_robin"}:
             raise WorkflowConfigError(f"benchmark_mode must be fixed or round_robin, got {self.benchmark_mode}")
+        if self.create_batch_size is not None and self.create_batch_size < 1:
+            raise WorkflowConfigError(f"create_batch.size must be >= 1, got {self.create_batch_size}")
+        if self.create_batch_interval_sec is not None and self.create_batch_interval_sec < 0:
+            raise WorkflowConfigError(
+                f"create_batch.interval_sec must be >= 0, got {self.create_batch_interval_sec}"
+            )
 
     @classmethod
     def from_raw(cls, raw: dict) -> KernelConfig:
@@ -175,6 +179,26 @@ class KernelConfig:
         test = raw.get("test") or {}
         report = raw.get("report") or {}
         monitor = raw.get("monitor") or {}
+        replay = raw.get("replay") or {}
+
+        # create_batch.interval_sec is the single create-launch knob shared by
+        # pre-create and exec_ephemeral. Map the legacy keys beneath it (with a
+        # warning) so an upgraded config never silently drops its pacing.
+        create_batch_interval_sec = create_batch.get("interval_sec")
+        if create_batch_interval_sec is None and "interval" in create_batch:
+            create_batch_interval_sec = create_batch.get("interval")
+            logger.warning(
+                "create_batch.interval is deprecated (renamed to create_batch.interval_sec, now the "
+                f"per-sandbox launch spacing in seconds); applied its value {create_batch_interval_sec!r} "
+                "-- rename the key in the config"
+            )
+        if create_batch_interval_sec is None and replay.get("launch_interval_sec") is not None:
+            create_batch_interval_sec = replay.get("launch_interval_sec")
+            logger.warning(
+                "replay.launch_interval_sec is deprecated (moved to create_batch.interval_sec, shared "
+                f"by lifecycle pre-create and exec_ephemeral); applied its value "
+                f"{create_batch_interval_sec!r} -- rename the key in the config"
+            )
 
         # workflow_type: top-level wins, then the legacy workflow.type form.
         wf = raw.get("workflow_type")
@@ -204,9 +228,9 @@ class KernelConfig:
             total_count=sandbox.get("total_count", 100),
             detect_existing=sandbox.get("detect_existing", False),
             create_only=sandbox.get("create_only", False),
-            # --- batch control ---
+            # --- create_batch / task_batch control ---
             create_batch_size=create_batch.get("size"),
-            create_batch_interval=create_batch.get("interval"),
+            create_batch_interval_sec=create_batch_interval_sec,
             task_batch_size=task_batch.get("size"),
             task_batch_interval=task_batch.get("interval"),
             # --- benchmark ---

@@ -23,6 +23,9 @@ base_config: config/common/replay-ephemeral.yaml
 
 provider: aenv-go
 
+scenario: swe-bench           # replay dataset under artifacts/<scenario>/traces/; written into
+                              # every trial's replay.scenario. Sweep via this file to switch datasets.
+
 # N running slots stays fixed; total_count = N * ratio scales per trial.
 # N defaults to base replay.running_concurrency (384 for the aenv 1.5 TiB host).
 # running_concurrency: 384   # uncomment to override N

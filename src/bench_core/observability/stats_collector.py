@@ -118,12 +118,12 @@ class ReportFormatter:
         else:
             lines.append("  Mode:            Full workflow")
 
-        # Batch config
-        if self.config.create_batch_size:
-            lines.append(
-                f"  Create Batch:    {self.config.create_batch_count} batches x {self.config.create_batch_size} sandboxes"
-            )
-            lines.append(f"  Create Interval: {self.config.create_batch_interval}s")
+        # Create batch config (shared by pre-create and exec_ephemeral)
+        if self.config.create_batch_size or self.config.create_batch_interval_sec:
+            if self.config.create_batch_size:
+                lines.append(f"  Create Concurrency: {self.config.create_batch_size} sandboxes")
+            if self.config.create_batch_interval_sec:
+                lines.append(f"  Create Interval: {self.config.create_batch_interval_sec}s")
         else:
             lines.append("  Create Batch:    Full concurrent creation")
 

@@ -62,7 +62,7 @@ def _base_yaml() -> dict:
         "workflow_type": "replay",
         "sandbox": {"total_count": 384},
         "replay": {"running_concurrency": 384, "mode": "lifecycle"},
-        "create_batch": {"size": 96, "interval": 1},
+        "create_batch": {"size": 96, "interval_sec": 0.2},
         "test": {"duration": 3600, "round_size": 384, "round_count": 1, "benchmark_mode": "round_robin"},
         "report": {"output_dir": "results/replay", "filename_prefix": "replay_bench", "format": "both"},
         "aenv": {"template": "t", "env": {"E2B_API_URL": "http://x"}},
@@ -103,7 +103,7 @@ def test_build_trial_config_overrides_and_preserves_base():
     assert cfg["report"]["filename_prefix"] == "replay_bench"
     # Base fields preserved (backend block, create_batch pass through).
     assert cfg["aenv"]["template"] == "t"
-    assert cfg["create_batch"] == {"size": 96, "interval": 1}
+    assert cfg["create_batch"] == {"size": 96, "interval_sec": 0.2}
     # The base dict is not mutated (deep copy).
     assert base["sandbox"]["total_count"] == 384
     assert base["replay"]["mode"] == "lifecycle"
