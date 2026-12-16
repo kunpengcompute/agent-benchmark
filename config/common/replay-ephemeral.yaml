@@ -179,11 +179,14 @@ replay:
   launch_interval_sec: 0.0
 
 test:
-  duration: 3600      # hard time ceiling. exec_ephemeral runs k*N*round_count
+  duration: 6000      # hard time ceiling. exec_ephemeral runs k*N*round_count
                        # create+exec+kill cycles; scale this up vs exec_only if
                        # rounds don't all finish in-window (the count gate in
                        # compute_valid catches a genuine stall, not a slow-but-
                        # finishing run). Also feeds vm_monitor's -t backstop.
+                       # 6000s leaves room for an oversubscribed (1:7..1:9)
+                       # fleet to finish its queued trajectories while still
+                       # bounding a genuinely stalled run.
   stats_interval: 10
   benchmark_percent: 1.0
   benchmark_mode: "fixed"       # replay.multiplier (M) is consulted only in fixed mode
