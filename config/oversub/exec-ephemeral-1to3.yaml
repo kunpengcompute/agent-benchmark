@@ -26,9 +26,9 @@ provider: aenv-go
 scenario: swe-bench           # replay dataset under artifacts/<scenario>/traces/; written into
                               # every trial's replay.scenario. Sweep via this file to switch datasets.
 
-# N running slots stays fixed; total_count = N * ratio scales per trial.
-# N defaults to base replay.running_concurrency (384 for the aenv 1.5 TiB host).
-# running_concurrency: 384   # uncomment to override N
+# N is the ratio basis; total_count = N * ratio scales per trial.
+# N defaults to the base profile's total_count (384 for the aenv 1.5 TiB host).
+running_concurrency: 384
 
 ratios: [1, 2, 3]              # k values: total_count = k * N per trial
 modes: [exec_ephemeral]        # ephemeral create_one/kill_one per round, no lifecycle

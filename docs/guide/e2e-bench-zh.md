@@ -49,21 +49,25 @@ AENV 每次 create 需要一个模板：SWE-bench 每条轨迹一个，WebArena 
 
 | 场景 | 负载 | 规模 | 模板 | 配置 | Runbook |
 |---|---|---|---|---|---|
-| `swe-bench` | 代码 Agent 任务 | 55 条轨迹 | 55 个 `swb-*` | `config/common/replay-ephemeral.yaml` | [swe-bench](../../artifacts/swe-bench/README-zh.md) |
-| `webarena` | GitLab + Magento 浏览器任务 | 28 条轨迹 / 410 步 | `browser-webarena` | `config/common/webarena-replay.yaml` | [webarena](../../artifacts/webarena/README-zh.md) |
-| `osworld` | 桌面 GUI 任务 | 18 条轨迹 / 每条 342 步 | `osworld` | `replay-ephemeral.yaml` + `--scenario osworld` | [osworld](../../artifacts/osworld/README-zh.md) |
+| `swe-bench` | 代码 Agent 任务 | 55 条轨迹 | 55 个 `swb-*` | lifecycle: `config/common/replay.yaml`；ephemeral: `config/common/replay-ephemeral.yaml` | [swe-bench](../../artifacts/swe-bench/README-zh.md) |
+| `webarena` | GitLab + Magento 浏览器任务 | 28 条轨迹 / 410 步 | `browser-webarena` | ephemeral: `config/common/webarena-replay.yaml` | [webarena](../../artifacts/webarena/README-zh.md) |
+| `osworld` | 桌面 GUI 任务 | 18 条轨迹 / 每条 342 步 | `osworld` | 共享 profile + `--scenario osworld` | [osworld](../../artifacts/osworld/README-zh.md) |
 
-每个场景一条命令：
+每个场景统一从 `oversub-bench --sweep-config` 入口：
 
 ```bash
-# SWE-bench
-bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8
+# SWE-bench（ephemeral / lifecycle）
+oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml
+oversub-bench --sweep-config config/oversub/lifecycle-1to6.yaml
 
 # WebArena（站点需可达，详见 runbook）
-REPLAY_TARGET_HOST=<站点IP> bench-core --provider aenv --config config/common/webarena-replay.yaml -n 8
+REPLAY_TARGET_HOST=<站点IP> oversub-bench \
+  --sweep-config config/oversub/exec-ephemeral-1to3.yaml \
+  --config config/common/webarena-replay.yaml --scenario webarena
 
 # OSWorld
-bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario osworld -n 18
+oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml --scenario osworld
+oversub-bench --sweep-config config/oversub/lifecycle-1to6.yaml --scenario osworld
 ```
 
 ## 换成自己的数据

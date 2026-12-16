@@ -49,21 +49,25 @@ Success is `exit_code == 0 and not timed_out`. Replay is real execution, not a s
 
 | Scenario | Workload | Size | Template(s) | Config | Runbook |
 |---|---|---|---|---|---|
-| `swe-bench` | coding agent tasks | 55 trajectories | 55 `swb-*` | `config/common/replay-ephemeral.yaml` | [swe-bench](../../artifacts/swe-bench/README.md) |
-| `webarena` | browser tasks on GitLab + Magento | 28 trajectories, 410 steps | `browser-webarena` | `config/common/webarena-replay.yaml` | [webarena](../../artifacts/webarena/README.md) |
-| `osworld` | desktop GUI tasks | 18 trajectories, 342 steps each | `osworld` | `replay-ephemeral.yaml` + `--scenario osworld` | [osworld](../../artifacts/osworld/README.md) |
+| `swe-bench` | coding agent tasks | 55 trajectories | 55 `swb-*` | lifecycle: `config/common/replay.yaml`; ephemeral: `config/common/replay-ephemeral.yaml` | [swe-bench](../../artifacts/swe-bench/README.md) |
+| `webarena` | browser tasks on GitLab + Magento | 28 trajectories, 410 steps | `browser-webarena` | ephemeral: `config/common/webarena-replay.yaml` | [webarena](../../artifacts/webarena/README.md) |
+| `osworld` | desktop GUI tasks | 18 trajectories, 342 steps each | `osworld` | shared profiles + `--scenario osworld` | [osworld](../../artifacts/osworld/README.md) |
 
-One command per scenario:
+All scenarios use the unified `oversub-bench --sweep-config` entry:
 
 ```bash
-# SWE-bench
-bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8
+# SWE-bench (ephemeral / lifecycle)
+oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml
+oversub-bench --sweep-config config/oversub/lifecycle-1to6.yaml
 
 # WebArena (sites must be reachable; see the runbook)
-REPLAY_TARGET_HOST=<site-ip> bench-core --provider aenv --config config/common/webarena-replay.yaml -n 8
+REPLAY_TARGET_HOST=<site-ip> oversub-bench \
+  --sweep-config config/oversub/exec-ephemeral-1to3.yaml \
+  --config config/common/webarena-replay.yaml --scenario webarena
 
 # OSWorld
-bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario osworld -n 18
+oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml --scenario osworld
+oversub-bench --sweep-config config/oversub/lifecycle-1to6.yaml --scenario osworld
 ```
 
 ## Custom data

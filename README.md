@@ -63,11 +63,11 @@ bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8 --t
 
 场景由 `--scenario`（CLI 优先）或 `replay.scenario` 选择，解析到 `artifacts/<scenario>/traces/`。每个场景的完整步骤见对应 runbook：
 
-| 场景 | 负载 | 规模 | 配置 | 一条命令 | Runbook |
+| 场景 | 负载 | 规模 | 配置 | 统一入口（oversub-bench --sweep-config） | Runbook |
 | --- | --- | --- | --- | --- | --- |
-| `swe-bench` | 代码 Agent 任务 | 55 条 | `config/common/replay-ephemeral.yaml` | `bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8` | [swe-bench](artifacts/swe-bench/README-zh.md) |
-| `webarena` | GitLab + Magento 浏览器任务 | 28 条 / 410 步 | `config/common/webarena-replay.yaml` | `REPLAY_TARGET_HOST=<站点IP> bench-core --provider aenv --config config/common/webarena-replay.yaml -n 8` | [webarena](artifacts/webarena/README-zh.md) |
-| `osworld` | 桌面 GUI 任务 | 18 条 / 每条 342 步 | `replay-ephemeral.yaml --scenario osworld` | `bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario osworld -n 18` | [osworld](artifacts/osworld/README-zh.md) |
+| `swe-bench` | 代码 Agent 任务 | 55 条 | lifecycle `replay.yaml` / ephemeral `replay-ephemeral.yaml` | `oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml`（lifecycle 用 `lifecycle-1to6.yaml`） | [swe-bench](artifacts/swe-bench/README-zh.md) |
+| `webarena` | GitLab + Magento 浏览器任务 | 28 条 / 410 步 | `config/common/webarena-replay.yaml` | `REPLAY_TARGET_HOST=<站点IP> oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml --config config/common/webarena-replay.yaml --scenario webarena` | [webarena](artifacts/webarena/README-zh.md) |
+| `osworld` | 桌面 GUI 任务 | 18 条 / 每条 342 步 | 共享 profile + `--scenario osworld` | `oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml --scenario osworld` | [osworld](artifacts/osworld/README-zh.md) |
 
 AENV 上跑之前，先把对应镜像灌成模板（`fake` / `docker` 不需要）：
 
