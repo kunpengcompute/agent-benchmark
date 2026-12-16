@@ -35,7 +35,7 @@ modes: [lifecycle]            # pause/resume only exist in lifecycle; exec_sec
                               # as a pure-CPU-oversub baseline if desired.
 repeats: 3                    # medians across repeats for stable cross-arch deltas
 
-test_duration: 600           # hard ceiling per trial (sec); a trial ends when
+test_duration: 60000         # hard ceiling per trial (sec); a trial ends when
                               # the k*N fleet drains (round_count=1) or at this
                               # stall cap. null = inherit base test.duration.
 failure_tolerance: 0.0       # max failure_rate for a trial to count as valid

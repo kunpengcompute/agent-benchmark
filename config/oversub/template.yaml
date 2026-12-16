@@ -23,7 +23,7 @@ modes: [exec_ephemeral, lifecycle]   # default sweep order: exec_ephemeral (pure
                                           # stop-when-done); total = M * k * N.
 repeats: 1                               # repeats per (mode, ratio)
 
-test_duration: 600                        # hard ceiling per trial (sec); ends when the fleet drains
+test_duration: 60000                       # hard ceiling per trial (sec); ends when the fleet drains
                                           # (round_count=1) or at this stall cap. null = inherit base test.duration
 failure_tolerance: 0.0                   # max failure_rate for valid (0.0 = strict)
 cooldown_sec: 30

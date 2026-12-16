@@ -35,7 +35,7 @@ modes: [exec_ephemeral]        # ephemeral create_one/kill_one per round, no lif
 multiplier: 2                 # M trajectories per shell of work, claimed from one shared fleet queue (fixed + stop-when-done)
 repeats: 1                    # repeats per (mode, ratio) for medians
 
-test_duration: 3600           # hard ceiling per trial (sec); exec_ephemeral runs
+test_duration: 60000          # hard ceiling per trial (sec); exec_ephemeral runs
                               # M*k*N create+exec+kill cycles, scale up if they
                               # don't all finish in-window (compute_valid's
                               # succeeded-floor catches a genuine stall, not a
