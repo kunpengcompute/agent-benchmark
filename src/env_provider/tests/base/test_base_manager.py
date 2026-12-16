@@ -357,3 +357,36 @@ class TestListStates:
         mgr = FakeManager(_kernel_config(), Event())
         mgr._list_existing = lambda: []  # type: ignore[method-assignment]
         assert mgr.list_states() == {}
+
+
+class TestUnconfirmedKillOrphans:
+    def test_reused_slot_preserves_unconfirmed_predecessor(self):
+        """A slot index is reused every trajectory. If the previous sandbox's
+        kill was never confirmed, overwriting its state would drop the only
+        handle to a live sandbox; it must survive as an orphan and be reaped by
+        cleanup_all."""
+        mgr = FakeManager(_kernel_config(total_count=1), Event())
+        predecessor = mgr._new_state(1)
+        predecessor.sandbox_obj = object()
+        mgr._states[1] = predecessor
+
+        successor = mgr._new_state(1)
+        successor.sandbox_obj = object()
+        mgr._replace_tracked_state(1, successor)
+
+        assert mgr._orphans == [predecessor]
+        mgr.cleanup_all()
+        assert mgr.killed == [1, 1]  # successor slot state + orphan
+
+    def test_confirmed_kill_is_not_orphaned(self):
+        mgr = FakeManager(_kernel_config(total_count=1), Event())
+        predecessor = mgr._new_state(1)
+        predecessor.sandbox_obj = object()
+        predecessor.torn_down = True
+        mgr._states[1] = predecessor
+
+        successor = mgr._new_state(1)
+        successor.sandbox_obj = object()
+        mgr._replace_tracked_state(1, successor)
+
+        assert mgr._orphans == []

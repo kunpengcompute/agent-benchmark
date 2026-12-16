@@ -121,6 +121,10 @@ class BaseSandboxManager(ABC):
         self.stop_event = stop_event
         self.kernel_config.validate()
         self._states: dict[int, BackendState] = {}
+        # Sandboxes whose per-trajectory kill was never confirmed and whose slot
+        # was then reused. Dropping them with the slot would drop the only
+        # handle to a live backend sandbox, so cleanup_all retries them.
+        self._orphans: list[BackendState] = []
         self._slot_templates: dict[int, str | None] = {}  # 1-based index -> resolved template (for _to_instance)
         self._ready: ReadyChecker | None = None  # built lazily by _ready_checker()
 
@@ -302,27 +306,70 @@ class BaseSandboxManager(ABC):
 
     # ------------------------------------------------------------- cleanup_all
     def cleanup_all(self) -> None:
-        """Kill/remove every tracked sandbox (e2b kill_all / docker remove_all).
+        """Kill every tracked sandbox, plus orphans from unconfirmed kills.
 
         States already ``torn_down`` (a successful server-side kill -- e.g. an
         ephemeral mode's per-round ``kill_one``) are skipped: re-killing them
         only produces misleading "not found" warnings and wasted HTTP calls.
-        A FAILED earlier kill leaves ``torn_down`` False, so it is retried here
-        (no leak).
+        A failed per-trajectory kill leaves its state ``torn_down`` False; if
+        the slot was reused, that state now lives in ``_orphans`` (see
+        :meth:`_replace_tracked_state`) and is retried here. Survivors of the
+        first pass get one more attempt: under control-plane pressure a kill
+        can fail while the server is still finishing the previous teardown.
         """
         logger.info(f"\nKilling all {self._noun.lower()}s...")
         killed = 0
         skipped = 0
+        pending: list[BackendState] = []
         for state in self._states.values():
             if not self._handle_of(state):
                 continue
             if state.torn_down:
                 skipped += 1
                 continue
+            pending.append(state)
+        orphans = [state for state in self._orphans if not state.torn_down and self._handle_of(state) is not None]
+        if orphans:
+            logger.info(f"Retrying {len(orphans)} orphan {self._noun.lower()}(s) from unconfirmed per-round kills")
+            pending.extend(orphans)
+        for state in pending:
             killed += self._kill_tracked(state)
+        survivors = [state for state in pending if not state.torn_down]
+        if survivors:
+            logger.warning(
+                f"{len(survivors)} {self._noun.lower()}(s) survived the first cleanup pass; retrying once..."
+            )
+            time.sleep(2.0)
+            killed += sum(1 for state in survivors if self._kill_tracked(state))
+            survivors = [state for state in survivors if not state.torn_down]
+        # Keep only orphans that are still alive for a later cleanup attempt.
+        self._orphans = [state for state in self._orphans if not state.torn_down]
         if skipped:
             logger.info(f"Skipped {skipped} already torn down (per-round ephemeral kills)")
         logger.info(f"Killed {killed} {self._noun.lower()}s")
+        if survivors:
+            logger.error(
+                f"{len(survivors)} {self._noun.lower()}(s) still alive after cleanup; retry `bench-core --cleanup`"
+            )
+
+    def _replace_tracked_state(self, index: int, state: BackendState) -> None:
+        """Track ``state`` as slot ``index``, preserving an unconfirmed predecessor.
+
+        exec_ephemeral reuses a slot index for every new trajectory. If the
+        previous sandbox's kill was never confirmed (a slow / 5xx DELETE, the
+        normal failure mode under memory pressure), overwriting its state would
+        drop the only handle to a live backend sandbox and no later cleanup
+        could reap it. Move such predecessors to ``_orphans`` first.
+        """
+        previous = self._states.get(index)
+        if (
+            previous is not None
+            and previous is not state
+            and not previous.torn_down
+            and self._handle_of(previous) is not None
+        ):
+            self._orphans.append(previous)
+        self._states[index] = state
 
     def _kill_tracked(self, state: BackendState) -> bool:
         """Kill one tracked sandbox + flag bookkeeping. Returns True on success.
@@ -356,30 +403,32 @@ class BaseSandboxManager(ABC):
         Unlike :meth:`cleanup_all` (which kills only sandboxes tracked in this
         manager's ``_states``), this lists live sandboxes fresh, attaches each,
         and kills it -- so it tears down sandboxes a prior ``--create-only`` /
-        ``--detect`` run left running. The readiness probe is deliberately
-        skipped: we are tearing them down, not running tasks, so a dead sandbox
-        or a browser container whose services never came up must not stall the
-        teardown on the port/command wait. Reuses the same SDK seams
-        (``_list_existing`` / ``_external_id`` / ``_attach`` / ``_kill_one``) as
-        detect + cleanup, so no new abstract method.
+        ``--detect`` run left running, and any sandbox whose handle was lost.
+        The readiness probe is deliberately skipped: we are tearing them down,
+        not running tasks, so a dead sandbox or a browser container whose
+        services never came up must not stall the teardown on the port/command
+        wait. Reuses the same SDK seams (``_list_existing`` / ``_external_id``
+        / ``_attach`` / ``_kill_one``) as detect + cleanup, so no new abstract
+        method.
 
-        Returns the number of sandboxes actually torn down.
+        The final line ``Cleanup residual: N`` reports kills that were not
+        confirmed (``unknown`` when the backend could not be listed). The sweep
+        driver re-runs this command -- which re-lists from scratch -- until it
+        sees 0, so a DELETE that failed while the server was still finishing the
+        previous teardown gets another pass. Returns the number killed.
         """
         logger.info(f"\n{'=' * 60}")
         logger.info(f"Cleaning up existing {self._noun.lower()}s")
         logger.info(f"{'=' * 60}")
         try:
             listed = self._list_existing()
-            logger.info(f"  Found {len(listed)} running {self._noun.lower()}s")
         except Exception as e:
             logger.error(f"  Failed to list {self._noun.lower()}s: {e}")
+            logger.info("Cleanup residual: unknown")
             return 0
-
-        if not listed:
-            logger.info(f"  No existing {self._noun.lower()}s found")
-            return 0
-
+        logger.info(f"  Found {len(listed)} running {self._noun.lower()}s")
         killed = 0
+        failed = 0
         for i, item in enumerate(listed, start=1):
             ext_id = self._external_id(item)
             label = f"{self._noun}{i}"
@@ -394,8 +443,10 @@ class BaseSandboxManager(ABC):
                 killed += 1
                 logger.info(f"[{label}] Killed {ext_id}")
             except Exception as e:
+                failed += 1
                 logger.warning(f"[{label}] Kill error: {str(e)[:80]}")
-        logger.info(f"Killed {killed} of {len(listed)} {self._noun.lower()}s")
+        logger.info(f"Killed {killed} {self._noun.lower()}s")
+        logger.info(f"Cleanup residual: {failed}")
         return killed
 
     # ----------------------------------------------------------------- helpers

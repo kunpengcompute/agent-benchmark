@@ -262,7 +262,7 @@ class SandboxSchedProvider(EnvironmentProvider):
         """
         mgr = self.manager
         state = mgr._new_state(index)
-        mgr._states[index] = state
+        mgr._replace_tracked_state(index, state)
         result = mgr._create_single(state, metadata=metadata, template=template)
         label = f"{mgr._noun}{index}"
         if result["success"]:
