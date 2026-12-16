@@ -15,6 +15,7 @@ import os
 import shlex
 import subprocess
 import time
+import uuid
 from contextlib import nullcontext
 from threading import Event, Lock
 from typing import Any
@@ -93,6 +94,13 @@ from .schemas import SandboxState
 
 logger = logging.getLogger(__name__)
 
+# Minimum reconciliation window after a timed-out create. The server's create
+# is cancellation-safe, so the sandbox typically appears shortly after the
+# client's request timeout; 30s covers a slow but still-progressing launch
+# without parking a slot for the full create budget.
+_RECONCILE_MIN_SEC = 30.0
+_RECONCILE_MAX_POLL_SEC = 10.0
+
 
 class SandboxManager(BaseSandboxManager):
     """E2B sandbox lifecycle: SDK seams over the shared lifecycle template.
@@ -138,8 +146,15 @@ class SandboxManager(BaseSandboxManager):
 
         Records submit→create timing; the base runs the readiness probe after
         this returns success and maps the result onto ``creation_metrics``.
-        ``metadata`` is forwarded to the SDK for operator visibility (labels
-        only, not an idempotency key -- spec G3 deferred).
+
+        ``metadata`` is forwarded to the SDK (labels only). A unique
+        ``bench_attempt`` token is added so a client-side DELETE/response
+        timeout can be reconciled: the server keeps building a create whose
+        caller gave up (create is cancellation-safe server-side), producing a
+        RUNNING sandbox nobody has the id of. On a timeout this method lists
+        sandboxes by that token, kills any match, and reports ``unconfirmed``
+        when the outcome still cannot be decided, so the caller can retire the
+        slot instead of letting live sandboxes exceed the slot count.
 
         When ``pin_cpus`` is set, create+pin run under ``_pin_lock``: concurrent
         ``_create_single`` calls would otherwise both ``pgrep -fn firecracker``
@@ -155,6 +170,8 @@ class SandboxManager(BaseSandboxManager):
         resolved = template or self.config.template
         pin_cpus = self.config.pin_cpus
         lock = self._pin_lock if pin_cpus else nullcontext()
+        attempt = uuid.uuid4().hex
+        merged_metadata = {**(metadata or {}), "bench_attempt": attempt}
 
         try:
             with lock:
@@ -170,8 +187,9 @@ class SandboxManager(BaseSandboxManager):
                     resolved,
                     timeout=self.config.create_timeout,
                     envs=envs if envs else None,
-                    metadata=metadata,
+                    metadata=merged_metadata,
                     allow_internet_access=self.config.allow_internet_access,
+                    request_timeout=self.config.create_request_timeout,
                 )
                 state.sandbox_obj = sbx
                 state.creation_metrics.create_ready_time = time.time()
@@ -195,12 +213,69 @@ class SandboxManager(BaseSandboxManager):
             }
         except Exception as e:
             state.creation_metrics.create_ready_time = time.time()
+            unconfirmed = False
+            if self._is_create_timeout(e):
+                unconfirmed = not self._reconcile_create_attempt(attempt)
             return {
                 "success": False,
                 "create_elapsed": 0.0,
                 "error": str(e),
                 "template": resolved,
+                "unconfirmed": unconfirmed,
             }
+
+    @staticmethod
+    def _is_create_timeout(exc: BaseException) -> bool:
+        """True when a create error means the server may still finish the launch.
+
+        Only client-side timeouts qualify: the server's create is
+        cancellation-safe, so the VM keeps building after the caller gave up.
+        Other errors (4xx validation, connection refused) did not start anything;
+        a 5xx response is the request completing with an error, not a lost id.
+        """
+        text = str(exc).lower()
+        return any(marker in text for marker in ("timed out", "timeout", "deadline exceeded"))
+
+    def _reconcile_create_attempt(self, attempt: str) -> bool:
+        """Find + kill the sandbox a timed-out create may have started.
+
+        The server keeps building a create whose client timed out, so the
+        sandbox appears (tagged with ``bench_attempt``) some time after the
+        error. Returns True when the attempt is resolved (no such sandbox, or
+        every match was killed), False when the outcome stays unknown after
+        ``max(_RECONCILE_MIN_SEC, create_request_timeout)`` -- the caller must
+        then retire the slot so a late-arriving orphan cannot push the live
+        count past the slot count.
+        """
+        deadline = time.monotonic() + max(_RECONCILE_MIN_SEC, self.config.create_request_timeout)
+        poll_sec = 0.5
+        while True:
+            try:
+                matches = [
+                    item
+                    for item in self._list_existing()
+                    if (getattr(item, "metadata", None) or {}).get("bench_attempt") == attempt
+                ]
+            except Exception as e:  # noqa: BLE001 - reconcile is best-effort
+                matches = []
+                logger.warning(f"create reconcile list failed: {str(e)[:80]}")
+            if matches:
+                for item in matches:
+                    ext_id = self._external_id(item)
+                    try:
+                        handle = self._attach(item)
+                        state = self._new_state(0, external_id=ext_id)
+                        setattr(state, self._handle_attr, handle)
+                        self._kill_one(state)
+                        logger.warning(f"reaped timed-out create {ext_id} (attempt {attempt[:8]})")
+                    except Exception as e:  # noqa: BLE001 - retried next pass
+                        logger.warning(f"reconcile kill failed for {ext_id}: {str(e)[:80]}")
+                        return False
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(poll_sec)
+            poll_sec = min(poll_sec * 2, _RECONCILE_MAX_POLL_SEC)
 
     # ----------------------------------------------------- fc cpu pin (aenv cold-start perf)
     @staticmethod

@@ -282,12 +282,24 @@ class EnvironmentProvider(ABC):
         """
 
 
+class SandboxCreateUnconfirmed(RuntimeError):
+    """A create request timed out (or 5xx'd) and the server-side outcome is unknown.
+
+    Create is cancellation-safe on the server: a client timeout does not abort
+    the launch, so the sandbox may still appear after the caller gave up. The
+    provider reconciles by a unique metadata token; when that cannot decide the
+    outcome, the caller must treat the slot as unsafe (no further create) so the
+    live sandbox count cannot exceed the slot count.
+    """
+
+
 __all__ = [
     "SandboxStatus",
     "CreationMetrics",
     "CommandResult",
     "SandboxInstance",
     "EnvironmentProvider",
+    "SandboxCreateUnconfirmed",
     "LifecycleCapable",
     "EphemeralCapable",
     "SnapshotSizeCapable",

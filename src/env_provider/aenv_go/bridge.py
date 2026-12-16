@@ -150,7 +150,7 @@ class GoBridge:
                 try:
                     message = json.loads(line)
                 except (json.JSONDecodeError, ValueError):
-                    raise GoTransportError("Invalid Go worker JSON")
+                    raise GoTransportError("Invalid Go worker JSON") from None
                 _validate_response(message)
                 entry = self._pending.pop(message["id"], None)
                 if entry is not None:
@@ -274,7 +274,7 @@ class GoSandboxAPI:
         timeout: float = 86400,
         request_timeout: float = 120,
         allow_internet_access: bool = True,
-    ) -> "GoSandbox":
+    ) -> GoSandbox:
         data = self.invoke(
             "create",
             {
@@ -288,7 +288,7 @@ class GoSandboxAPI:
         return GoSandbox(self, data)
 
     def connect_sandbox(self, sandbox_id: str, *, timeout: float = 86400,
-                        request_timeout: float = 120) -> "GoSandbox":
+                        request_timeout: float = 120) -> GoSandbox:
         data = self.invoke("resume", {"sandbox_id": sandbox_id, "timeout": timeout}, request_timeout)
         if data.get("sandboxID") != sandbox_id:
             raise GoClientError("Resume returned a different sandbox ID")
@@ -314,10 +314,15 @@ class GoSandbox:
         self.sandbox_id = data["sandboxID"]
         self.commands = GoCommands(self)
 
+    @property
+    def metadata(self) -> dict:
+        """User metadata from the worker row (create-reconcile token lookup)."""
+        return self.data.get("metadata") or {}
+
     def beta_pause(self, *, request_timeout: float = 120) -> Any:
         return self.api.invoke("pause", {"sandbox_id": self.sandbox_id}, request_timeout)
 
-    def connect(self, *, timeout: float = 86400, request_timeout: float = 120) -> "GoSandbox":
+    def connect(self, *, timeout: float = 86400, request_timeout: float = 120) -> GoSandbox:
         return self.api.connect_sandbox(self.sandbox_id, timeout=timeout, request_timeout=request_timeout)
 
     def kill(self) -> Any:
@@ -334,7 +339,7 @@ class GoCommands:
     collapses them back into the blocking run shape those callers expect.
     """
 
-    def __init__(self, sandbox: "GoSandbox") -> None:
+    def __init__(self, sandbox: GoSandbox) -> None:
         self.sandbox = sandbox
 
     # The Go worker always runs "/bin/bash -l -c <cmd>" as root; the e2b SDK

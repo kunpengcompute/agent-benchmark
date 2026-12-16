@@ -133,9 +133,11 @@ def test_create_one_delegates_and_probes_ready(monkeypatch):
     assert inst.index == 1
     assert inst.ready is True
     assert inst.is_alive is True
-    # metadata forwarded to the SDK create call
+    # user metadata is forwarded, plus the unique attempt token used to
+    # reconcile a create whose client-side request timed out
     _, _, _, md, _ = fake.created[0]
-    assert md == {"trajectory_id": "tr-7"}
+    assert md["trajectory_id"] == "tr-7"
+    assert md["bench_attempt"]
 
 
 def test_kill_one_calls_manager_kill(monkeypatch):

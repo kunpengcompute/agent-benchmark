@@ -30,7 +30,7 @@ from bench_core.payload.replay_payload import ReplayStep, Trajectory, load_pool,
 from bench_core.schemas import REPLAY_STEP_ORDER, ReplayMetrics
 from bench_core.transients import is_transient_sandbox_error
 from bench_core.workflow_registry import RunContext, TaskRunner, WorkflowSpec, register_workflow
-from env_provider import CommandResult, SnapshotSizeCapable
+from env_provider import CommandResult, SandboxCreateUnconfirmed, SnapshotSizeCapable
 
 from .replay_config import ReplayConfig
 from .replay_formatter import ReplayReportFormatter
@@ -74,11 +74,11 @@ class ReplayBaseRunner(TaskRunner):
         # Fixed+exec_ephemeral+M: ONE fleet-wide work queue so shells claim the
         # next trajectory as they free up instead of each owning a static pair.
         self._trajectory_queue = ctx.trajectory_queue
-        # A slot may hold at most ONE live sandbox: if a per-trajectory kill is
-        # still unconfirmed after retries, this slot must stop creating (the
-        # leaked sandbox is retried by provider cleanup). Never overshoot the
-        # slot count -- the oversub ratio IS the number of live sandboxes.
-        self._kill_unconfirmed = False
+        # A slot may hold at most ONE live sandbox: if a per-trajectory kill -- or a
+        # create whose server-side outcome could not be confirmed -- leaves this
+        # slot's live state unknown, the slot must stop creating. Never overshoot
+        # the slot count: the oversub ratio IS the number of live sandboxes.
+        self._slot_unsafe = False
         # Per-sandbox 1-based pause counter for snapshot_size events.
         self._pause_seq = 0
         # Run identity for the series layer. Series events key a run by
@@ -830,6 +830,15 @@ class ReplayBaseRunner(TaskRunner):
                 self.state.index, template=traj.template, metadata={"trajectory_id": traj.instance_id}
             )
         except Exception as e:
+            if isinstance(e, SandboxCreateUnconfirmed):
+                # The server may still finish this launch; the slot must not
+                # create again or live sandboxes could exceed the slot count.
+                self._slot_unsafe = True
+                self.state.is_alive = False
+                logger.error(
+                    f"[Sandbox{self.state.index}] trajectory {traj.instance_id} create outcome "
+                    f"unconfirmed; retiring this slot (any late sandbox is tagged for cleanup)"
+                )
             logger.error(f"[Sandbox{self.state.index}] trajectory {traj.instance_id} create failed: {str(e)[:120]}")
             self._series_write(
                 {
@@ -904,7 +913,7 @@ class ReplayBaseRunner(TaskRunner):
             # Keep this slot alive (its orphan is retried by cleanup) but stop it
             # from creating the next sandbox: one live sandbox per slot is what
             # keeps the fleet's peak equal to the oversub ratio's slot count.
-            self._kill_unconfirmed = True
+            self._slot_unsafe = True
             self.state.is_alive = False
             logger.error(
                 f"[Sandbox{self.state.index}] kill unconfirmed after retries; "
@@ -1060,15 +1069,16 @@ class ReplayBaseRunner(TaskRunner):
     def _slot_continuable(self) -> bool:
         """Ephemeral slot continuation gate (checked between trajectories).
 
-        True unless the slot hit persistent create-failure, or a per-trajectory
-        kill was never confirmed. The latter is the live-sandbox bound: a slot
-        whose previous sandbox may still be alive must not create another, or
-        the fleet would exceed its slot count (the oversub ratio). ``stop_event``
-        and ``run < target`` are checked in the loop condition itself.
+        True unless the slot hit persistent create-failure, or its live sandbox
+        state is unknown (a kill, or a create whose server-side outcome, could
+        not be confirmed). The latter is the live-sandbox bound: a slot that may
+        already own a live sandbox must not create another, or the fleet would
+        exceed its slot count (the oversub ratio). ``stop_event`` and
+        ``run < target`` are checked in the loop condition itself.
         """
         return (
             self.state.consecutive_failures < self._TRAJECTORY_GIVEUP_THRESHOLD
-            and not self._kill_unconfirmed
+            and not self._slot_unsafe
         )
 
     def _record_trajectory_failure(self, traj: Trajectory, *, create_sec: float, kill_sec: float) -> None:

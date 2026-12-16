@@ -61,8 +61,9 @@ class _FakeSandbox:
 class _FakeListed:
     """A listed (running) sandbox from Sandbox.list()."""
 
-    def __init__(self, sid: str):
+    def __init__(self, sid: str, metadata: dict | None = None):
         self.sandbox_id = sid
+        self.metadata = metadata or {}
 
 
 class _FakePaginator:
@@ -424,3 +425,82 @@ class TestCreateSinglePin:
         mgr = SandboxManager(_kc(total_count=1), Config(pin_cpus="2,3"), Event())
         result = mgr._create_single(mgr._new_state(1))
         assert result["success"] is True
+
+
+# --------------------------------------------------- create-timeout reconciliation
+class _TimeoutCreateSandboxCls:
+    """Fake Sandbox whose create request always times out.
+
+    The server's create keeps running, so ``list`` eventually exposes the
+    sandbox tagged with the unique ``bench_attempt`` metadata. ``appear_after``
+    controls how many list calls return empty first (simulating the launch
+    still in flight).
+    """
+
+    def __init__(self, *, appear_after: int):
+        self.appear_after = appear_after
+        self.attempt: str | None = None
+        self.request_timeout: float | None = None
+        self.list_calls = 0
+        self.connected: list[_FakeSandbox] = []
+
+    def create(self, template, timeout=86400, envs=None, metadata=None, allow_internet_access=True,
+               request_timeout=None, **kwargs):
+        self.attempt = (metadata or {}).get("bench_attempt")
+        self.request_timeout = request_timeout
+        raise TimeoutError("create request timed out")
+
+    def list(self):
+        self.list_calls += 1
+        if self.list_calls <= self.appear_after:
+            return _FakePaginator([])
+        return _FakePaginator([_FakeListed("sbx-orphan", {"bench_attempt": self.attempt})])
+
+    def connect(self, sid):
+        sbx = _FakeSandbox(sid)
+        self.connected.append(sbx)
+        return sbx
+
+
+def test_create_timeout_reconciles_and_kills_the_orphan(monkeypatch):
+    """A timed-out create may still produce a running sandbox server-side. The
+    manager finds it by its unique attempt token and kills it, so the slot can
+    continue without exceeding the slot count."""
+    fake = _TimeoutCreateSandboxCls(appear_after=1)  # empty first list, found on the second
+    monkeypatch.setattr("env_provider.e2b.manager.Sandbox", fake)
+    monkeypatch.setattr("env_provider.e2b.manager.time.sleep", lambda _s: None)
+    cfg = Config(create_request_timeout=10.0)
+    mgr = SandboxManager(_kc(total_count=1), cfg, Event())
+
+    result = mgr._create_single(mgr._new_state(1), metadata={"trajectory_id": "t"})
+
+    assert result["success"] is False
+    assert result["unconfirmed"] is False, "the orphan was found and killed"
+    assert fake.attempt, "create carries a unique attempt token"
+    assert fake.request_timeout == 10.0, "the configured client budget reaches the SDK"
+    assert len(fake.connected) == 1 and fake.connected[0].killed
+
+
+def test_create_timeout_unknown_outcome_is_flagged(monkeypatch):
+    """If the sandbox never shows up within the reconcile budget the outcome is
+    unknown; the caller must retire the slot rather than create another."""
+    fake = _TimeoutCreateSandboxCls(appear_after=10**9)
+    monkeypatch.setattr("env_provider.e2b.manager.Sandbox", fake)
+    monkeypatch.setattr("env_provider.e2b.manager.time.sleep", lambda _s: None)
+    monkeypatch.setattr("env_provider.e2b.manager._RECONCILE_MIN_SEC", 0.01)
+    cfg = Config(create_request_timeout=0.01)  # tiny budget; sleep is a no-op
+    mgr = SandboxManager(_kc(total_count=1), cfg, Event())
+
+    result = mgr._create_single(mgr._new_state(1))
+
+    assert result["success"] is False
+    assert result["unconfirmed"] is True
+    assert fake.connected == []
+
+
+def test_create_request_timeout_is_configurable_and_validated():
+    assert (
+        Config.from_raw({"aenv": {"create_request_timeout": 42}}, block="aenv").create_request_timeout == 42.0
+    )
+    with pytest.raises(ValueError, match="create_request_timeout"):
+        Config.from_raw({"aenv": {"create_request_timeout": 0}}, block="aenv")

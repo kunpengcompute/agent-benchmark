@@ -24,7 +24,7 @@ import threading
 from pathlib import Path
 
 from bench_core.config import KernelConfig
-from env_provider import SandboxInstance
+from env_provider import SandboxCreateUnconfirmed, SandboxInstance
 from env_provider.aenv._ccl import bind_ccl_affinity
 from env_provider.aenv._snapshot import scan_snapshot_sizes
 from env_provider.e2b import E2BProvider
@@ -270,6 +270,12 @@ class AenvProvider(E2BProvider):
             state.creation_metrics.status = BackendSandboxStatus.FAILED
             state.creation_metrics.error_msg = result["error"]
             state.is_alive = False
+            if result.get("unconfirmed"):
+                # The server may still finish this launch (create is
+                # cancellation-safe); the slot must not create again.
+                raise SandboxCreateUnconfirmed(
+                    f"create_one({index}) outcome unconfirmed: {result['error']}"
+                )
             raise RuntimeError(f"create_one({index}) failed: {result['error']}")
         return self._to_instance(state)
 

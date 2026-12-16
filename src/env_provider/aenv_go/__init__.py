@@ -108,6 +108,7 @@ def _build_shim_cls(api: GoSandboxAPI, *, allow_internet_access: bool = True) ->
             # create's closure stays ``('api',)`` and tests that read __closure__[0]
             # still find the provider API. Explicit kwargs from the manager win.
             allow_internet_access=allow_internet_access,
+            request_timeout=None,
             **kwargs,
         ):
             return api.create_sandbox(
@@ -115,6 +116,7 @@ def _build_shim_cls(api: GoSandboxAPI, *, allow_internet_access: bool = True) ->
                 metadata=metadata,
                 timeout=timeout,
                 allow_internet_access=allow_internet_access,
+                **({"request_timeout": request_timeout} if request_timeout is not None else {}),
             )
 
         @staticmethod

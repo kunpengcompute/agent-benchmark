@@ -495,7 +495,7 @@ def test_exec_ephemeral_kill_retry_recovers():
 
     assert type(provider).kill_attempts == 2, "kill was retried after the transient 504"
     assert state.replay_metrics.trajectory_completions == 1
-    assert runner._kill_unconfirmed is False
+    assert runner._slot_unsafe is False
 
 
 def test_exec_ephemeral_unconfirmed_kill_retires_slot():
@@ -532,5 +532,41 @@ def test_exec_ephemeral_unconfirmed_kill_retires_slot():
 
     # One attempt, then the slot retired -- it did NOT run the remaining M-1.
     assert state.replay_metrics.trajectory_attempts == 1
-    assert runner._kill_unconfirmed is True
+    assert runner._slot_unsafe is True
+    assert state.is_alive is False
+
+
+def test_exec_ephemeral_unconfirmed_create_retires_slot():
+    """A create whose server-side outcome cannot be confirmed may still produce
+    a running sandbox; the slot must not create another (live count would pass
+    the slot count)."""
+    from pathlib import Path
+
+    from bench_core.task_runner.replay import ReplayTaskRunner
+    from env_provider import SandboxCreateUnconfirmed
+
+    class _UnconfirmedCreateProvider(FakeProvider):
+        def create_one(self, index, **kwargs):
+            raise SandboxCreateUnconfirmed("create outcome unconfirmed")
+
+    config = KernelConfig(
+        workflow_type="replay",
+        total_count=1,
+        workflow_config=ReplayConfig(
+            replay_trajectory_dir=str(Path(__file__).parent.parent / "fixtures" / "replay"),
+            replay_trajectory_glob="no_terminal.json",
+            replay_delay_scale=0.0,
+            replay_mode="exec_ephemeral",
+            replay_multiplier=3,
+        ),
+    )
+    provider = _UnconfirmedCreateProvider(count=1)
+    state = _make_state()
+    runner = ReplayTaskRunner(
+        RunContext(state=state, config=config, stop_event=threading.Event(), provider=provider)
+    )
+    runner.run()
+
+    assert state.replay_metrics.trajectory_attempts == 1
+    assert runner._slot_unsafe is True
     assert state.is_alive is False
