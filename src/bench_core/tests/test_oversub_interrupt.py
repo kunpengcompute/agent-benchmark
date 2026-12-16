@@ -262,29 +262,84 @@ def test_run_cleanup_gated_off_by_dry_run(monkeypatch):
     assert calls == []
 
 
-def test_run_cleanup_timeout_logs_captured_output(monkeypatch, caplog):
-    """A hung ``bench-core --cleanup`` (TimeoutExpired) must not crash the driver
-    and must surface the captured stdout/stderr so the operator can diagnose why
-    teardown hung (network/API/config), not just the duration."""
+def test_run_cleanup_timeout_aborts_strict_pre_trial(monkeypatch, caplog):
+    """A hung ``bench-core --cleanup`` on the pre-trial path aborts the ratio:
+    starting a trial on a dirty host would corrupt the oversub measurement.
+    The captured stdout/stderr rides in the error so the operator can diagnose
+    why teardown hung (network/API/config), not just the duration."""
     exc = subprocess.TimeoutExpired(cmd=["x"], timeout=1, output=b"partial out", stderr=b"err msg")
     monkeypatch.setattr(oversub_mod.subprocess, "run", _raise_run(exc))
-    with caplog.at_level("WARNING"):
+    with pytest.raises(RuntimeError) as err:
         oversub_mod._run_cleanup(_cleanup_args("on", False), label="unit")
-    msg = "\n".join(r.message for r in caplog.records)
+    msg = str(err.value)
     assert "timed out" in msg
     assert "partial out" in msg and "err msg" in msg  # captured output surfaced
 
 
-def test_run_cleanup_nonzero_logs_captured_output(monkeypatch, caplog):
-    """A non-zero cleanup exit surfaces captured stdout/stderr so the operator
-    can diagnose the teardown failure (not just the return code)."""
+def test_run_cleanup_failure_warns_on_post_interrupt(monkeypatch, caplog):
+    """The post-interrupt reaper is best-effort: the sweep is already unwinding,
+    so a cleanup failure is warned rather than raised over the interrupt."""
     result = subprocess.CompletedProcess(args=["x"], returncode=1, stdout=b"api error", stderr=b"boom")
     monkeypatch.setattr(oversub_mod.subprocess, "run", lambda cmd, *a, **kw: result)
     with caplog.at_level("WARNING"):
-        oversub_mod._run_cleanup(_cleanup_args("on", False), label="unit")
+        oversub_mod._run_cleanup(_cleanup_args("on", False), label="unit", halt_on_interrupt=False)
     msg = "\n".join(r.message for r in caplog.records)
     assert "returned 1" in msg
     assert "api error" in msg and "boom" in msg
+
+
+def test_run_cleanup_nonzero_aborts_strict_pre_trial(monkeypatch):
+    """A non-zero cleanup exit on the pre-trial path aborts: the host is not
+    proven clean, so the next ratio must not start."""
+    result = subprocess.CompletedProcess(args=["x"], returncode=1, stdout=b"api error", stderr=b"boom")
+    monkeypatch.setattr(oversub_mod.subprocess, "run", lambda cmd, *a, **kw: result)
+    with pytest.raises(RuntimeError) as err:
+        oversub_mod._run_cleanup(_cleanup_args("on", False), label="unit")
+    assert "returned 1" in str(err.value)
+    assert "api error" in str(err.value)
+
+
+def test_run_cleanup_retries_until_residual_zero(monkeypatch):
+    """``Cleanup residual: N>0`` means some kills were not confirmed; re-run the
+    command (which re-lists fresh) until it reports zero."""
+    results = iter(
+        [
+            subprocess.CompletedProcess(args=["x"], returncode=0, stdout=b"Cleanup residual: 2\n"),
+            subprocess.CompletedProcess(args=["x"], returncode=0, stdout=b"Cleanup residual: 0\n"),
+        ]
+    )
+    calls: list[list[str]] = []
+
+    def _run(cmd, *a, **kw):
+        calls.append(list(cmd))
+        return next(results)
+
+    monkeypatch.setattr(oversub_mod.subprocess, "run", _run)
+    monkeypatch.setattr(oversub_mod.time, "sleep", lambda _s: None)
+
+    oversub_mod._run_cleanup(_cleanup_args("on", False), label="unit")
+    assert len(calls) == 2
+
+
+def test_run_cleanup_aborts_when_residual_never_clears(monkeypatch):
+    """If every pass still reports live sandboxes, the strict pre-trial reaper
+    raises instead of starting the ratio on a dirty host."""
+    result = subprocess.CompletedProcess(args=["x"], returncode=0, stdout=b"Cleanup residual: 3\n")
+    monkeypatch.setattr(oversub_mod.subprocess, "run", lambda cmd, *a, **kw: result)
+    monkeypatch.setattr(oversub_mod.time, "sleep", lambda _s: None)
+
+    with pytest.raises(RuntimeError, match="clean host"):
+        oversub_mod._run_cleanup(_cleanup_args("on", False), label="unit")
+
+
+def test_run_cleanup_unverifiable_residual_warns(monkeypatch, caplog):
+    """A backend that cannot be listed reports ``unknown``; the driver cannot
+    prove cleanliness but must not hang or crash on it."""
+    result = subprocess.CompletedProcess(args=["x"], returncode=0, stdout=b"Cleanup residual: unknown\n")
+    monkeypatch.setattr(oversub_mod.subprocess, "run", lambda cmd, *a, **kw: result)
+    with caplog.at_level("WARNING"):
+        oversub_mod._run_cleanup(_cleanup_args("on", False), label="unit")
+    assert any("unverifiable" in r.message or "unknown" in r.message for r in caplog.records)
 
 
 def test_cleanup_output_truncates_and_decodes():

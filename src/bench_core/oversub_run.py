@@ -10,6 +10,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import statistics
 import subprocess
 import time
@@ -261,7 +262,7 @@ def _run_subprocess(cmd: list[str], log_path: Path, timeout_sec: int) -> int:
 
 
 def _run_cleanup(args: argparse.Namespace, *, label: str, halt_on_interrupt: bool = True) -> None:
-    """Tear down leftover sandboxes via ``bench-core --cleanup``.
+    """Tear down leftover sandboxes via ``bench-core --cleanup``, verified empty.
 
     Idempotent (lists + kills whatever is still alive). Two callers:
       * pre-trial, so a prior run's leftovers don't corrupt the ratio;
@@ -271,46 +272,93 @@ def _run_cleanup(args: argparse.Namespace, *, label: str, halt_on_interrupt: boo
         does not orphan them when the sweep halts with no next trial to run
         the pre-trial cleanup.
 
-    Respects ``--cleanup-between-trials`` and ``--dry-run`` (the single auto-
-    cleanup knob; a user who opted out manages sandboxes themselves). The
-    dedicated cleanup timeout caps at 300s so a hung ``bench-core --cleanup``
-    cannot block indefinitely; shrinks to ``trial_timeout_sec`` if smaller.
+    Each ratio must start from a clean host, so the pre-trial call is STRICT:
+    the kernel's cleanup reports ``Cleanup residual: N`` and the driver retries
+    the cleanup (up to ``_CLEANUP_ATTEMPTS`` passes, with a pause for the server
+    to finish in-flight teardowns) until N is zero. If it still cannot verify a
+    clean host -- residual > 0, a failed/timed-out cleanup, or an unreachable
+    backend -- the driver raises instead of contaminating the next ratio with
+    extra live sandboxes. The post-interrupt call (``halt_on_interrupt=False``)
+    is best-effort: the sweep is already unwinding, so failures are warned.
 
-    ``halt_on_interrupt``: a SECOND Ctrl+C during cleanup. Pre-trial we
-    propagate it (it halts the sweep, matching the prior behavior where a
-    Ctrl+C during pre-trial cleanup unwound straight to main's handler). On
-    the post-interrupt exit path we are already inside an interrupt unwind,
-    so we swallow it (log + return) instead of replacing the propagating
-    interrupt and traceback-ing the driver. Never raises otherwise: a cleanup
-    failure or timeout is logged + downgraded to a warning.
+    ``--cleanup-between-trials off`` / ``--dry-run`` skips this entirely (the
+    single auto-cleanup knob; a user who opted out manages sandboxes).
     """
     if args.cleanup_between_trials != "on" or args.dry_run:
         return
-    cleanup_timeout = min(args.trial_timeout_sec or 300, 300)
+    strict = halt_on_interrupt
+    # Tearing down a full k*N fleet can far exceed the old 300s cap under the
+    # very memory pressure this sweep creates. Give the pre-trial reaper a real
+    # budget; the per-trial timeout stays the upper bound.
+    cleanup_timeout = min(args.trial_timeout_sec or _CLEANUP_TIMEOUT_SEC, _CLEANUP_TIMEOUT_SEC)
     cmd = [*args.bench_core_bin, "--config", args.config, "--provider", args.provider, "--cleanup"]
-    logger.info("%s: tearing down leftovers (timeout %ss)...", label, cleanup_timeout)
-    try:
-        result = subprocess.run(cmd, capture_output=True, timeout=cleanup_timeout)
-    except subprocess.TimeoutExpired as exc:
-        logger.warning(
-            "%s timed out after %ss; leftover sandboxes may remain\n%s",
+    residual: int | None = None
+    for attempt in range(1, _CLEANUP_ATTEMPTS + 1):
+        logger.info(
+            "%s: tearing down leftovers (attempt %d/%d, timeout %ss)...",
             label,
+            attempt,
+            _CLEANUP_ATTEMPTS,
             cleanup_timeout,
-            _cleanup_output(exc.stdout, exc.stderr),
         )
-        return
-    except KeyboardInterrupt:
-        logger.warning("%s interrupted again; leftover sandboxes may remain", label)
-        if halt_on_interrupt:
-            raise
-        return
-    if result.returncode != 0:
-        logger.warning(
-            "%s returned %s; leftover sandboxes may remain\n%s",
-            label,
-            result.returncode,
-            _cleanup_output(result.stdout, result.stderr),
-        )
+        try:
+            result = subprocess.run(cmd, capture_output=True, timeout=cleanup_timeout)
+        except subprocess.TimeoutExpired as exc:
+            message = f"{label} timed out after {cleanup_timeout}s; leftover sandboxes may remain"
+            if strict:
+                raise RuntimeError(f"{message}\n{_cleanup_output(exc.stdout, exc.stderr)}") from exc
+            logger.warning("%s\n%s", message, _cleanup_output(exc.stdout, exc.stderr))
+            return
+        except KeyboardInterrupt:
+            logger.warning("%s interrupted again; leftover sandboxes may remain", label)
+            if halt_on_interrupt:
+                raise
+            return
+        output = _cleanup_output(result.stdout, result.stderr)
+        if result.returncode != 0:
+            message = f"{label} returned {result.returncode}; leftover sandboxes may remain"
+            if strict:
+                raise RuntimeError(f"{message}\n{output}")
+            logger.warning("%s\n%s", message, output)
+            return
+        residual = _parse_cleanup_residual(result.stdout, result.stderr)
+        if residual is None:
+            # Backend could not be listed: cleanliness is unverifiable, and a
+            # retry cannot change that.
+            logger.warning("%s: cleanup residual unknown (backend list failed); cannot verify a clean host", label)
+            return
+        if residual == 0:
+            logger.info("%s: verified clean (0 sandboxes)", label)
+            return
+        logger.warning("%s: %d sandbox(es) still alive after cleanup pass %d", label, residual, attempt)
+        if attempt < _CLEANUP_ATTEMPTS:
+            time.sleep(_CLEANUP_RETRY_PAUSE_SEC)
+    message = f"{label}: could not reach a clean host ({residual} sandbox(es) left after {_CLEANUP_ATTEMPTS} passes)"
+    if strict:
+        raise RuntimeError(message)
+    logger.warning("%s", message)
+
+
+# Retry budget for the strict pre-trial reaper: a k*N fleet teardown under
+# memory pressure is slow, so allow several passes with the server time to
+# finish in-flight deletes (DELETE is cancellation-safe server-side).
+_CLEANUP_ATTEMPTS = 3
+_CLEANUP_TIMEOUT_SEC = 900
+_CLEANUP_RETRY_PAUSE_SEC = 10
+_CLEANUP_RESIDUAL_RE = re.compile(r"Cleanup residual:\s*(\d+|unknown)")
+
+
+def _parse_cleanup_residual(stdout, stderr) -> int | None:
+    """The kernel cleanup's ``Cleanup residual: N`` line (None = unverifiable).
+
+    The kernel logs through the stdlib logger to stdout; parse the LAST
+    occurrence because a cleanup pass can report per-ratio progress first.
+    """
+    text = _cleanup_output(stdout, stderr, limit=100_000)
+    matches = _CLEANUP_RESIDUAL_RE.findall(text)
+    if not matches or matches[-1] == "unknown":
+        return None
+    return int(matches[-1])
 
 
 def _cleanup_output(stdout, stderr, *, limit: int = 2000) -> str:
