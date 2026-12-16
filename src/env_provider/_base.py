@@ -38,6 +38,13 @@ from env_provider._ready import BROWSER_REQUIRED_PORTS, READY_INTERVAL, READY_MA
 
 logger = logging.getLogger(__name__)
 
+# Bounded wait at cleanup for sandboxes from timed-out creates whose outcome was
+# still unknown at the reconcile deadline. Each poll lists once and kills any
+# sandbox tagged with a pending ``bench_attempt`` token; the driver's next
+# `--cleanup` remains the backstop for anything that lands after this window.
+_PENDING_SWEEP_SEC = 30.0
+_PENDING_SWEEP_POLL_SEC = 5.0
+
 
 class BackendSandboxStatus(Enum):
     """Backend-granular sandbox status (shared by e2b and docker).
@@ -125,6 +132,11 @@ class BaseSandboxManager(ABC):
         # was then reused. Dropping them with the slot would drop the only
         # handle to a live backend sandbox, so cleanup_all retries them.
         self._orphans: list[BackendState] = []
+        # ``bench_attempt`` tokens of timed-out creates whose server-side
+        # outcome was still unknown when the slot retired. The sandbox may
+        # appear later; cleanup_all sweeps these by metadata before the trial
+        # ends.
+        self._pending_create_tokens: set[str] = set()
         self._slot_templates: dict[int, str | None] = {}  # 1-based index -> resolved template (for _to_instance)
         self._ready: ReadyChecker | None = None  # built lazily by _ready_checker()
 
@@ -334,6 +346,56 @@ class BaseSandboxManager(ABC):
         if survivors:
             logger.error(
                 f"{len(survivors)} {self._noun.lower()}(s) still alive after cleanup; retry `bench-core --cleanup`"
+            )
+        self._sweep_pending_creates()
+
+    def _sweep_pending_creates(self) -> None:
+        """Reap sandboxes from timed-out creates that surfaced after the slot retired.
+
+        A create whose client request timed out is reconciled by its
+        ``bench_attempt`` metadata token; if the outcome is still unknown at the
+        reconcile deadline the slot retires and the token is remembered here.
+        The server may finish that launch later, leaving a running sandbox with
+        no handle and no owning slot. Sweep by token for a bounded window so the
+        trial ends clean (the driver's next pre-trial cleanup is the backstop).
+        Tokens are scoped to THIS manager, so on a shared host the sweep only
+        touches sandboxes this run created.
+        """
+        tokens = set(self._pending_create_tokens)
+        if not tokens:
+            return
+        deadline = time.monotonic() + _PENDING_SWEEP_SEC
+        killed = 0
+        while True:
+            try:
+                listed = self._list_existing()
+            except Exception as e:  # noqa: BLE001 - best-effort sweep
+                logger.warning(f"pending-create sweep list failed: {str(e)[:80]}")
+                listed = []
+            for item in listed:
+                token = (getattr(item, "metadata", None) or {}).get("bench_attempt")
+                if token not in tokens:
+                    continue
+                ext_id = self._external_id(item)
+                try:
+                    handle = self._attach(item)
+                    state = self._new_state(0, external_id=ext_id)
+                    setattr(state, self._handle_attr, handle)
+                    self._kill_one(state)
+                    tokens.discard(token)
+                    killed += 1
+                    logger.warning(f"reaped late timed-out create {ext_id} (attempt {token[:8]})")
+                except Exception as e:  # noqa: BLE001 - retried next poll
+                    logger.warning(f"pending-create sweep kill failed for {ext_id}: {str(e)[:80]}")
+            if not tokens or time.monotonic() >= deadline:
+                break
+            time.sleep(_PENDING_SWEEP_POLL_SEC)
+        self._pending_create_tokens = tokens
+        if killed:
+            logger.info(f"Pending-create sweep reaped {killed} late {self._noun.lower()}(s)")
+        if tokens:
+            logger.warning(
+                f"{len(tokens)} timed-out create(s) still unresolved after sweep; next `--cleanup` will retry"
             )
 
     def _replace_tracked_state(self, index: int, state: BackendState) -> None:

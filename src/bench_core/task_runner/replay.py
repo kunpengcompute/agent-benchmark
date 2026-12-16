@@ -843,7 +843,7 @@ class ReplayBaseRunner(TaskRunner):
                     f"[Sandbox{self.state.index}] trajectory {traj.instance_id} create outcome "
                     f"unconfirmed; retiring this slot (any late sandbox is tagged for cleanup)"
                 )
-            logger.error(f"[Sandbox{self.state.index}] trajectory {traj.instance_id} create failed: {str(e)[:120]}")
+            logger.error(f"[Sandbox{self.state.index}] trajectory {traj.instance_id} create failed: {str(e)[:512]}")
             self._series_write(
                 {
                     "event": "trajectory_create",
@@ -854,7 +854,10 @@ class ReplayBaseRunner(TaskRunner):
                     "create_sec": 0.0,
                     "success": False,
                     "error_type": type(e).__name__,
-                    "error": str(e)[:120],
+                    # Keep the backend's error body: a 5xx create failure under
+                    # memory pressure is diagnosed from it (a bare 120 chars
+                    # truncated the useful server message away).
+                    "error": str(e)[:512],
                 }
             )
             self._record_trajectory_failure(traj, create_sec=0.0, kill_sec=0.0)

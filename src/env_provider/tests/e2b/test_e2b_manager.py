@@ -677,6 +677,14 @@ def test_create_timeout_unknown_outcome_is_flagged(monkeypatch):
     assert result["success"] is False
     assert result["unconfirmed"] is True
     assert fake.connected == []
+    assert len(mgr._pending_create_tokens) == 1
+
+    # The server finishes the launch after the reconcile deadline; cleanup_all
+    # sweeps the pending bench_attempt token and reaps the late sandbox.
+    fake.appear_after = 0
+    mgr.cleanup_all()
+    assert len(fake.connected) == 1 and fake.connected[0].killed
+    assert mgr._pending_create_tokens == set()
 
 
 def test_create_request_timeout_is_configurable_and_validated():

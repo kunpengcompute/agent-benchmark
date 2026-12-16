@@ -32,8 +32,9 @@ class FakeState:
 
 
 class FakeListed:
-    def __init__(self, sid: str):
+    def __init__(self, sid: str, metadata: dict | None = None):
         self.sandbox_id = sid
+        self.metadata = metadata or {}
 
 
 class FakeManager(BaseSandboxManager):
@@ -403,3 +404,35 @@ class TestUnconfirmedKillOrphans:
         mgr._replace_tracked_state(1, successor)
 
         assert mgr._orphans == []
+
+
+class TestPendingCreateSweep:
+    def test_cleanup_reaps_late_timed_out_create_by_token(self):
+        """A timeout create whose outcome was unknown at the reconcile deadline
+        is remembered by its bench_attempt token; if the server finishes the
+        launch later, cleanup_all sweeps it by metadata so the trial ends clean."""
+        mgr = FakeManager(_kernel_config(total_count=1), Event())
+        mgr._pending_create_tokens = {"tok-1"}
+        mgr._list_existing = lambda: [  # type: ignore[assignment]
+            FakeListed("sbx-late", {"bench_attempt": "tok-1"}),
+            FakeListed("sbx-other", {"bench_attempt": "tok-other"}),
+        ]
+
+        mgr.cleanup_all()
+
+        assert mgr.killed == [0]  # only the token's sandbox was attached+killed
+        assert mgr._pending_create_tokens == set()
+
+    def test_unresolved_token_is_kept_for_the_next_cleanup(self, monkeypatch):
+        from env_provider import _base
+
+        monkeypatch.setattr(_base, "_PENDING_SWEEP_SEC", 0.01)
+        monkeypatch.setattr(_base, "_PENDING_SWEEP_POLL_SEC", 0.001)
+        mgr = FakeManager(_kernel_config(total_count=1), Event())
+        mgr._pending_create_tokens = {"tok-never"}
+        mgr._list_existing = lambda: []  # type: ignore[assignment]
+
+        mgr.cleanup_all()
+
+        assert mgr.killed == []
+        assert mgr._pending_create_tokens == {"tok-never"}  # left for `--cleanup`

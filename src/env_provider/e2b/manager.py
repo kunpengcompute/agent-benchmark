@@ -262,6 +262,10 @@ class SandboxManager(BaseSandboxManager):
             unconfirmed = False
             if self._is_create_timeout(e):
                 unconfirmed = not self._reconcile_create_attempt(attempt)
+                if unconfirmed:
+                    # The launch may still complete server-side after this slot
+                    # retires; cleanup_all sweeps the token at trial end.
+                    self._pending_create_tokens.add(attempt)
             return {
                 "success": False,
                 "create_elapsed": 0.0,
