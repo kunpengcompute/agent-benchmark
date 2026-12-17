@@ -33,7 +33,7 @@ ratios: [1, 2, 3, 4, 5, 6]   # k values: total_count = k * N per trial
 modes: [lifecycle]            # pause/resume only exist in lifecycle; exec_sec
                               # is a breakdown column within it. Add exec_only
                               # as a pure-CPU-oversub baseline if desired.
-repeats: 3                    # medians across repeats for stable cross-arch deltas
+repeats: 1                    # repeats per (mode, ratio)
 
 test_duration: 60000         # hard ceiling per trial (sec); a trial ends when
                               # the k*N fleet drains (round_count=1) or at this
