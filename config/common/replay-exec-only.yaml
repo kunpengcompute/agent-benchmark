@@ -56,10 +56,8 @@ docker:
 aenv:
   template: "openclaw-coding-python-v1"  # AENV snapshot-capable image (same /testbed shape)
   create_timeout: 86400
-  # allow_internet_access: false  # offline network (no guest outbound internet); default true
-  # dns_fail_fast: true  # pair with allow_internet_access: false -- rewrites each new
-  #                      # sandbox's /etc/resolv.conf to 127.0.0.1 so DNS lookups fail
-  #                      # immediately instead of waiting out resolver timeouts; default false
+  allow_internet_access: false  # replay workloads default offline (no guest internet)
+  dns_fail_fast: true           # offline DNS: /etc/resolv.conf -> 127.0.0.1, fail fast
   sandbox_ids_file: "sandboxs_replay_aenv.txt"
   # AENV server home path -- primary source for the snapshot-scan base. Irrelevant
   # in exec_only (no pause/snapshot), kept for config parity with replay.yaml.
