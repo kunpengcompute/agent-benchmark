@@ -151,11 +151,25 @@ def test_build_trial_config_lifecycle_running_concurrency_scales():
 def test_build_trial_config_pause_after_delay_sec_lifecycle_only():
     base = _base_yaml()
     lc = build_trial_config(
-        base, mode="lifecycle", ratio=2, n=384, test_duration=600, trial_dir="out", prefix="rb", pause_after_delay_sec=5.0
+        base,
+        mode="lifecycle",
+        ratio=2,
+        n=384,
+        test_duration=600,
+        trial_dir="out",
+        prefix="rb",
+        pause_after_delay_sec=5.0,
     )
     assert lc["replay"]["pause_after_delay_sec"] == 5.0
     ex = build_trial_config(
-        base, mode="exec_ephemeral", ratio=2, n=384, test_duration=600, trial_dir="out", prefix="rb", pause_after_delay_sec=5.0
+        base,
+        mode="exec_ephemeral",
+        ratio=2,
+        n=384,
+        test_duration=600,
+        trial_dir="out",
+        prefix="rb",
+        pause_after_delay_sec=5.0,
     )
     assert "pause_after_delay_sec" not in ex["replay"]
 

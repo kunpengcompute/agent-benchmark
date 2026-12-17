@@ -137,7 +137,9 @@ class TestDelayedLifecyclePause:
     def test_short_delay_skips_pause_and_resume_and_long_delay_waits_threshold(self, tmp_path):
         from bench_core.payload.replay_payload import Trajectory
 
-        config = _lifecycle_config(tmp_path, replay_delay_scale=1.0, replay_pause_after_delay_sec=0.05, replay_ready_probe=False)
+        config = _lifecycle_config(
+            tmp_path, replay_delay_scale=1.0, replay_pause_after_delay_sec=0.05, replay_ready_probe=False
+        )
         provider = FakeLifecycleProvider(count=1)
         stop = threading.Event()
         waits = []
@@ -171,7 +173,9 @@ class TestDelayedLifecyclePause:
         assert waits == pytest.approx([0.04, 0.05, 0.01])
 
     def test_delay_equal_to_threshold_still_pauses(self, tmp_path):
-        config = _lifecycle_config(tmp_path, replay_delay_scale=1.0, replay_pause_after_delay_sec=0.01, replay_ready_probe=False)
+        config = _lifecycle_config(
+            tmp_path, replay_delay_scale=1.0, replay_pause_after_delay_sec=0.01, replay_ready_probe=False
+        )
         provider = FakeLifecycleProvider(count=1)
         stop = threading.Event()
         state = BenchSandbox.from_instance(SandboxInstance(id="x", index=0), workflow_type="replay")
