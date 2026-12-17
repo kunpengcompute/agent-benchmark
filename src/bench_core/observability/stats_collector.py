@@ -118,7 +118,7 @@ class ReportFormatter:
         else:
             lines.append("  Mode:            Full workflow")
 
-        # Create batch config (shared by pre-create and exec_ephemeral)
+        # Create batch config (shared by pre-create and streaming create_one)
         if self.config.create_batch_size or self.config.create_batch_interval_sec:
             if self.config.create_batch_size:
                 lines.append(f"  Create Concurrency: {self.config.create_batch_size} sandboxes")

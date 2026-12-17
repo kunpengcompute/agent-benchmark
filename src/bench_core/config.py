@@ -64,7 +64,7 @@ class KernelConfig:
     create_only: bool = False
     cleanup_only: bool = False  # --cleanup: list + kill existing sandboxes, then exit
 
-    # --- create_batch control (shared by pre-create and exec_ephemeral) ---
+    # --- create_batch control (shared by pre-create and streaming create_one) ---
     # size: max concurrent in-flight creates (None = total_count)
     # interval_sec: global spacing between consecutive create STARTs (None/0 = unlimited)
     create_batch_size: int | None = None
@@ -182,8 +182,8 @@ class KernelConfig:
         replay = raw.get("replay") or {}
 
         # create_batch.interval_sec is the single create-launch knob shared by
-        # pre-create and exec_ephemeral. Map the legacy keys beneath it (with a
-        # warning) so an upgraded config never silently drops its pacing.
+        # pre-create and streaming create_one paths. Map the legacy keys beneath
+        # it (with a warning) so an upgraded config never silently drops its pacing.
         create_batch_interval_sec = create_batch.get("interval_sec")
         if create_batch_interval_sec is None and "interval" in create_batch:
             create_batch_interval_sec = create_batch.get("interval")
@@ -196,7 +196,7 @@ class KernelConfig:
             create_batch_interval_sec = replay.get("launch_interval_sec")
             logger.warning(
                 "replay.launch_interval_sec is deprecated (moved to create_batch.interval_sec, shared "
-                f"by lifecycle pre-create and exec_ephemeral); applied its value "
+                f"by lifecycle/exec_ephemeral create_one); applied its value "
                 f"{create_batch_interval_sec!r} -- rename the key in the config"
             )
 
