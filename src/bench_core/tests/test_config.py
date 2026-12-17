@@ -240,6 +240,18 @@ def test_config_defaults_replay_retries_and_pacing():
     rc = ReplayConfig()
     assert rc.replay_lifecycle_retries == 2
     assert rc.replay_pause_duration_sec == 0.0
+    assert rc.replay_pause_after_delay_sec == 0.0
+
+
+def test_config_reads_and_validates_pause_after_delay_sec():
+    cfg = KernelConfig.from_raw(
+        {"workflow_type": "replay", "replay": {"mode": "lifecycle", "pause_after_delay_sec": 5.0}}
+    )
+    assert cfg.workflow_config.replay_pause_after_delay_sec == 5.0
+    with pytest.raises(ValueError):
+        KernelConfig.from_raw(
+            {"workflow_type": "replay", "replay": {"mode": "lifecycle", "pause_after_delay_sec": -1.0}}
+        )
 
 
 def test_config_validates_lifecycle_mode():

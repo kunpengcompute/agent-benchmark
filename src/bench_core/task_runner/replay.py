@@ -67,6 +67,11 @@ class ReplayBaseRunner(TaskRunner):
         self.scanner = ctx.scanner
         self.admission = ctx.admission
         self._prev_pause_end_monotonic: float | None = None
+        # Lifecycle conditional-pause state. Default mode (threshold 0) pauses
+        # after every step; a positive pause_after_delay_sec can keep the
+        # sandbox running across short think delays.
+        self._sandbox_paused = self.cfg.replay_mode == "lifecycle"
+        self._pre_pause_delay_sec = 0.0
         # Shared create gate (exec_ephemeral). One CreateGate instance is
         # shared across the whole fleet by the spine so the next-launch deadline
         # and in-flight create cap are visible to every worker.
@@ -109,8 +114,18 @@ class ReplayBaseRunner(TaskRunner):
         )
 
     # --- the slice (the spine P2 plugs into) ---
-    def _run_slice(self, step: ReplayStep, *, trajectory_id: str = "") -> StepResult:
-        """One resume -> execute -> pause cycle (wait-decoupled order).
+    def _run_slice(
+        self, step: ReplayStep, *, trajectory_id: str = "", next_delay_sec: float | None = None
+    ) -> StepResult:
+        """One conditional resume -> execute -> conditional pause cycle.
+
+        Lifecycle pause skipping is controlled by
+        ``replay.pause_after_delay_sec`` (default 0 = normal per-step pause):
+        the threshold is compared against the next step's scaled think delay.
+        A shorter delay keeps the sandbox running (next slice skips resume);
+        a longer delay waits the threshold then pauses, sleeping the remaining
+        delay before the next step. ``next_delay_sec=None`` marks trajectory
+        exit and always pauses immediately.
 
         Order (the running lease brackets only the memory-held window; resume
         rate pacing is PRE-lease so it cannot inflate ``running_slot_held``)::
@@ -158,8 +173,14 @@ class ReplayBaseRunner(TaskRunner):
         # Done before slots.acquire so it does NOT inflate running_slot_held.
         # Only lifecycle has an admission controller (exec_ephemeral is
         # admission-free by construction), so the attribution concern is
-        # lifecycle-only.
-        if self.admission is not None and self.admission.qps is not None and self.cfg.replay_mode == "lifecycle":
+        # lifecycle-only. Skipped when the previous slice stayed running.
+        resume_needed = self.cfg.replay_mode != "lifecycle" or self._sandbox_paused
+        if (
+            resume_needed
+            and self.cfg.replay_mode == "lifecycle"
+            and self.admission is not None
+            and self.admission.qps is not None
+        ):
             resume_rate_pacing_wait_sec = self.admission.qps.time_wait("resume")
 
         # Acquire the per-step running slot (lifecycle: admission non-None).
@@ -196,11 +217,16 @@ class ReplayBaseRunner(TaskRunner):
             # transient retry never re-pays the 1/qps delay). The returned
             # first element is always 0 here (pre-lease caller owns it).
             resume_start_ts = time.time()
-            _, resume_inflight_wait_sec, resume_api_sec = self._resume(trajectory_id=trajectory_id)
+            if resume_needed:
+                _, resume_inflight_wait_sec, resume_api_sec = self._resume(trajectory_id=trajectory_id)
+                self._sandbox_paused = False
+            else:
+                resume_inflight_wait_sec = 0.0
+                resume_api_sec = 0.0
 
             # Ready probe (post-resume, not QPS-gated; config-gated + lifecycle)
             resume_ready_wait_sec = 0.0
-            if self.cfg.replay_ready_probe and self.cfg.replay_mode == "lifecycle":
+            if resume_needed and self.cfg.replay_ready_probe and self.cfg.replay_mode == "lifecycle":
                 resume_ready_wait_sec = self._probe_ready()
 
             # resume_sec = inflight + api + ready_wait (rate pacing is
@@ -223,12 +249,34 @@ class ReplayBaseRunner(TaskRunner):
             # until pause confirms), so _pause passes rate_wait=True. Returns
             # (rate_pacing, inflight, api).
             pause_start_ts = time.time()
-            pause_rate_pacing_wait_sec, pause_inflight_wait_sec, pause_api_sec = self._pause(trajectory_id=trajectory_id)
+            threshold = self.cfg.replay_pause_after_delay_sec
+            scaled_next_delay = (
+                next_delay_sec * self.cfg.replay_delay_scale if next_delay_sec is not None else None
+            )
+            pause_needed = (
+                self.cfg.replay_mode != "lifecycle"
+                or scaled_next_delay is None
+                or scaled_next_delay >= threshold
+            )
+            self._pre_pause_delay_sec = 0.0
+            if pause_needed:
+                if scaled_next_delay is not None and self.cfg.replay_mode == "lifecycle" and threshold > 0:
+                    self._pre_pause_delay_sec = threshold
+                    self.stop_event.wait(threshold)
+                pause_rate_pacing_wait_sec, pause_inflight_wait_sec, pause_api_sec = self._pause(
+                    trajectory_id=trajectory_id
+                )
+                self._sandbox_paused = self.cfg.replay_mode == "lifecycle"
+            else:
+                pause_rate_pacing_wait_sec = 0.0
+                pause_inflight_wait_sec = 0.0
+                pause_api_sec = 0.0
             pause_sec = pause_rate_pacing_wait_sec + pause_inflight_wait_sec + pause_api_sec
             pause_end_ts = time.time()
 
             # P-snap: collect overlaybd snapshot sizes when the provider can.
-            self._emit_snapshot_size()
+            if pause_needed:
+                self._emit_snapshot_size()
 
             rate_pacing_wait_sec = resume_rate_pacing_wait_sec + pause_rate_pacing_wait_sec
             inflight_wait_sec = resume_inflight_wait_sec + pause_inflight_wait_sec
@@ -339,8 +387,9 @@ class ReplayBaseRunner(TaskRunner):
                         "retries_in_slice": retries_in_slice,
                     }
                 )
-            # Track pause-end for the next step's ready_at.
-            self._prev_pause_end_monotonic = time.perf_counter()
+            # Track pause-end for the next step's ready_at. A short-delay slice
+            # stays running and has no pause-based admission deadline.
+            self._prev_pause_end_monotonic = time.perf_counter() if self._sandbox_paused else None
             self.state.replay_metrics.append_retries_per_slice(retries_in_slice)
             return sr
         finally:
@@ -663,6 +712,7 @@ class ReplayBaseRunner(TaskRunner):
             pause_end_ts = time.time()
             self.state.replay_metrics.initial_pause_sec = pause_elapsed
             self.state.lifecycle_paused = True
+            self._sandbox_paused = True
             if self.series is not None:
                 self.series.write(
                     {
@@ -804,9 +854,18 @@ class ReplayBaseRunner(TaskRunner):
         )
         self.state.update_last_task_time(time.time())
 
+    def _pause_running_sandbox(self, trajectory_id: str) -> None:
+        """Pause before an early trajectory exit when the last slice stayed running."""
+        if self.cfg.replay_mode != "lifecycle" or self._sandbox_paused:
+            return
+        self._pause(trajectory_id=trajectory_id)
+        self._sandbox_paused = True
+        self._prev_pause_end_monotonic = time.perf_counter()
+
     def _sleep_delay(self, step: ReplayStep) -> None:
         """Honour the recorded think-time gap, scaled. First step's delay applies."""
-        gap = step.delay_time_sec * self.cfg.replay_delay_scale
+        gap = step.delay_time_sec * self.cfg.replay_delay_scale - self._pre_pause_delay_sec
+        self._pre_pause_delay_sec = 0.0
         if gap > 0 and not self.stop_event.is_set():
             self.stop_event.wait(gap)
 

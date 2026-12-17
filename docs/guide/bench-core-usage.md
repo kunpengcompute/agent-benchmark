@@ -453,6 +453,12 @@ The modes differ by **sandbox lifecycle**, not by "whether a rate limiter is att
 > (0.2 s per sandbox = 5 creates/s), so lifecycle and exec_ephemeral ramp identically.
 > Legacy `replay.launch_interval_sec` and `create_batch.interval` are mapped with a
 > deprecation warning.
+>
+> **Lifecycle pause skipping** is opt-in via `replay.pause_after_delay_sec` (default `0` =
+> normal: pause after every step). When set `>0` (e.g. `5`), think delays below the
+> threshold keep the sandbox running (next step skips resume); longer delays wait the
+> threshold then pause and sleep the remainder; the sandbox always pauses at trajectory
+> exit. Set it in the base config or with `oversub-bench --pause-after-delay-sec <sec>`.
 
 ### 8.2 lifecycle memory oversubscription: ratio configuration
 

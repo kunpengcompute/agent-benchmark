@@ -171,17 +171,22 @@ class ReplayTaskRunner(ReplayBaseRunner):
         self.state.replay_metrics._mark_attempt()
         prev_slice_end = time.perf_counter()
         aborted = False
-        for step in traj.steps:
+        for step_position, step in enumerate(traj.steps):
             if self.stop_event.is_set() or not self.state.is_alive:
+                self._pause_running_sandbox(traj.instance_id)
                 return
             self._sleep_delay(step)
             if self.stop_event.is_set():
+                self._pause_running_sandbox(traj.instance_id)
                 return
+            next_delay_sec = (
+                traj.steps[step_position + 1].delay_time_sec if step_position + 1 < len(traj.steps) else None
+            )
             slice_start = time.perf_counter()
             actual_delay = slice_start - prev_slice_end
             timed_out = False
             try:
-                sr = self._run_slice(step, trajectory_id=traj.instance_id)
+                sr = self._run_slice(step, trajectory_id=traj.instance_id, next_delay_sec=next_delay_sec)
             except Exception as e:
                 msg = str(e).lower()
                 timed_out = "timed out" in msg or "context deadline exceeded" in msg
@@ -203,6 +208,7 @@ class ReplayTaskRunner(ReplayBaseRunner):
                 if self.consecutive_errors >= 3:
                     self.state.is_alive = False
                     logger.warning(f"[Sandbox{self.state.index}] Marked offline (3 consecutive replay failures)")
+                    self._pause_running_sandbox(traj.instance_id)
                     return
                 if self.cfg.replay_stop_on_error:
                     aborted = True
@@ -210,6 +216,7 @@ class ReplayTaskRunner(ReplayBaseRunner):
             else:
                 self.consecutive_errors = 0
 
+        self._pause_running_sandbox(traj.instance_id)
         if not aborted and not self.stop_event.is_set():
             # Ran every step to the end -> mark one completion.
             self.state.replay_metrics._mark_completion()
@@ -300,17 +307,22 @@ class ReplayRoundRunner(ReplayBaseRunner):
         self.state.replay_metrics._mark_attempt()
         prev_slice_end = time.perf_counter()
         aborted = False
-        for step in traj.steps:
+        for step_position, step in enumerate(traj.steps):
             if self.stop_event.is_set():
+                self._pause_running_sandbox(traj.instance_id)
                 return
             self._sleep_delay(step)
             if self.stop_event.is_set():
+                self._pause_running_sandbox(traj.instance_id)
                 return
+            next_delay_sec = (
+                traj.steps[step_position + 1].delay_time_sec if step_position + 1 < len(traj.steps) else None
+            )
             slice_start = time.perf_counter()
             actual_delay = slice_start - prev_slice_end
             timed_out = False
             try:
-                sr = self._run_slice(step, trajectory_id=traj.instance_id)
+                sr = self._run_slice(step, trajectory_id=traj.instance_id, next_delay_sec=next_delay_sec)
             except Exception as e:
                 msg = str(e).lower()
                 timed_out = "timed out" in msg or "context deadline exceeded" in msg
@@ -330,6 +342,7 @@ class ReplayRoundRunner(ReplayBaseRunner):
                 aborted = True
                 break
 
+        self._pause_running_sandbox(traj.instance_id)
         if not aborted and not self.stop_event.is_set():
             self.state.replay_metrics._mark_completion()
 

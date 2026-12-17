@@ -34,6 +34,7 @@ ratios: [1, 2, 3]              # k values: total_count = k * N per trial
 modes: [exec_ephemeral]        # ephemeral create_one/kill_one per round, no lifecycle
 multiplier: 2                 # M trajectories per shell of work, claimed from one shared fleet queue (fixed + stop-when-done)
 repeats: 1                    # repeats per (mode, ratio) for medians
+pause_after_delay_sec: 0      # lifecycle only; 0 = normal pause every step, >0 skips short pauses
 
 test_duration: 60000          # hard ceiling per trial (sec); exec_ephemeral runs
                               # M*k*N create+exec+kill cycles, scale up if they

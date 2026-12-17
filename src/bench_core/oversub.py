@@ -161,6 +161,7 @@ _TRUE_DEFAULTS: dict[str, object] = {
     "dry_run": False,
     "no_vm_monitor": False,
     "multiplier": 2,
+    "pause_after_delay_sec": 0.0,
     "shards": "auto",
     "bench_core_bin": ["bench-core"],
     "auto_compare": True,
@@ -195,6 +196,7 @@ def build_trial_config(
     prefix: str,
     multiplier: int | None = None,
     scenario: str | None = None,
+    pause_after_delay_sec: float | None = None,
 ) -> dict:
     """Deep-copy the base YAML and merge the per-trial oversub overrides.
 
@@ -247,6 +249,11 @@ def build_trial_config(
     # scenario is recorded in every artifact the trial writes.
     if scenario is not None:
         cfg["replay"]["scenario"] = scenario
+    # Lifecycle conditional-pause threshold (seconds; 0 = normal pause every
+    # step). Only lifecycle consults it; skipped for exec modes so a mixed-mode
+    # sweep does not stamp a lifecycle knob onto exec trials.
+    if mode == "lifecycle" and pause_after_delay_sec is not None:
+        cfg["replay"]["pause_after_delay_sec"] = pause_after_delay_sec
     cfg.setdefault("test", {})
     cfg["test"]["round_size"] = target
     cfg["test"]["duration"] = test_duration

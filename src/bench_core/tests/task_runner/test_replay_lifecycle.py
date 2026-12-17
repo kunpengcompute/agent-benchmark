@@ -133,6 +133,82 @@ class TestInitLifecycleIdempotency:
         assert state.replay_metrics.initial_pause_sec == first_initial
 
 
+class TestDelayedLifecyclePause:
+    def test_short_delay_skips_pause_and_resume_and_long_delay_waits_threshold(self, tmp_path):
+        from bench_core.payload.replay_payload import Trajectory
+
+        config = _lifecycle_config(tmp_path, replay_delay_scale=1.0, replay_pause_after_delay_sec=0.05, replay_ready_probe=False)
+        provider = FakeLifecycleProvider(count=1)
+        stop = threading.Event()
+        waits = []
+        original_wait = stop.wait
+
+        def recording_wait(timeout):
+            waits.append(timeout)
+            return original_wait(timeout)
+
+        stop.wait = recording_wait  # type: ignore[method-assign]
+        state = BenchSandbox.from_instance(SandboxInstance(id="x", index=0), workflow_type="replay")
+        runner = ReplayRoundRunner(
+            RunContext(state=state, config=config, stop_event=stop, round_id=0, provider=provider)
+        )
+        runner._init_lifecycle()
+        trajectory = Trajectory(
+            path=Path("trajectory"),
+            instance_id="trajectory",
+            environment="env",
+            steps=(
+                ReplayStep(index=0, action_type="shell", action="true", delay_time_sec=0.0),
+                ReplayStep(index=1, action_type="shell", action="true", delay_time_sec=0.04),
+                ReplayStep(index=2, action_type="shell", action="true", delay_time_sec=0.06),
+            ),
+        )
+
+        runner._replay_round_loop(trajectory)
+
+        assert provider.pause_calls == 3  # initial, long-delay, and trajectory-end pauses
+        assert provider.resume_calls == 2  # the short-delay step needs no resume
+        assert waits == pytest.approx([0.04, 0.05, 0.01])
+
+    def test_delay_equal_to_threshold_still_pauses(self, tmp_path):
+        config = _lifecycle_config(tmp_path, replay_delay_scale=1.0, replay_pause_after_delay_sec=0.01, replay_ready_probe=False)
+        provider = FakeLifecycleProvider(count=1)
+        stop = threading.Event()
+        state = BenchSandbox.from_instance(SandboxInstance(id="x", index=0), workflow_type="replay")
+        runner = ReplayRoundRunner(
+            RunContext(state=state, config=config, stop_event=stop, round_id=0, provider=provider)
+        )
+        runner._init_lifecycle()
+        step = ReplayStep(index=0, action_type="shell", action="true", delay_time_sec=0.0)
+
+        runner._run_slice(step, next_delay_sec=0.01)
+
+        assert provider.pause_calls == 2
+        assert runner._pre_pause_delay_sec == 0.01
+
+    def test_exec_only_does_not_wait_for_delayed_pause(self, tmp_path, monkeypatch):
+        config = _lifecycle_config(
+            tmp_path,
+            replay_mode="exec_only",
+            replay_delay_scale=1.0,
+            replay_pause_after_delay_sec=5.0,
+            filename_prefix="eo",
+        )
+        provider = FakeLifecycleProvider(count=1)
+        stop = threading.Event()
+        monkeypatch.setattr(stop, "wait", lambda timeout: pytest.fail("exec_only must not wait before pause"))
+        state = BenchSandbox.from_instance(SandboxInstance(id="x", index=0), workflow_type="replay")
+        runner = ReplayRoundRunner(
+            RunContext(state=state, config=config, stop_event=stop, round_id=0, provider=provider)
+        )
+        step = ReplayStep(index=0, action_type="shell", action="true", delay_time_sec=0.0)
+
+        runner._run_slice(step, next_delay_sec=10.0)
+
+        assert provider.pause_calls == 0
+        assert provider.resume_calls == 0
+
+
 class TestWarmupStaysExecOnly:
     def test_warmup_runner_does_not_pause_or_resume(self, tmp_path):
         config = _lifecycle_config(tmp_path)

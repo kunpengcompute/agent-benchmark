@@ -148,6 +148,18 @@ def test_build_trial_config_lifecycle_running_concurrency_scales():
         assert ex["replay"]["running_concurrency"] == 384  # N basis (admission-free anyway)
 
 
+def test_build_trial_config_pause_after_delay_sec_lifecycle_only():
+    base = _base_yaml()
+    lc = build_trial_config(
+        base, mode="lifecycle", ratio=2, n=384, test_duration=600, trial_dir="out", prefix="rb", pause_after_delay_sec=5.0
+    )
+    assert lc["replay"]["pause_after_delay_sec"] == 5.0
+    ex = build_trial_config(
+        base, mode="exec_ephemeral", ratio=2, n=384, test_duration=600, trial_dir="out", prefix="rb", pause_after_delay_sec=5.0
+    )
+    assert "pause_after_delay_sec" not in ex["replay"]
+
+
 def test_build_trial_config_round_yaml_round_trips():
     """Generated trial.yaml must load back to the same overrides (real subprocess input)."""
     base = _base_yaml()

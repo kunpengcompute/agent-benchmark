@@ -122,7 +122,7 @@ oversub-bench --config config/common/replay.yaml --provider aenv --ratios 1,2,3 
 优先级:**CLI 旗标 > sweep-config > 内置默认**。`--sweep-config` 承载所有旋钮 + `base_config`;
 `--config` 仅在 sweep-config 没设 `base_config` 时必填。完整旗标集见 `oversub-bench --help`
 (`--config`、`--provider`、`--sweep-config`、`--ratios`、`--running-concurrency`、`--modes`、
-`--repeats`、`--test-duration`、`--multiplier`、`--shards`、
+`--repeats`、`--test-duration`、`--multiplier`、`--pause-after-delay-sec`、`--shards`、
 `--failure-tolerance`、`--cooldown-sec`、`--cleanup-between-trials`、`--trial-timeout-sec`、
 `--output-root`、`--reuse`、`--stop-on-failure`、`--dry-run`、`--no-vm-monitor`、`--auto-compare`、
 `--bench-core-bin`)。
@@ -154,7 +154,8 @@ oversub-bench --config config/common/replay.yaml --provider aenv --ratios 1,2,3 
 | `modes` | `exec_ephemeral,lifecycle` | 要扫的 replay mode(每条曲线;默认 exec_ephemeral 纯 COW 在前,lifecycle 其次);driver 自动套用默认时 WARNING |
 | `multiplier` | `2` | 每槽工作量轨迹数 M(仅 exec_ephemeral + fixed;整个 fleet 从一条共享队列领取 M × slot 数条轨迹,先跑完的槽立即递补下一条,跑完自停;不设 = 每槽 2 条;`--multiplier 0` 关闭 M,沿用 base 的 `benchmark_mode`(仅当 base 为 `round_robin`,如 `replay.yaml`/template,才是 round 模型)) |
 | `repeats` | `1` | 每 `(mode, ratio)` 重复次数(跨 repeat 取中位) |
-| `test_duration` | base `test.duration`(出厂配置是 3600) | 每 trial 硬上限(秒) |
+| `pause_after_delay_sec` | `0.0` | 仅 lifecycle 的条件 pause: `0` = 正常模式(每步后立刻 pause);`>0` 时下一步 think delay 小于该值则不 pause 保持运行,大于等于该值则先等该阈值再 pause(剩余 delay 再睡;轨迹结束一定 pause) |
+| `test_duration` | base `test.duration`(随仓库的 sweep 配置设为 60000) | 每 trial 硬上限(秒) |
 | `failure_tolerance` | `0.0` | trial 判 valid 允许的最大 `failure_rate` |
 | `cooldown_sec` | `30` | trial 间沉淀时间 |
 | `cleanup_between_trials` | `on` | 每 trial 前跑 `bench-core --cleanup` 拆残留 |

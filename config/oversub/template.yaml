@@ -22,6 +22,7 @@ modes: [exec_ephemeral, lifecycle]   # default sweep order: exec_ephemeral (pure
                                           # sandboxes runs exactly M trajectories (fixed +
                                           # stop-when-done); total = M * k * N.
 repeats: 1                               # repeats per (mode, ratio)
+pause_after_delay_sec: 0                 # lifecycle only; 0 = pause every step, >0 skips short pauses
 
 test_duration: 60000                       # hard ceiling per trial (sec); ends when the fleet drains
                                           # (round_count=1) or at this stall cap. null = inherit base test.duration

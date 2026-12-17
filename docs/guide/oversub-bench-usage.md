@@ -136,7 +136,7 @@ Precedence: **CLI flag > sweep-config > built-in default**. `--sweep-config` car
 `base_config`; `--config` is required only when no sweep-config sets `base_config`. Run
 `oversub-bench --help` for the full flag set (`--config`, `--provider`, `--sweep-config`,
 `--ratios`, `--running-concurrency`, `--modes`, `--repeats`, `--test-duration`, `--multiplier`,
-`--shards`, `--failure-tolerance`, `--cooldown-sec`, `--cleanup-between-trials`,
+`--pause-after-delay-sec`, `--shards`, `--failure-tolerance`, `--cooldown-sec`, `--cleanup-between-trials`,
 `--trial-timeout-sec`, `--output-root`, `--reuse`, `--stop-on-failure`, `--dry-run`,
 `--no-vm-monitor`, `--auto-compare`, `--bench-core-bin`).
 
@@ -170,7 +170,8 @@ keys are **rejected** (a typo like `repeat:` vs `repeats:` fails loudly).
 | `modes` | `exec_ephemeral,lifecycle` | replay modes to sweep (one curve each; default = exec_ephemeral pure-COW first, then lifecycle); a WARNING fires when the driver auto-applies the default |
 | `multiplier` | `2` | trajectories per shell of work M (exec_ephemeral + fixed only; the fleet runs M × slots trajectories from one shared queue — early finishers immediately claim the next queued trajectory — then self-stops; unset = 2 per shell; `--multiplier 0` disables M and keeps the base `benchmark_mode` — round-based only when that base is `round_robin`, e.g. `replay.yaml`/template) |
 | `repeats` | `1` | repeats per `(mode, ratio)` (medians across repeats) |
-| `test_duration` | base `test.duration` (3600 in the shipped profiles) | hard ceiling per trial (sec) |
+| `pause_after_delay_sec` | `0.0` | lifecycle-only conditional pause: `0` = normal (pause after every step); `>0` keeps the sandbox running for think delays below this value and pauses after waiting this long for longer delays (always pauses at trajectory exit) |
+| `test_duration` | base `test.duration` (shipped sweeps set 60000) | hard ceiling per trial (sec) |
 | `failure_tolerance` | `0.0` | max `failure_rate` for a trial to count valid |
 | `cooldown_sec` | `30` | settle time between trials |
 | `cleanup_between_trials` | `on` | pre-trial `bench-core --cleanup` teardown of leftovers |

@@ -155,6 +155,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "Default 2 (M=2 per sandbox); --multiplier 0 disables M and keeps the base "
         "benchmark_mode (round-based only when that base is round_robin).",
     )
+    p.add_argument(
+        "--pause-after-delay-sec",
+        type=float,
+        default=None,
+        help="lifecycle pause-skipping threshold in seconds (lifecycle only): "
+        "keep the sandbox running when the next scaled think delay is below this "
+        "value; for longer delays wait this long then pause; 0 (default) = "
+        "normal mode (pause after every step).",
+    )
     p.add_argument("--failure-tolerance", type=float, default=None, help="max failure_rate for valid (default 0.0)")
     p.add_argument(
         "--shards",
@@ -538,6 +547,7 @@ def _run_trial(
         trial_dir=str(trial_dir),
         prefix=prefix,
         multiplier=m,
+        pause_after_delay_sec=args.pause_after_delay_sec,
         # The EFFECTIVE scenario (driver flag > base YAML key > swe-bench), so
         # trial.yaml is self-describing even when the driver passed no flag;
         # None when the base pins trajectory_dir (scenario not consulted).
@@ -868,6 +878,7 @@ def main(argv: list[str] | None = None) -> int:
     args.repeats = repeats
     args.test_duration = test_duration
     args.multiplier = resolve("multiplier")
+    args.pause_after_delay_sec = float(resolve("pause_after_delay_sec"))
     args.shards = coerce_shards(resolve("shards"))
     args.failure_tolerance = float(resolve("failure_tolerance"))
     args.cooldown_sec = int(resolve("cooldown_sec"))
@@ -906,6 +917,7 @@ def main(argv: list[str] | None = None) -> int:
         "repeats": repeats,
         "test_duration": test_duration,
         "multiplier": args.multiplier,
+        "pause_after_delay_sec": args.pause_after_delay_sec,
         "shards": args.shards,
         "failure_tolerance": args.failure_tolerance,
         "cooldown_sec": args.cooldown_sec,

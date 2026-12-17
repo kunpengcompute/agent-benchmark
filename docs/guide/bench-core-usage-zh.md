@@ -390,6 +390,11 @@ exec_only 直接比**;调 `test.duration` 需比 exec_only 更大(k×N×round_co
 > `total_count: 384`,`create_batch.interval_sec: 0.2`(每 0.2s 拉起一个沙箱 = 5 个/秒),
 > lifecycle 与 exec_ephemeral 拉起节奏一致。旧键 `replay.launch_interval_sec` /
 > `create_batch.interval` 会带弃用告警映射。
+>
+> **lifecycle 条件 pause**通过 `replay.pause_after_delay_sec` 开关(默认 `0` = 正常模式,
+> 每步后立刻 pause)。设为正值(例如 `5`)时:下一步 think delay 小于阈值则保持沙箱运行、
+> 下一步跳过 resume;达到/超过阈值则先等阈值再 pause、剩余 delay 继续睡;轨迹结束一定 pause。
+> 可在 base 配置里设置,也可用 `oversub-bench --pause-after-delay-sec <秒>`。
 
 ### 8.2 lifecycle 内存超卖:ratio 配置法
 

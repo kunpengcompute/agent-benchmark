@@ -129,6 +129,12 @@ class ReplayConfig(WorkflowConfigBase):
     # exceed the slot count.
     replay_lifecycle_retries: int = 2
     replay_pause_duration_sec: float = 0.0
+    # Lifecycle pause-skipping threshold (seconds, scaled think time): 0 =
+    # normal mode (pause immediately after every step). >0 keeps the sandbox
+    # running when the next step's delay is below this value; for delays at or
+    # above it, wait this long before pausing and sleep only the remainder.
+    # Always pauses at trajectory exit.
+    replay_pause_after_delay_sec: float = 0.0
     # Runtime host retargeting. The repo's webArena traces canonically record
     # the site pair as http://127.0.0.1:{7770,8023}; set this to the host that
     # actually serves the sites and every action's placeholder host is replaced
@@ -190,6 +196,7 @@ class ReplayConfig(WorkflowConfigBase):
             replay_ready_probe=r.get("ready_probe", True),
             replay_lifecycle_retries=r.get("lifecycle_retries", 2),
             replay_pause_duration_sec=r.get("pause_duration_sec", 0.0),
+            replay_pause_after_delay_sec=r.get("pause_after_delay_sec", 0.0),
             replay_target_host=_normalize_target_host(
                 os.environ.get("REPLAY_TARGET_HOST") or r.get("target_host")
             ),
@@ -251,6 +258,16 @@ class ReplayConfig(WorkflowConfigBase):
             raise WorkflowConfigError(f"replay_lifecycle_retries must be >= 0, got {self.replay_lifecycle_retries}")
         if self.replay_pause_duration_sec < 0:
             raise WorkflowConfigError(f"replay_pause_duration_sec must be >= 0, got {self.replay_pause_duration_sec}")
+        if self.replay_pause_after_delay_sec < 0:
+            raise WorkflowConfigError(
+                f"replay_pause_after_delay_sec must be >= 0, got {self.replay_pause_after_delay_sec}"
+            )
+        if self.replay_pause_after_delay_sec > 0 and self.replay_mode != "lifecycle":
+            logger.warning(
+                "replay.pause_after_delay_sec=%s set but mode=%r -- consulted only in lifecycle; ignoring.",
+                self.replay_pause_after_delay_sec,
+                self.replay_mode,
+            )
         if self.replay_mode not in (None, "exec_only", "exec_ephemeral", "lifecycle"):
             raise WorkflowConfigError(
                 f"replay_mode must be None, 'exec_only', 'exec_ephemeral', or 'lifecycle', got {self.replay_mode!r}"

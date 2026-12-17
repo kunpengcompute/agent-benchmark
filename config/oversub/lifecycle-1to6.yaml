@@ -34,6 +34,7 @@ modes: [lifecycle]            # pause/resume only exist in lifecycle; exec_sec
                               # is a breakdown column within it. Add exec_only
                               # as a pure-CPU-oversub baseline if desired.
 repeats: 1                    # repeats per (mode, ratio)
+pause_after_delay_sec: 0      # 0 = normal pause every step; >0 skips pauses for short think delays
 
 test_duration: 60000         # hard ceiling per trial (sec); a trial ends when
                               # the k*N fleet drains (round_count=1) or at this

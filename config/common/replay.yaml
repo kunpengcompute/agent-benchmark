@@ -187,6 +187,10 @@ replay:
                                         # Enable to bound simultaneous in-flight API calls
                                         # against a slow backend or limited control-plane.
   pause_duration_sec: 0.0     # extra pause beyond recorded think-time
+  # Lifecycle pause skipping (0 = normal: pause after every step). Positive
+  # threshold keeps the sandbox running across think delays below it; longer
+  # delays wait the threshold before pausing; always pauses at trajectory end.
+  pause_after_delay_sec: 0.0
   ready_probe: true           # post-resume `true` probe (lifecycle only)
   lifecycle_retries: 2        # transient resume/pause retry attempts (0 = no retry)
   # Per-create launch pacing comes from create_batch.interval_sec, shared by
