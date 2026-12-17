@@ -353,16 +353,16 @@ aenv / aenv-go(lifecycle pause/resume / 临时模式)、cubesandbox 或 e2b/dock
 | mode | 沙箱生命周期 | 每 step 做什么 | 并发/超卖控制 | 何时用 |
 |------|------------|--------------|--------------|--------|
 | `exec_only` | 预创建后**长驻**,整轮不创不杀 | 仅 exec | 无 | 测纯轨迹回放(exec)开销基线;后端无 lifecycle/ephemeral 能力(e2b/docker/fake) |
-| `lifecycle` | 预创建后**长驻**,整轮不杀 | resume→exec→pause(step 粒度) | **全量**:k×N 沙箱全部同时 pause/resume(`running_concurrency = total_count`;只有显式设 `running_concurrency < total_count` 才限并发) | 测 pause/resume 快照开销 + 全并发 resume 负载;需 LifecycleCapable(aenv) |
+| `lifecycle` | 按槽位流式创建(`create_batch` 节流),创建后**长驻**,整轮不杀 | resume→exec→pause(step 粒度) | **全量**:k×N 沙箱全部同时 pause/resume(`running_concurrency = total_count`;只有显式设 `running_concurrency < total_count` 才限并发) | 测 pause/resume 快照开销 + 全并发 resume 负载;需 LifecycleCapable(aenv) |
 | `exec_ephemeral` | **临时**,每轮 create→exec→kill(轮间杀掉重建) | 仅 exec(无 pause/resume) | 无(k×N 全并发,无 admission) | 客户真实临时负载("拉起一次就杀,要用再拉起",B 的 no-lifecycle 模型);需 EphemeralCapable(aenv) |
 
 **exec_only vs exec_ephemeral 的区别不在"限流"**:
 
 - exec_only 沙箱**长驻**,整轮压测用同一批预创建的沙箱,只 exec,**不创不杀、不 pause/resume**。
 - exec_ephemeral 沙箱**临时**,每条轨迹单独 `create_one` → 跑完 → `kill_one`。
-- `create_batch.interval_sec` 在两种模式下都节流**创建启动**:经典预创建(`create_all`,lifecycle/exec_only)
-  与 exec_ephemeral 每轮 `create_one` 突发共用同一组 `create_batch` 参数;`create_batch.size` 限制
-  同时 in-flight 的创建数。所以"exec_ephemeral 多了个限流"只是表象,本质是沙箱生命周期不同
+- `create_batch.interval_sec` 在所有 replay 模式都节流**创建启动**:lifecycle 与
+  exec_ephemeral 的按槽位 `create_one`(创建完成即开始压测,不等全舰队就绪),以及 exec_only 的
+  预创建舰队(`create_all`)。所以"exec_ephemeral 多了个限流"只是表象,本质是沙箱生命周期不同
   (长驻复用 vs 临时建删)。
 
 **exec_ephemeral = B 的 no-lifecycle 临时模型**(客户真实负载):每轮 `create_one` → 裸 exec 每步
@@ -384,10 +384,12 @@ exec_only 直接比**;调 `test.duration` 需比 exec_only 更大(k×N×round_co
 
 > **创建分发配置统一到 `create_batch`**(所有模式共用):`interval_sec`(浮点秒)是全局相邻两次
 > create 启动的间隔(不追补;`0`/缺省 = 不限速),`size`(可选)限制同时 in-flight 的创建数
-> (缺省 = `total_count`)。`BaseSandboxManager.create_all`(lifecycle / exec_only)与 exec_ephemeral
-> 每条轨迹的 `create_one` 都读同一组键。swe-bench replay 配置默认 `total_count: 384`,
-> `create_batch.interval_sec: 0.2`(每 0.2s 拉起一个沙箱 = 5 个/秒),lifecycle 与 exec_ephemeral
-> 拉起节奏一致。旧键 `replay.launch_interval_sec` / `create_batch.interval` 会带弃用告警映射。
+> (缺省 = `total_count`)。lifecycle 与 exec_ephemeral 都通过按槽位 `create_one` 流式创建
+> (沙箱就绪即开始跑 workloads,边拉边压);exec_only(以及 lifecycle 的 `--create-only` /
+> `--warmup-only`)走 `BaseSandboxManager.create_all` 预创建,读取同一组键。swe-bench replay 配置默认
+> `total_count: 384`,`create_batch.interval_sec: 0.2`(每 0.2s 拉起一个沙箱 = 5 个/秒),
+> lifecycle 与 exec_ephemeral 拉起节奏一致。旧键 `replay.launch_interval_sec` /
+> `create_batch.interval` 会带弃用告警映射。
 
 ### 8.2 lifecycle 内存超卖:ratio 配置法
 

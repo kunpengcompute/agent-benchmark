@@ -41,7 +41,7 @@ sandbox:
   create_only: false
 create_batch:
   interval_sec: 0.2        # 0.2s per sandbox (5 creates/s, global), shared by
-                           # pre-create and exec_ephemeral create_one.
+                           # streaming lifecycle and exec_ephemeral create_one.
 replay:
   scenario: webarena
   target_host: null

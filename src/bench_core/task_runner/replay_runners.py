@@ -146,6 +146,9 @@ class ReplayTaskRunner(ReplayBaseRunner):
                 )
                 self.state.replay_metrics.record_orphan_skip()
                 return
+            if not self._ensure_slot_sandbox():
+                logger.warning(f"[Sandbox{self.state.index}] lifecycle sandbox unavailable; skipping")
+                return
             self._init_lifecycle()
             # Start cursor at the sandbox's within-template rank (k // T), not
             # its global index, so the +1 cycling has stride 1 within the group
@@ -283,6 +286,9 @@ class ReplayRoundRunner(ReplayBaseRunner):
             traj = my_pool[idx]
             logger.info(f"[Sandbox{self.state.index}] Replay round {self.round_id}: trajectory {traj.instance_id}")
             try:
+                if not self._ensure_slot_sandbox():
+                    logger.warning(f"[Sandbox{self.state.index}] lifecycle sandbox unavailable; skipping round")
+                    return
                 self._init_lifecycle()
                 self._replay_round_loop(traj)
             except ShutdownInterrupted:

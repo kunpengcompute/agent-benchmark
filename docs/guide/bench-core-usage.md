@@ -415,7 +415,7 @@ The modes differ by **sandbox lifecycle**, not by "whether a rate limiter is att
 | mode | sandbox lifecycle | per step | concurrency / oversubscription | when to use |
 |------|-------------------|----------|-------------------------------|-------------|
 | `exec_only` | pre-created, **long-lived**; no create/kill across the run | exec only | none | pure exec-replay cost baseline; backends without lifecycle/ephemeral capability (e2b/docker/fake) |
-| `lifecycle` | pre-created, **long-lived**; not killed across the run | resume → exec → pause (step granularity) | full-scale: `k×N` sandboxes all pause/resume **concurrently** (`running_concurrency = total_count`; a running-slot cap applies only when set below `total_count`) | pause/resume snapshot overhead + concurrent-resume load; needs `LifecycleCapable` (aenv) |
+| `lifecycle` | created per slot (streamed via `create_batch`), **long-lived** once created; not killed across the run | resume → exec → pause (step granularity) | full-scale: `k×N` sandboxes all pause/resume **concurrently** (`running_concurrency = total_count`; a running-slot cap applies only when set below `total_count`) | pause/resume snapshot overhead + concurrent-resume load; needs `LifecycleCapable` (aenv) |
 | `exec_ephemeral` | **ephemeral**; create_one → … → kill_one per trajectory | exec only (no pause/resume) | none (admission-free `k×N` concurrent; shared `create_batch.interval_sec` paces the per-round `create_one` burst, `create_batch.size` caps in-flight creates) | frequent create/kill overhead; needs `EphemeralCapable` (aenv); `replay.multiplier` M adds M trajectories per shell of work, claimed from one fleet-shared queue (early finishers refill immediately) |
 
 **exec_only vs exec_ephemeral** — the difference is *not* "a rate limiter":
@@ -424,10 +424,11 @@ The modes differ by **sandbox lifecycle**, not by "whether a rate limiter is att
   exec, **no create/kill, no pause/resume**.
 - exec_ephemeral sandboxes are **ephemeral**: each trajectory does `create_one` → run →
   `kill_one`; between rounds the sandbox is killed and recreated fresh.
-- `create_batch.interval_sec` paces **create starts** in both worlds: classic pre-create
-  (`create_all`, lifecycle / exec_only) and exec_ephemeral's per-trajectory `create_one`
-  burst. "exec_ephemeral adds a limiter" is just the surface symptom — the root difference
-  is sandbox lifecycle (long-lived reuse vs. ephemeral create/kill).
+- `create_batch.interval_sec` paces **create starts** in every replay mode: streaming
+  lifecycle / exec_ephemeral per-slot `create_one` (each sandbox starts its workload
+  immediately after creation — no wait for the full fleet) and the exec_only pre-create
+  fleet (`create_all`). "exec_ephemeral adds a limiter" is just the surface symptom — the
+  root difference is sandbox lifecycle (long-lived reuse vs. ephemeral create/kill).
 
 **lifecycle vs exec_ephemeral** — the lifecycle models differ:
 
@@ -444,8 +445,10 @@ The modes differ by **sandbox lifecycle**, not by "whether a rate limiter is att
 > **Create dispatch config is unified under `create_batch`** (shared by every mode):
 > `interval_sec` (float seconds) is the global spacing between consecutive create starts
 > (no catch-up; `0`/unset = unlimited), and `size` (optional) caps concurrent in-flight
-> creates (`unset` = `total_count`). `BaseSandboxManager.create_all` (lifecycle / exec_only)
-> and the exec_ephemeral per-trajectory `create_one` both read the same two keys.
+> creates (`unset` = `total_count`). Lifecycle and exec_ephemeral both stream creates
+> through their per-slot `create_one` (workload starts as each sandbox is ready);
+> exec_only (and lifecycle `--create-only` / `--warmup-only`) pre-creates via
+> `BaseSandboxManager.create_all` using the same keys.
 > swe-bench replay configs ship `total_count: 384` with `create_batch.interval_sec: 0.2`
 > (0.2 s per sandbox = 5 creates/s), so lifecycle and exec_ephemeral ramp identically.
 > Legacy `replay.launch_interval_sec` and `create_batch.interval` are mapped with a

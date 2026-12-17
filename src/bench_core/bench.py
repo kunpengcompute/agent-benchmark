@@ -465,20 +465,30 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
     stop_event = threading.Event()
 
     # 2. Create or detect sandboxes. exec_ephemeral skips create_all (each
-    # trajectory creates/kills its own sandbox in-runner); build N lightweight
-    # shells the workers fill per trajectory. detect mode is incompatible with
-    # it (no persistent pool to detect).
-    if rcfg is not None and rcfg.replay_mode == "exec_ephemeral":
-        if config.detect_existing:
+    # trajectory creates/kills its own sandbox in-runner); lifecycle streaming
+    # does the same for each slot's persistent sandbox (create_one -> immediate
+    # pause/resume workload), paced by the shared create_batch gate. build N
+    # lightweight shells the runners fill; create_only / warmup_only / detect
+    # keep the pre-created-fleet paths.
+    lazy_lifecycle = (
+        rcfg is not None
+        and rcfg.replay_mode == "lifecycle"
+        and not (config.detect_existing or config.create_only or config.warmup_only)
+        and isinstance(provider, EphemeralCapable)
+    )
+    if rcfg is not None and (rcfg.replay_mode == "exec_ephemeral" or lazy_lifecycle):
+        if config.detect_existing and rcfg.replay_mode == "exec_ephemeral":
             logger.info(f"\n[Phase 1] detect mode incompatible with {rcfg.replay_mode} mode; building shells.")
-        logger.info(f"\n[Phase 1] {rcfg.replay_mode} mode: {config.total_count} worker shells (no pre-create).")
+        logger.info(f"\n[Phase 1] {rcfg.replay_mode} mode: {config.total_count} worker shells (streaming create/run).")
+        templates = _replay_template_map(config) if config.workflow_type == "replay" else None
         instances = {
             i: SandboxInstance(
                 id=f"traj-shell-{i}",
                 index=i,
-                ready=True,  # the shell is "ready" to host trajectories
+                ready=True,  # the shell is "ready" to host trajectory work
                 is_alive=True,
                 creation_metrics=CreationMetrics(status=SandboxStatus.PENDING),
+                template=(templates or {}).get(i - 1),
             )
             for i in range(1, config.total_count + 1)
         }
@@ -621,13 +631,13 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
                 f"qps={admission_snapshot['qps']}, inflight_cap={admission_snapshot['inflight_cap']}"
             )
 
-    # G5: shared create gate (one per fleet; exec_ephemeral). The same
-    # create_batch config governs lifecycle pre-create in BaseSandboxManager:
-    # interval_sec paces create starts (no-catch-up), size caps creates in
-    # flight. None outside exec_ephemeral (there is no per-trajectory create).
+    # Shared create gate (one per fleet; exec_ephemeral + streaming
+    # lifecycle). The same create_batch config governs any pre-create path in
+    # BaseSandboxManager: interval_sec paces create starts (no-catch-up), size
+    # caps creates in flight.
     create_gate = (
         CreateGate(config.create_batch_interval_sec or 0.0, config.create_batch_size)
-        if (rcfg is not None and rcfg.replay_mode == "exec_ephemeral")
+        if (rcfg is not None and (rcfg.replay_mode == "exec_ephemeral" or lazy_lifecycle))
         else None
     )
 

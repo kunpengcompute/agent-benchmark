@@ -130,8 +130,7 @@ class EphemeralCapable(Protocol):
     Providers that don't implement it stay on exec_only/lifecycle (persistent
     pool); ``replay_mode: exec_ephemeral`` on a non-capable provider fails fast in
     ``run_benchmark``. ``metadata`` carries runner/trajectory labels for operator
-    visibility only -- it is NOT a create-idempotency key (see the Phase 1 spec,
-    G3 deferred).
+    visibility only -- it is NOT a create-idempotency key (idempotency is deferred).
     """
 
     def create_one(

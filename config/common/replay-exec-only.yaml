@@ -104,7 +104,7 @@ sandbox:
 
 create_batch:
   interval_sec: 0.2        # 0.2s per sandbox (5 creates/s, global), shared by
-                           # pre-create and exec_ephemeral create_one.
+                           # exec_only pre-create and exec_ephemeral create_one.
 
 # Replay configuration (host-agnostic; the sandbox runs the recorded commands).
 replay:

@@ -135,7 +135,7 @@ sandbox:
 
 create_batch:
   interval_sec: 0.2        # 0.2s per sandbox (5 creates/s, global), shared by
-                           # lifecycle pre-create and exec_ephemeral create_one.
+                           # lifecycle/exec_ephemeral create_one (streaming).
 
 # Replay configuration (host-agnostic; the sandbox runs the recorded commands).
 replay:
@@ -192,7 +192,7 @@ replay:
   ready_probe: true           # post-resume `true` probe (lifecycle only)
   lifecycle_retries: 2        # transient resume/pause retry attempts (0 = no retry)
   # Per-create launch pacing comes from create_batch.interval_sec, shared by
-  # lifecycle pre-create and exec_ephemeral create_one.
+  # streaming lifecycle and exec_ephemeral create_one.
 
 test:
   duration: 3600      # hard time ceiling: round_robin stops at duration OR when all

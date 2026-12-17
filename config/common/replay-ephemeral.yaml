@@ -14,7 +14,7 @@
 # Like exec_only there is no pause/resume and no admission gate (k*N sandboxes
 # run concurrently). Unlike exec_only, sandboxes are ephemeral: the shared create
 # launcher (create_batch.interval_sec) is active for the per-round create_one
-# burst -- the SAME create_batch config lifecycle pre-create reads -- and
+# burst -- the SAME create_batch config streaming lifecycle create_one reads -- and
 # tasks_per_sec includes per-round create+kill cost, so it is NOT comparable to
 # exec_only's long-lived tasks_per_sec.
 #
@@ -110,7 +110,7 @@ sandbox:
 
 create_batch:
   interval_sec: 0.2        # 0.2s per sandbox (5 creates/s, global), shared with
-                           # lifecycle pre-create. Applies to per-round create_one here.
+                           # lifecycle streaming create_one. Applies to per-round create_one here.
 
 # Replay configuration (host-agnostic; the sandbox runs the recorded commands).
 replay:

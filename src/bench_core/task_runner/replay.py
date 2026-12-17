@@ -30,7 +30,7 @@ from bench_core.payload.replay_payload import ReplayStep, Trajectory, load_pool,
 from bench_core.schemas import REPLAY_STEP_ORDER, ReplayMetrics
 from bench_core.transients import is_transient_sandbox_error
 from bench_core.workflow_registry import RunContext, TaskRunner, WorkflowSpec, register_workflow
-from env_provider import CommandResult, SandboxCreateUnconfirmed, SnapshotSizeCapable
+from env_provider import CommandResult, SandboxCreateUnconfirmed, SandboxStatus, SnapshotSizeCapable
 
 from .replay_config import ReplayConfig
 from .replay_formatter import ReplayReportFormatter
@@ -67,7 +67,7 @@ class ReplayBaseRunner(TaskRunner):
         self.scanner = ctx.scanner
         self.admission = ctx.admission
         self._prev_pause_end_monotonic: float | None = None
-        # G5: shared create gate (exec_ephemeral). One CreateGate instance is
+        # Shared create gate (exec_ephemeral). One CreateGate instance is
         # shared across the whole fleet by the spine so the next-launch deadline
         # and in-flight create cap are visible to every worker.
         self._create_gate = ctx.create_gate
@@ -339,7 +339,7 @@ class ReplayBaseRunner(TaskRunner):
                         "retries_in_slice": retries_in_slice,
                     }
                 )
-            # Track pause-end for the next step's ready_at (G2).
+            # Track pause-end for the next step's ready_at.
             self._prev_pause_end_monotonic = time.perf_counter()
             self.state.replay_metrics.append_retries_per_slice(retries_in_slice)
             return sr
@@ -358,7 +358,7 @@ class ReplayBaseRunner(TaskRunner):
                 self.admission.slots.release(lease)
 
     def _compute_ready_at(self, step: ReplayStep) -> float | None:
-        """G2: the monotonic timestamp this step becomes admissible.
+        """The monotonic timestamp this step becomes admissible.
 
         ``prev_pause_end_monotonic + step.delay_time_sec + replay_pause_duration_sec``.
         The first step in a worker has no preceding pause -> ``None`` (immediate
@@ -371,11 +371,11 @@ class ReplayBaseRunner(TaskRunner):
         extra = self.cfg.replay_pause_duration_sec or 0.0
         return prev + step.delay_time_sec * self.cfg.replay_delay_scale + extra
 
-    # --- lifecycle hooks (lifecycle: real call + G3 retry; exec_only / exec_ephemeral: no-op) ---
+    # --- lifecycle hooks (lifecycle: real call + transient-error retry; exec_only / exec_ephemeral: no-op) ---
     def _resume(self, *, trajectory_id: str = "") -> tuple[float, float, float]:
         """Resume the sandbox (restore from snapshot) before exec.
 
-        lifecycle: real call with G3 transient retry. Rate pacing is
+        lifecycle: real call with transient-error retry. Rate pacing is
         PRE-lease (done by ``_run_slice`` before the slot acquire), so this
         passes ``rate_wait=False`` -- only the inflight fuse is re-acquired per
         retry attempt (a transient retry never re-pays the 1/qps delay).
@@ -392,7 +392,7 @@ class ReplayBaseRunner(TaskRunner):
     def _pause(self, *, trajectory_id: str = "") -> tuple[float, float, float]:
         """Pause the sandbox (memory-snapshot) after exec.
 
-        lifecycle: real call with G3 transient retry. Rate pacing is
+        lifecycle: real call with transient-error retry. Rate pacing is
         IN-lease (the sandbox is RUNNING and holds memory until pause confirms,
         so the lease must stay held through the pause call), so this passes
         ``rate_wait=True`` -- the 1/qps delay is paid ONCE before the retry
@@ -467,7 +467,7 @@ class ReplayBaseRunner(TaskRunner):
     def _lifecycle_call_with_retry(
         self, operation: str, fn, *, rate_wait: bool = True, trajectory_id: str = ""
     ) -> tuple[float, float, float]:
-        """Run a lifecycle call with transient-error retry (G3) + retry events.
+        """Run a lifecycle call with transient-error retry + retry events.
 
         Returns ``(rate_pacing_wait_sec, inflight_wait_sec, api_sec)``. Rate
         pacing is done ONCE (when ``rate_wait``) before the retry loop, NOT per
@@ -591,6 +591,53 @@ class ReplayBaseRunner(TaskRunner):
             raise last_exc
         return 0.0, 0.0, 0.0  # pragma: no cover - unreachable
 
+    def _ensure_slot_sandbox(self) -> bool:
+        """Create this lifecycle slot's persistent sandbox on first use.
+
+        Streaming lifecycle: Phase 1 builds shells instead of pre-creating the
+        whole fleet, so each slot creates its sandbox through the shared
+        :class:`~env_provider._pace.CreateGate` (same ``create_batch`` pacing
+        as exec_ephemeral) and starts its pause/resume workload immediately.
+        Idempotent: once created, the shell's creation status is READY and
+        later rounds reuse the same long-lived sandbox.
+
+        Non-lifecycle modes (exec_only / exec_ephemeral) already have a
+        sandbox (or create one per trajectory) -- nothing to do here.
+        """
+        if self.cfg.replay_mode != "lifecycle":
+            return True
+        status = self.state.creation_metrics.status
+        if status != SandboxStatus.PENDING:
+            return bool(self.state.ready and self.state.is_alive)
+        if not self._wait_for_launch_turn():
+            return False
+        gate = self._create_gate
+        try:
+            if gate is not None:
+                gate.acquire()
+            try:
+                inst = self.provider.create_one(
+                    self.state.index,
+                    template=self.state.template,
+                    metadata={"slot": str(self.state.index)},
+                )
+            finally:
+                if gate is not None:
+                    gate.release()
+        except Exception as e:
+            self.state.creation_metrics.status = SandboxStatus.FAILED
+            self.state.creation_metrics.error = str(e)[:512]
+            self.state.ready = False
+            self.state.is_alive = False
+            logger.error(f"[Sandbox{self.state.index}] lifecycle sandbox create failed: {str(e)[:512]}")
+            return False
+        self.state.id = inst.id
+        self.state.template = inst.template
+        self.state.ready = inst.ready
+        self.state.is_alive = inst.is_alive
+        self.state.creation_metrics = inst.creation_metrics
+        return bool(inst.ready and inst.is_alive)
+
     def _init_lifecycle(self) -> None:
         """One-time transition into the paused state before the first slice.
 
@@ -664,7 +711,7 @@ class ReplayBaseRunner(TaskRunner):
         segment; the caller re-adds the pacing into interaction_total_sec
         (an in-slice wall wait interaction_total is documented to cover).
 
-        G1: in lifecycle mode the exec dispatch is QPS-gated under the
+        In lifecycle mode the exec dispatch is QPS-gated under the
         ``"command"`` bucket but with ``hold_inflight=False`` -- the QPS time-wait
         smooths the burst of command dispatches, but no inflight permit is held
         during the body. The reference's ``command_start_slot`` rate-limits only
@@ -763,9 +810,9 @@ class ReplayBaseRunner(TaskRunner):
         if gap > 0 and not self.stop_event.is_set():
             self.stop_event.wait(gap)
 
-    # --- exec_ephemeral (G8): per-trajectory create -> steps -> kill ---
+    # --- exec_ephemeral: per-trajectory create -> steps -> kill ---
     def _wait_for_launch_turn(self) -> bool:
-        """G5: no-catch-up pacing of trajectory starts.
+        """No-catch-up pacing of trajectory starts.
 
         ``next_launch_at = max(now, next_launch_at) + interval`` -- never let
         multiple workers start in the same instant to "catch up". The shared
@@ -797,7 +844,7 @@ class ReplayBaseRunner(TaskRunner):
         """
 
     def _run_trajectory(self, traj: Trajectory) -> None:
-        """Per-trajectory create_one -> (resume->exec->pause steps) -> kill_one (G8).
+        """Per-trajectory create_one -> (resume->exec->pause steps) -> kill_one.
 
         exec_ephemeral's per-trajectory cycle: ``create_one`` yields a FRESH
         sandbox, the trajectory's steps replay as slices under it, then
@@ -809,7 +856,7 @@ class ReplayBaseRunner(TaskRunner):
         """
         self._begin_pass()
         self.state.replay_metrics._mark_attempt()
-        self._prev_pause_end_monotonic = None  # fresh sandbox: no prior pause (G2)
+        self._prev_pause_end_monotonic = None  # fresh sandbox: no prior pause
         # kill_one flips is_alive=False at the end of the PREVIOUS trajectory
         # (correct: the per-trajectory sandbox is dead, and stats_collector /
         # check_alive rely on that). Re-establish slot liveness here so the
@@ -819,7 +866,7 @@ class ReplayBaseRunner(TaskRunner):
         self.state.is_alive = True
         if not self._wait_for_launch_turn():
             return
-        # G1: single create call, no retry. The gate's in-flight cap wraps the
+        # Single create call, no retry. The gate's in-flight cap wraps the
         # call but not the pacing wait above (never hold a permit while parked).
         t0 = time.perf_counter()
         gate = self._create_gate

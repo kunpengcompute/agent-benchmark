@@ -252,7 +252,7 @@ class CubesandboxManager(BaseSandboxManager):
         Records submit->create timing; the base runs the readiness probe after
         this returns success and maps the result onto ``creation_metrics``.
         ``metadata`` is forwarded to the SDK for operator visibility (labels
-        only, not an idempotency key -- spec G3 deferred). ``template`` overrides
+        only; create idempotency is deferred). ``template`` overrides
         the config default (exec_ephemeral-mode multi-template routing).
 
         v1 passes no ``envs``: CubeSandbox NUMA binding is host-level

@@ -521,7 +521,7 @@ class ReplayMetrics(TaskMetricsBase):
     def slot_contention_wait_secs(self) -> list[float]:
         """Per-step RunningSlotScheduler.acquire() queue waits, copy under lock (P2.6).
 
-        Phase 1 (G2): this is the total scheduler-imposed wait = natural_delay_sec
+        This is the total scheduler-imposed wait = natural_delay_sec
         + capacity_wait_sec (the ready_at pre-delay + the FIFO capacity wait).
         """
         with self._lock:
