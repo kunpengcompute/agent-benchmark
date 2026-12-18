@@ -318,7 +318,7 @@ class SandboxManager(BaseSandboxManager):
                         setattr(state, self._handle_attr, handle)
                         self._kill_one(state)
                         logger.warning(f"reaped timed-out create {ext_id} (attempt {attempt[:8]})")
-                    except Exception as e:  # noqa: BLE001 - retried next pass
+                    except Exception as e:  # noqa: BLE001 - unresolved; cleanup_all sweeps the pending token
                         logger.warning(f"reconcile kill failed for {ext_id}: {str(e)[:80]}")
                         return False
                 return True
