@@ -97,11 +97,20 @@ else
         function official(uri) {
             return uri ~ /^https?:\/\/([a-zA-Z0-9-]+\.)*(ubuntu\.com|debian\.org)\//
         }
+        function mapped(uri,    root) {
+            if (mirror=="") return uri
+            if (uri ~ /\/debian-security\/*$/ && mirror ~ /\/debian\/*$/) {
+                root=mirror
+                sub(/\/+$/, "", root)
+                return root "-security"
+            }
+            return mirror
+        }
         BEGIN { multi = ARGV[1] ~ /\.sources$/; if (multi) { RS=""; FS="\n" } }
         !multi && $1=="deb" {
             i=2
             if ($2 ~ /^\[/) { while (i<=NF && $i !~ /\]$/) i++; i++ }
-            if (i<=NF && official($i)) { if (mirror!="") $i=mirror; print }
+            if (i<=NF && official($i)) { if (mirror!="") $i=mapped($i); print }
         }
         multi {
             found=0
@@ -109,8 +118,11 @@ else
                 if ($i !~ /^URIs:/) continue
                 n=split($i, words, /[ \t]+/)
                 uris=""
-                for (j=2;j<=n;j++) if (official(words[j])) uris=uris " " words[j]
-                if (uris!="") { found=1; $i="URIs:" (mirror!="" ? " " mirror : uris) }
+                for (j=2;j<=n;j++) if (official(words[j])) {
+                    uri=mapped(words[j])
+                    if (!index(uris " ", " " uri " ")) uris=uris " " uri
+                }
+                if (uris!="") { found=1; $i="URIs:" uris }
                 while (i<NF && $(i+1) ~ /^[ \t]/) { i++; $i="" }
             }
             if (found) { for (i=1;i<=NF;i++) if ($i!="") print $i; print "" }

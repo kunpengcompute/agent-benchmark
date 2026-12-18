@@ -204,7 +204,16 @@ def main(argv: Sequence[str] | None = None, registry: Mapping[str, ProviderSpec]
 def _update_failures(path, cases, phases, failures):
     from template_builder.providers.common import save_json
 
-    previous = json.loads(path.read_text("utf8")) if path.exists() else {}
+    try:
+        previous = json.loads(path.read_text("utf8"))
+        if not isinstance(previous, dict):
+            raise ValueError("invalid failure history")
+        previous = {name: item for name, item in previous.items() if isinstance(item, dict)}
+    except FileNotFoundError:
+        previous = {}
+    except (OSError, ValueError) as exc:
+        logger.warning("Ignoring unreadable failure history %s (%s)", path, type(exc).__name__)
+        previous = {}
     for case in cases:
         if previous.get(case.template, {}).get("phase") in phases:
             previous.pop(case.template)
@@ -322,6 +331,8 @@ def _main(argv, registry):
     if args.dry_run:
         logger.info("network/credential preflight skipped")
     option_problems = []
+    if args.check_config and "phase" not in raw and hasattr(module, "check_config_phases"):
+        phases = module.check_config_phases(merged)
     if hasattr(module, "validate_phases"):
         option_problems = module.validate_phases(merged, () if terminal_name else phases)
     elif hasattr(module, "validate_options"):

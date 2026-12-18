@@ -246,7 +246,7 @@ def test_e2b_echoed_marker_mismatch(monkeypatch, tmp_path):
     marker = e2b._marker(CASE, ctx)
     endpoint = "http://example.internal"
     monkeypatch.setenv("E2B_API_URL", endpoint)
-    monkeypatch.setattr(e2b, "_api", lambda *_: dict(templateID="wrong", buildID="b", status="ready"))
+    monkeypatch.setattr(e2b, "_api", lambda *_: pytest.fail("corrupt marker must be rejected before HTTP"))
     e2b.save_json(
         marker,
         dict(

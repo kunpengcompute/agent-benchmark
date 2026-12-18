@@ -75,6 +75,10 @@ def validate_options(options):
     return validate_phases(options, DEFAULT_PHASES)
 
 
+def check_config_phases(options):
+    return [BUILD_PHASE] if options.get("image_source") == "remote" else list(DEFAULT_PHASES)
+
+
 def validate_phases(options, phases):
     nullable = ("log_dir", "apt_mirror")
     if options.get("image_source") == "remote" and set(phases) <= {"pull", "e2b"}:
@@ -89,6 +93,10 @@ def validate_phases(options, phases):
     if options.get("e2b_api_version", "sdk") not in ("sdk", "v2"):
         errors.append("invalid e2b_api_version")
     return errors
+
+
+def _endpoint():
+    return os.getenv("E2B_API_URL", "").rstrip("/")
 
 
 def config_problems():
@@ -114,7 +122,7 @@ def preflight(cases, ctx):
 def list_e2b_templates():
     if errors := config_problems():
         raise ValueError(", ".join(errors))
-    records = api_json(os.environ["E2B_API_URL"].rstrip("/") + "/templates", os.environ["E2B_API_KEY"])
+    records = api_json(_endpoint() + "/templates", os.environ["E2B_API_KEY"])
     if not isinstance(records, list):
         raise ValueError("expected E2B template list")
     return {name.split(":")[0]: item for item in records for name in (item.get("aliases") or item.get("names") or [])}
@@ -269,7 +277,7 @@ def _configs(cases, ctx):
 def _api(route, body=None):
     if problems := config_problems():
         raise ValueError(", ".join(problems))
-    return api_json(os.environ["E2B_API_URL"].rstrip("/") + route, os.environ["E2B_API_KEY"], body, timeout=120)
+    return api_json(_endpoint() + route, os.environ["E2B_API_KEY"], body, timeout=120)
 
 
 def _identity_checksum(name, tid, bid):
@@ -301,16 +309,17 @@ def _existing(cases, ctx):
             continue
         if not isinstance(marker, dict) or not all(marker.get(k) for k in ("template_id", "build_id", "cpu", "memory")):
             continue
-        if marker.get("endpoint") != os.environ.get("E2B_API_URL"):
+        endpoint = marker.get("endpoint")
+        if not isinstance(endpoint, str) or not endpoint or endpoint.rstrip("/") != _endpoint():
             continue
         tid = marker["template_id"]
         bid = marker["build_id"]
         try:
-            status = _build_status(tid, bid)
             if "identity_checksum" in marker and marker["identity_checksum"] != _identity_checksum(
                 case.template, tid, bid
             ):
                 raise ValueError("E2B marker identity mismatch, restore the marker or rebuild with --force")
+            status = _build_status(tid, bid)
         except ValueError as error:
             if isinstance(error, ApiError) and error.status in (401, 403):
                 raise
@@ -567,7 +576,7 @@ def build(case, ctx):
         dict(
             template_id=result.get("template_id", ""),
             identity_checksum=_identity_checksum(case.template, result.get("template_id", ""), build_id),
-            endpoint=os.getenv("E2B_API_URL"),
+            endpoint=_endpoint(),
             cpu=ctx.options["cpu"],
             memory=ctx.options["memory"],
             method=_method(ctx.options),

@@ -130,3 +130,37 @@ def test_disposable_mirror_lists(tmp_path, base_only):
             in result.stdout
         )
     assert legacy.read_text().startswith(original)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="exercise the Linux /bin/sh apt script")
+@pytest.mark.parametrize("suffix", ["", "/"])
+def test_debian_security_mirror_paths(tmp_path, suffix):
+    import subprocess
+
+    parts = tmp_path / "sources.list.d"
+    parts.mkdir()
+    (tmp_path / "sources.list").write_text(
+        "deb http://deb.debian.org/debian bullseye main\n"
+        "deb https://security.debian.org/debian-security/ bullseye-security main\n"
+    )
+    (parts / "debian.sources").write_text(
+        "Types: deb\nURIs: http://deb.debian.org/debian\nSuites: bookworm bookworm-updates\nComponents: main\n\n"
+        "Types: deb\nURIs: http://deb.debian.org/debian-security\nSuites: bookworm-security\nComponents: main\n"
+    )
+    probe = (
+        network.APT.split("set -- -o")[0]
+        .replace(". /etc/os-release", "ID=debian; VERSION_CODENAME=bookworm")
+        .replace("/etc/apt/", str(tmp_path) + "/")
+    )
+    mirror = "http://mirror.internal/path/debian"
+    result = subprocess.run(
+        ["/bin/sh", "-ec", probe + 'cat "$tmp/base.list" "$tmp/parts/debian.sources"'],
+        env={"APT_MIRROR": mirror + suffix},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert f"deb {mirror}{suffix} bullseye main" in result.stdout
+    assert f"deb {mirror}-security bullseye-security main" in result.stdout
+    assert f"URIs: {mirror}{suffix}\nSuites: bookworm bookworm-updates" in result.stdout
+    assert f"URIs: {mirror}-security\nSuites: bookworm-security" in result.stdout

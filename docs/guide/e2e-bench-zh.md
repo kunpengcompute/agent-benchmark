@@ -118,6 +118,7 @@ E2B 通过环境变量 `E2B_API_URL`、`E2B_API_KEY` 连接。用 `--check-confi
 - AgentENV 在包含 `aenv` 阶段时查询模板。就绪项跳过拉取、打标签和推送。单独选择镜像阶段仍会执行。使用 `--force` 可重做镜像阶段，已就绪的模板仍会复用。同名冲突仅检查选中的模板。
 - CubeSandbox 可不指定场景，用 `--check-config` 检查本机工具和配置。提交后立即保存任务 ID。超时或中断后使用相同配置重跑 `--phase cube`，核验摘要、规格和服务端状态后恢复映射。用新的 `--mapping-out` 可重建丢失的映射。仅在确认需要新建任务时使用 `--force`。单独执行该阶段允许使用已验证平台及摘要的远端镜像。
 - E2B 若直接使用原始远端镜像，可运行 `template-builder --scenario swe-bench --provider e2b --phase e2b --image-source remote`，无需推仓前缀。构建派生镜像或选择 tag、push 仍需配置仓库。v2 状态查询遇到 404 或 410 时仅将该模板标为缺失，鉴权失败会停止查询。服务异常或记录身份不符时该模板报错，避免重复提交。先恢复原始记录或服务，再重试。新记录的校验和用于发现误编辑，不提供防篡改保证。
+- `--image-source remote --check-config` 默认按直接构建检查。显式选择 `--phase flatten` 仍需推仓前缀。v2 读取旧记录时忽略服务地址末尾的斜杠，保留网关路径。若存在身份校验和，先在本地核对，再查询服务端。
 
 ### 受限网络下构建
 
@@ -134,6 +135,8 @@ AGENT_BENCHMARK_SKIP_GO_BUILD=1 python -m pip install --no-index --find-links /o
 分别配置客户端、Docker 守护进程和构建容器的网络。仅通过环境变量传入代理和 API 密钥。CubeSandbox 镜像构建和 E2B 本地 prebake 默认转发大小写代理变量，回环代理会启用主机网络，主机名从本机解析。使用 `--no-build-proxy` 禁止工具转发，或用 `--build-network none` 关闭构建步骤的网络。Docker 客户端自身的代理需另行检查。远端构建服务需要独立配置。
 
 使用 `--apt-mirror http://mirror.internal/ubuntu` 指向匹配发行版及架构的 HTTP(S) 源。默认使用临时源列表，仅选取 Ubuntu 或 Debian 官方传统源及对应的发行版 .sources 文件，跳过独立第三方源。使用 `--registry` 指定推送前缀，`--pull-registry` 指定后端可访问同一镜像的前缀，后者与 `--cube-registry` 互斥。 临时列表保留官方源中已启用的更新、安全套件和组件。镜像站需提供所有对应套件。仅有基础套件时显式添加 `--apt-base-only`，并确认基础镜像的库版本兼容。两端地址均可达时校验摘要一致性。若一端网络不可达，使用另一端已验证的摘要固定拉取引用。拒绝访问、镜像缺失和摘要冲突不能通过切换地址忽略。
+
+Debian 镜像站示例为 `--apt-mirror http://mirror.internal/debian`。传统源和 deb822 中的 `/debian-security` 会指向同级的 `http://mirror.internal/debian-security`。请确认内网镜像站同时提供这两个目录。
 
 ### 三种后端的预演
 

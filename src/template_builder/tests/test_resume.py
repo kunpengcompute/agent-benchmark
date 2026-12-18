@@ -384,3 +384,39 @@ def test_failure_history_tracks_selected_phases(tmp_path):
     assert json.loads(path.read_text()) == {"other": previous["other"]}
     cli._update_failures(path, [SimpleNamespace(template="other")], ["tag"], {})
     assert not path.exists()
+
+
+@pytest.mark.parametrize("saved_suffix,live_suffix", [("/", ""), ("", "/"), ("//", "/")])
+def test_e2b_legacy_endpoint_slashes(ctx, monkeypatch, saved_suffix, live_suffix):
+    ctx.options = dict(e2b.DEFAULTS, e2b_api_version="v2")
+    prefix = "https://example.invalid/api"
+    monkeypatch.setenv("E2B_API_URL", prefix + live_suffix)
+    assert e2b._endpoint() == prefix
+    e2b.save_json(
+        e2b._marker(CASE, ctx), dict(template_id="id", build_id="b", cpu=2, memory=4096, endpoint=prefix + saved_suffix)
+    )
+    monkeypatch.setattr(e2b, "_api", lambda *_: dict(status="ready"))
+    assert e2b._existing([CASE], ctx)[CASE.template]["buildStatus"] == "ready"
+    monkeypatch.setenv("E2B_API_URL", prefix + "/different")
+    assert not e2b._existing([CASE], ctx)
+
+
+@pytest.mark.parametrize("content", [b"", b"{", b"\xff", b"[]", b'{"demo":null}'])
+def test_bad_failure_history_does_not_break_success(tmp_path, content):
+    path = tmp_path / "failures.json"
+    path.write_bytes(content)
+    cli._update_failures(path, [CASE], ["push"], {})
+    assert not path.exists()
+    path.write_bytes(content)
+    cli._update_failures(path, [CASE], ["push"], {"demo": SimpleNamespace(phase="push", error="retry")})
+    assert json.loads(path.read_text()) == {"demo": {"phase": "push", "error": "retry"}}
+
+
+def test_check_remote_defaults_to_direct_build(monkeypatch):
+    monkeypatch.setenv("E2B_API_URL", "https://example.invalid/api/")
+    monkeypatch.setenv("E2B_API_KEY", "test")
+    monkeypatch.setattr(e2b.shutil, "which", lambda *_: None)
+    monkeypatch.setattr(e2b, "_api", lambda *_: [])
+    flags = ["--provider", "e2b", "--image-source", "remote", "--check-config", "--e2b-api-version", "v2"]
+    assert cli.main(flags) == 0
+    assert cli.main(flags + ["--phase", "flatten"]) == 1
