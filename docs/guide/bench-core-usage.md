@@ -321,7 +321,7 @@ its own `sandbox_ids_file` (`sandboxs.txt` / `sandboxs_ts.txt` / `sandboxs_go.tx
 
 Every run is stamped into its own subdirectory so outputs never overwrite a previous run:
 `<output_dir>/<filename_prefix>_<run_stamp>/` (run_stamp = `%Y%m%d-%H%M%S`). Defaults:
-`output_dir = "results/kernel"`, `filename_prefix = "bench"` (both set in the `report:`
+`output_dir = "results/engine"`, `filename_prefix = "bench"` (both set in the `report:`
 YAML section; `-o` overrides `output_dir`). Inside that subdir:
 
 | File | When |

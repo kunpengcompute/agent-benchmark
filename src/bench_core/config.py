@@ -96,7 +96,7 @@ class KernelConfig:
     stats_interval: int = 10
 
     # --- report ---
-    output_dir: str = "results/kernel"
+    output_dir: str = "results/engine"
     filename_prefix: str = "bench"
     report_format: str = "txt"
 
@@ -246,7 +246,7 @@ class KernelConfig:
             test_duration=test.get("duration", 600),
             stats_interval=test.get("stats_interval", 10),
             # --- report ---
-            output_dir=report.get("output_dir", "results/kernel"),
+            output_dir=report.get("output_dir", "results/engine"),
             filename_prefix=report.get("filename_prefix", "bench"),
             report_format=report.get("format", "txt"),
             # --- monitor ---
