@@ -31,7 +31,7 @@ artifacts/<scenario>/
 
 选择优先级：`--scenario <name>`（CLI）> `replay.scenario`（YAML）> 默认 `swe-bench`。
 
-YAML 里没写 `replay.trajectory_dir` 时，内核这样解析：
+YAML 里没写 `replay.trajectory_dir` 时，引擎这样解析：
 
 - `replay.trajectory_dir` → `artifacts/<scenario>/traces/replays`（或 `dataset.yaml` 指定的架构池）；
 - `replay.template_manifest` → `artifacts/<scenario>/traces/image-map.json`；

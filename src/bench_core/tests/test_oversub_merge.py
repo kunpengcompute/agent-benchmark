@@ -2,7 +2,7 @@
 
 Mechanism units (planning, per-shard config, merge algebra, group supervision)
 are pure/stdlib-only; the e2e test drives ``oversub.main`` with a stub
-bench-core (the established ``--bench-core-bin`` pattern) so no kernel, SDK,
+bench-core (the established ``--bench-core-bin`` pattern) so no engine, SDK,
 or host is needed."""
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ pfx = cfg["report"]["filename_prefix"]
 out = Path(cfg["report"]["output_dir"])
 out.mkdir(parents=True, exist_ok=True)
 (out / "argv.json").write_text(json.dumps(sys.argv[1:]))
-# Stand in for the kernel's stress bracket: publish this shard's marker for a
+# Stand in for the engine's stress bracket: publish this shard's marker for a
 # window that differs per shard, so a union bracket is distinguishable from
 # one shard's window. (The driver-owned collector watches exactly this.)
 lock = Path((cfg.get("monitor") or {}).get("stress_file", "/dev/shm/stub.lock"))
@@ -79,7 +79,7 @@ run_dir = out / f"{pfx}_{time.strftime('%Y%m%d-%H%M%S')}"
 (run_dir / "trajectories").mkdir(parents=True, exist_ok=True)
 total = cfg["sandbox"]["total_count"]
 m = (cfg.get("replay") or {}).get("multiplier") or 1
-# Real wall-clock epochs, like the kernel writes: the driver scopes artifact
+# Real wall-clock epochs, like the engine writes: the driver scopes artifact
 # selection to the current attempt by started_epoch (a stale-summary guard).
 finished = time.time()
 summary = {
@@ -201,7 +201,7 @@ def test_merge_run_summaries_counts_sum_rates_recompute_span_envelope(tmp_path):
     s0 = _shard_summary()
     # s1 starts late AND finishes last: envelope (1000..2085) = 1085 differs
     # from max-of-shard-walls (1080) -- the merged wall must be the envelope,
-    # matching the kernel's wall_sec == completed_epoch - started_epoch.
+    # matching the engine's wall_sec == completed_epoch - started_epoch.
     s1 = _shard_summary(
         started_epoch=1005.0,
         started_at="2026-10-30T10:00:05+08:00",
@@ -325,7 +325,7 @@ def test_merge_trajectory_indexes_groups_by_tid_and_offsets_sandbox_index():
     assert entry["file"] is None  # deep replay_result.json stays per-shard; no dead link
 
 
-def test_merge_trajectory_indexes_recomputes_entry_aggregates_with_kernel_rules():
+def test_merge_trajectory_indexes_recomputes_entry_aggregates_with_engine_rules():
     # shard 0: t0 succeeds (elapsed 10.0). shard 1: t0 fails at create.
     # The merged entry must describe the FULL run set, not shard 0's subset.
     ok = _catalog(0, run_over={"elapsed_sec": 10.0})
@@ -356,7 +356,7 @@ def test_merge_trajectory_indexes_recomputes_entry_aggregates_with_kernel_rules(
     assert e["elapsed_sec"] == 10.0  # success-only p50 (the failing run's None is excluded)
     assert e["create_error_type"] == "timeout"  # first-seen across ALL shards' runs
     assert e["n_steps_max"] == 2
-    # breakdown p50 over the success use-set only (kernel rule)
+    # breakdown p50 over the success use-set only (engine rule)
     assert e["time_breakdown_sec"] == {"exec": 1.0}
     assert [r["sandbox_index"] for r in e["runs"]] == [0, 4]  # sorted by (sandbox_index, round_id)
 
@@ -376,11 +376,11 @@ def test_merge_trajectory_indexes_all_failed_falls_back_to_all_runs():
     e = merged["trajectories"][0]
     assert e["all_failed"] is True and e["n_success"] == 0 and e["n_failed"] == 2
     assert e["success_rate"] == 0.0
-    assert e["elapsed_sec"] == 8.0  # all-runs fallback, kernel upper-median p50 (NOT the 6.0 mean)
+    assert e["elapsed_sec"] == 8.0  # all-runs fallback, engine upper-median p50 (NOT the 6.0 mean)
 
 
-def test_merge_trajectory_indexes_elapsed_p50_is_upper_median_like_kernel():
-    # kernel calc_percentiles p50 = sorted[n//2]: for 2 runs (10.0, 12.0) it is
+def test_merge_trajectory_indexes_elapsed_p50_is_upper_median_like_engine():
+    # engine calc_percentiles p50 = sorted[n//2]: for 2 runs (10.0, 12.0) it is
     # 12.0, not statistics.median's 11.0 -- k=2 is the common multiplier case.
     a = _catalog(0, run_over={"elapsed_sec": 10.0})
     b = _catalog(0, run_over={"elapsed_sec": 12.0})

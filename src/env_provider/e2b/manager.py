@@ -136,7 +136,7 @@ class SandboxManager(BaseSandboxManager):
     """E2B sandbox lifecycle: SDK seams over the shared lifecycle template.
 
     Shared stress params (total_count, create_batch_*, workflow_type) are read
-    from ``kernel_config``; backend knobs (template, create_timeout, numa_bind)
+    from ``engine_config``; backend knobs (template, create_timeout, numa_bind)
     from ``e2b_config``. Readiness is delegated to :class:`ReadyChecker` via the
     base (provider-transparent ``_ready_config`` -- no e2b readiness knobs).
     """
@@ -146,9 +146,9 @@ class SandboxManager(BaseSandboxManager):
     # Keep the original creation status for stats; don't overwrite with KILLED.
     _set_killed_on_cleanup = False
 
-    def __init__(self, kernel_config, e2b_config: Config, stop_event: Event,
+    def __init__(self, engine_config, e2b_config: Config, stop_event: Event,
                  *, sandbox_cls: type | None = None) -> None:
-        super().__init__(kernel_config, stop_event)
+        super().__init__(engine_config, stop_event)
         self.config = e2b_config
         # Client-swap seam (instance-scoped, NOT a module global): the class
         # backing create/list/connect. None -> the module-level e2b ``Sandbox``
@@ -171,7 +171,7 @@ class SandboxManager(BaseSandboxManager):
         return SandboxState(
             sandbox_id=index,
             batch_id=batch_id,
-            workflow_type=self.kernel_config.workflow_type,
+            workflow_type=self.engine_config.workflow_type,
         )
 
     def _create_single(

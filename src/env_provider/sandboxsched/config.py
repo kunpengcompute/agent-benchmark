@@ -87,7 +87,7 @@ class Config:
 
     # How long (seconds) the SDK waits for the sandbox's execd/egress endpoints
     # to publish after the create POST (and for connect/resume readiness). The
-    # SDK default is 30s -- fine for a single create, but the kernel brings up
+    # SDK default is 30s -- fine for a single create, but the engine brings up
     # a fleet concurrently and endpoint publication queues behind the rest of
     # the batch, so budget generously.
     ready_timeout: int = 300
@@ -107,7 +107,7 @@ class Config:
     envd_user: str = "root"
 
     # Whether to skip the SDK's built-in health check at create/connect. The
-    # kernel's own ReadyChecker (uname probe for replay/coding) is the source
+    # engine's own ReadyChecker (uname probe for replay/coding) is the source
     # of truth for readiness, so skip the SDK's ping-based check to avoid a
     # double wait. The SDK default is skip_health_check=False; we default True.
     skip_health_check: bool = True

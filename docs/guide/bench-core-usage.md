@@ -5,20 +5,20 @@
 > New here? The repo [README](../../README.md) has the one-command quick start (fake → docker →
 > aenv); this guide picks up from there.
 >
-> The host-agnostic stress-test kernel. It drives e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / fake
+> The host-agnostic stress-test engine. It drives e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / fake
 > backends through the `EnvironmentProvider` abstraction. It coexists with — and shares no code
 > with — the frozen legacy `e2b_bench/` and `docker_bench/`. Adding a backend means one new
-> `env_provider` submodule; the kernel and the contract stay untouched.
+> `env_provider` submodule; the engine and the contract stay untouched.
 
 ## Overview
 
-`bench_core` decouples the stress flow from the sandbox implementation: the kernel issues
+`bench_core` decouples the stress flow from the sandbox implementation: the engine issues
 every command through a single `exec()` primitive, and a sandbox backend (e2b / docker /
 aenv / aenv-go / sandboxsched / cubesandbox / future kata …) only has to run that command inside a sandbox and return the
 result. Swapping a backend is therefore just `--provider` — **the same stress profile runs the
 same load curve on any backend**.
 
-- `src/bench_core/` — the kernel: `run_benchmark` spine, stats / round-robin / task
+- `src/bench_core/` — the engine: `run_benchmark` spine, stats / round-robin / task
   runners, `KernelConfig`. It never statically imports a backend SDK.
 - `src/env_provider/` — the contract (`EnvironmentProvider` ABC + `SandboxInstance`) and
   the e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / fake provider impls (opt-in submodules; the contract
@@ -35,7 +35,7 @@ same load curve on any backend**.
 python3 -m venv venv && source venv/bin/activate
 pip install -e .
 
-# 1) kernel smoke — no backend SDK, a few seconds
+# 1) engine smoke — no backend SDK, a few seconds
 bench-core --provider fake --config config/common/browser.yaml --create-only -n 1
 
 # 2) a real backend: keep the fleet tiny for a first run (AgentENV is the main path)
@@ -92,7 +92,7 @@ pip install -e .
 ```
 
 `pip install -e .` pulls the core deps declared in `pyproject.toml` (`e2b`, `psutil`, `paramiko`,
-`flask`, `PyYAML`, `pandas`, `openpyxl`, …) — `requirements.txt` is not needed for the kernel.
+`flask`, `PyYAML`, `pandas`, `openpyxl`, …) — `requirements.txt` is not needed for the engine.
 `e2b` is a **core** dependency (both `--provider e2b` and `--provider aenv` ride it), pinned to
 `2.46.0` on purpose: the AENV server speaks the E2B-compatible API of 2.46.x, and 2.47+ changed the
 `Sandbox.create` request shape (AENV answers `405`, every create fails, `total=0`). Never float it
@@ -121,7 +121,7 @@ A missing binary is a **hard error, no e2b fallback** — the point of aenv-go i
 against the e2b SDK.
 
 > Verify in one command (no SDK): `bench-core --provider fake --config config/common/browser.yaml --create-only -n 1`
-> — if it runs, the kernel + CLI + config parse are all ready.
+> — if it runs, the engine + CLI + config parse are all ready.
 
 ---
 
@@ -209,8 +209,8 @@ a backend knob** — driven by `src/env_provider/_ready.py` (`ReadyChecker`), wi
 - replay → reuses the coding probe
 
 Constants `READY_MAX_WAIT = 300`, `READY_INTERVAL = 5`. **No `port_check` / timing knobs
-appear in any `config/common/*.yaml`** — they are kernel constants. (The legacy
-`config/docker/docker_bench.yaml` still ships a `port_check:` block, but the kernel's
+appear in any `config/common/*.yaml`** — they are engine constants. (The legacy
+`config/docker/docker_bench.yaml` still ships a `port_check:` block, but the engine's
 docker `Config.from_raw` never reads it.)
 
 ---
@@ -250,7 +250,7 @@ Validate tier-by-tier — create → reuse+warmup → short benchmark → cleanu
 locates the phase immediately. `--create-only` and `--detect` both leave sandboxes running,
 so finish with `--cleanup`.
 
-### Tier 0 — fake (zero deps, validates the kernel)
+### Tier 0 — fake (zero deps, validates the engine)
 
 No SDK, no daemon, seconds. Validates the full `run_benchmark` spine + report generation:
 
@@ -661,7 +661,7 @@ it is the dominant non-productive term at 1:1, so `interaction_total` ≫ `slice
 The full guide for sweeping a set of ratios (`oversub-bench`) and comparing the resulting sweeps
 (`oversub-compare`) lives in the standalone doc
 [oversub-bench-usage.md](oversub-bench-usage.md)([zh](oversub-bench-usage-zh.md)) — invocation,
-sweep-config keys, process sharding, the `run_summary.json` (kernel → driver contract), validity,
+sweep-config keys, process sharding, the `run_summary.json` (engine → driver contract), validity,
 outputs (incl. the `trajectory-detail.csv` columns), trial order / reuse / interruption,
 cross-architecture comparison, and troubleshooting. Sweep configs live in `config/oversub/*.yaml`
 (`template.yaml` is the annotated template).

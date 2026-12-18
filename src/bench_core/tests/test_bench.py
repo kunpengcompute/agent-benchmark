@@ -210,7 +210,7 @@ def test_load_config_applies_scenario_replay_defaults(tmp_path):
 
 
 def test_load_config_scenario_replay_defaults_do_not_leak(tmp_path):
-    """A scenario whose dataset.yaml has no replay: block keeps kernel defaults."""
+    """A scenario whose dataset.yaml has no replay: block keeps engine defaults."""
     from bench_core.bench import load_config
 
     yml = tmp_path / "replay.yaml"

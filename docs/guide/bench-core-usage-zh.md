@@ -3,17 +3,17 @@
 > 第一次用先看仓库 [README](../../README.md) 的「快速开始」(fake → docker → aenv 三档);
 > 本文覆盖其后的一切细节。
 >
-> 主机无关的压测内核,通过 `EnvironmentProvider` 抽象驱动 e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / fake。
+> 主机无关的基准引擎(benchmark engine),通过 `EnvironmentProvider` 抽象驱动 e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / fake。
 > 与冻结的 legacy `e2b_bench/`、`docker_bench/` 并存,互不影响(共享零代码)。
-> 加一个后端 = 新增一个 `env_provider` 子模块,内核和契约都不用动。
+> 加一个后端 = 新增一个 `env_provider` 子模块,引擎和契约都不用动。
 
 ## 概述
 
-`bench_core` 把压测流程从沙箱实现里解耦:内核只通过一个 `exec()` 原语下发命令,
+`bench_core` 把压测流程从沙箱实现里解耦:引擎只通过一个 `exec()` 原语下发命令,
 沙箱后端(e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / 未来的 kata)只负责把命令送进沙箱并返回结果。
 因此切换后端只需 `--provider`,**同一份压测配置在任一后端上跑同一套压力曲线**。
 
-- `src/bench_core/` — 内核:`run_benchmark` 脊柱、stats/round_robin/task_runner、KernelConfig
+- `src/bench_core/` — 引擎:`run_benchmark` 脊柱、stats/round_robin/task_runner、KernelConfig
 - `src/env_provider/` — 契约(`EnvironmentProvider` ABC + `SandboxInstance`)+ e2b/docker/aenv/aenv-go/sandboxsched/cubesandbox/fake 实现
 - `config/common/` — 后端无关的工作流配置(每个文件带它涉及的后端块:browser/coding/document 是
   `e2b:` + `docker:`;replay 另外还有 `aenv:` / `aenv_go:` / `sandboxsched:` / `cubesandbox:`),`--provider` 决定读哪块
@@ -26,7 +26,7 @@
 python3 -m venv venv && source venv/bin/activate
 pip install -e .
 
-# 1)内核冒烟 —— 不需要任何后端 SDK,几秒钟
+# 1)引擎冒烟 —— 不需要任何后端 SDK,几秒钟
 bench-core --provider fake --config config/common/browser.yaml --create-only -n 1
 
 # 2)真实后端:第一次跑把集群压小(主路径是 AgentENV)
@@ -78,7 +78,7 @@ pip install -e .
 ```
 
 `pip install -e .` 会按 `pyproject.toml` 拉取核心依赖(`e2b`、`psutil`、`paramiko`、
-`flask`、`PyYAML`、`pandas`、`openpyxl` 等),内核不需要 `requirements.txt`。
+`flask`、`PyYAML`、`pandas`、`openpyxl` 等),引擎不需要 `requirements.txt`。
 `e2b` 是**核心**依赖(`--provider e2b` 和 `--provider aenv` 都靠它),**故意 pin 在 `2.46.0`**:
 AENV 服务端对齐的是 2.46.x 的 E2B-compatible API,而 2.47+ 改了 `Sandbox.create` 的请求形状
 (AENV 回 `405`,所有沙箱创建失败、`total=0`)。不要把版本浮动越过这个 pin,e2b 云端不受影响。
@@ -105,7 +105,7 @@ worker 路径可用 `AGENT_BENCHMARK_GO_BIN` 覆盖,或写在 `aenv_go:` 块的 
 该 provider **硬报错不回落 e2b**——aenv-go 的定位就是和 e2b SDK 做客户端对比。
 
 > 验证安装:`bench-core --provider fake --config config/common/browser.yaml --create-only -n 1`
-> 能跑通即内核 + CLI + 配置解析全部就绪(fake 不需要任何 SDK)。
+> 能跑通即引擎 + CLI + 配置解析全部就绪(fake 不需要任何 SDK)。
 
 ---
 
@@ -140,7 +140,7 @@ test:         { duration: 160, benchmark_mode: "round_robin", ... }
 report:       { output_dir: "results/browser", filename_prefix: "browser_bench" }
 ```
 
-内核只读共享段(`KernelConfig.from_raw` 是唯一读者);后端块由各自 `Config.from_raw` 读。
+引擎只读共享段(`KernelConfig.from_raw` 是唯一读者);后端块由各自 `Config.from_raw` 读。
 `--provider` 决定走哪个后端块,**同一份压力曲线跑在任一后端**。
 
 ### 2.2 工作流配置清单
@@ -163,7 +163,7 @@ MicroBench 三族(coding / document / browser)的链路与配置差异见
 
 ### 2.3 coding 配置为何这么薄
 
-三个 coding 配置都**省略了 `source_files`**——内核 `KernelConfig.__post_init__` 会按
+三个 coding 配置都**省略了 `source_files`**——引擎 `KernelConfig.__post_init__` 会按
 `language` 自动填入 canonical 替换对(各 6 对,取自真实 swe_bench_multilingual 实例):
 ts→vuejs/core、go→gohugoio/hugo、python→django/django。内容集中在
 `src/bench_core/coding_payload.py`,配置只声明 `language` + `verify_cmd` + `verify_repeat`。
@@ -171,7 +171,7 @@ ts→vuejs/core、go→gohugoio/hugo、python→django/django。内容集中在
 ### 2.4 凭据:占位符自动回退
 
 YAML 里 `your_e2b_access_token_here` / `your_e2b_api_key_here` 是占位符。
-内核会把它视为"未设置",自动回退读 `~/.e2b/config.json`(E2B CLI 配置),
+引擎会把它视为"未设置",自动回退读 `~/.e2b/config.json`(E2B CLI 配置),
 所以**直接复制模板即可,不必在 YAML 里填密钥**。也可用 `E2B_CONFIG` 环境变量指向别的路径。
 
 ### 2.5 就绪检查是 provider 透明的
@@ -182,7 +182,7 @@ YAML 里 `your_e2b_access_token_here` / `your_e2b_api_key_here` 是占位符。
 - document → `document-bench-validate` 退出 0
 
 由 `src/env_provider/_ready.py` 的 `ReadyChecker` 统一调度,所有 manager(e2b/docker/aenv/cubesandbox)走同一逻辑,
-**配置里不声明端口/时序**——这些都是内核常量。所以 docker 配置块只有 image/资源,没有 port_check。
+**配置里不声明端口/时序**——这些都是引擎常量。所以 docker 配置块只有 image/资源,没有 port_check。
 
 ---
 
@@ -220,7 +220,7 @@ bench-core --config <yaml> --provider {fake,e2b,docker,aenv,aenv-go,sandboxsched
 按"创建 → 复用预热 → 短压测 → 清理"逐级验证,出问题能立刻定位是哪一阶段。
 `--create-only` 和 `--detect` 都把沙箱留着不杀,所以最后用 `--cleanup` 收尾。
 
-### Tier 0 — fake(零依赖,验证内核)
+### Tier 0 — fake(零依赖,验证引擎)
 
 无 SDK、无 daemon,秒级。验证 `run_benchmark` 全流程 + report 生成:
 
@@ -579,6 +579,6 @@ bench-core --provider aenv --config config/common/replay.yaml -n 768
 
 扫一组比例(`oversub-bench`)并对比扫描结果(`oversub-compare`)的完整指南见独立文档
 [oversub-bench-usage-zh.md](oversub-bench-usage-zh.md)([EN](oversub-bench-usage.md))——调用方式、
-sweep-config 键、进程分片、`run_summary.json`(kernel → driver 契约)、有效性、输出(含
+sweep-config 键、进程分片、`run_summary.json`(引擎 → driver 契约)、有效性、输出(含
 `trajectory-detail.csv` 列)、trial 顺序/reuse/中断、跨架构对比与排错。扫描配置在
 `config/oversub/*.yaml`(`template.yaml` 是带注释模板)。

@@ -1,6 +1,6 @@
 """Per-trajectory ``replay_result.json`` export + ``trajectories/index.json`` catalog.
 
-Two-tier (see :mod:`bench_core.observability.trajectory_summary`): the kernel
+Two-tier (see :mod:`bench_core.observability.trajectory_summary`): the engine
 emits RAW per-run records (one per ``(trajectory_id, sandbox_index, round_id)``);
 this module rolls them into a per-trajectory aggregate + a per-run drill-down.
 
@@ -86,7 +86,7 @@ _BREAKDOWN_SHORT = {
 }
 
 # Legacy-compat aliases for the old agent-benchmark CSV parser. Each alias
-# resolves EXACTLY to a kernel-measured fact (never an improvised value under
+# resolves EXACTLY to a engine-measured fact (never an improvised value under
 # a borrowed name): post_command_pause == pause_sec (the pause after each
 # command); command_wait == exec_sec (the pure command body wall, now that
 # the command-bucket QPS pacing is measured as its own segment);

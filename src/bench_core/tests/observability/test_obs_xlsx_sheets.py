@@ -840,7 +840,7 @@ def test_paused_gaps_gate_follows_replay_mode():
     snapshot. The series cannot carry that distinction (exec_ephemeral's no-op
     pause still burns ~1us, so its timestamp pairs are non-zero-width), so the
     renderer must read it off the run's replay mode -- the same signal the
-    kernel already resolved before dispatch."""
+    engine already resolved before dispatch."""
     for mode, expected in (
         ("lifecycle", True),
         ("exec_only", False),

@@ -193,17 +193,17 @@ class WorkflowConfigBase(ABC):
 
         Owns typed parsing + post-parse defaulting/normalization (e.g. filling a list
         from a language default, force-disabling a knob in a given mode). Does NOT
-        mutate ``kernel_config`` -- cross-section checks belong to ``validate``.
+        mutate ``engine_config`` -- cross-section checks belong to ``validate``.
         """
         ...
 
     @abstractmethod
-    def validate(self, kernel_config: KernelConfig) -> None:
+    def validate(self, engine_config: KernelConfig) -> None:
         """Raise ``WorkflowConfigError`` on an invalid config.
 
-        ``kernel_config`` is always passed (``KernelConfig.from_raw`` calls
+        ``engine_config`` is always passed (``KernelConfig.from_raw`` calls
         ``view.validate(config)`` once the dataclass is built): cross-section checks
-        (e.g. a per-workflow cap against ``kernel_config.total_count``) read it;
+        (e.g. a per-workflow cap against ``engine_config.total_count``) read it;
         self-contained checks ignore it. Required param -- no per-impl signature drift.
         """
         ...

@@ -175,7 +175,7 @@ def test_dry_run_writes_trial_yamls_and_empty_outputs(tmp_path):
 
 
 def test_run_with_stub_aggregates_trials(tmp_path):
-    """End-to-end driver run using a stub bench-core (no real kernel/SDK)."""
+    """End-to-end driver run using a stub bench-core (no real engine/SDK)."""
     stub = tmp_path / "stub_bench_core.py"
     _write_stub_bench_core(stub, "rb")
 
@@ -298,7 +298,7 @@ def test_shipped_example_sweep_config_loads():
 
 def test_main_default_trial_timeout_is_nonzero(tmp_path):
     """The built-in trial_timeout_sec default is nonzero: a safety net so a
-    hung kernel subprocess cannot block the sweep indefinitely. A 1:1/384-
+    hung engine subprocess cannot block the sweep indefinitely. A 1:1/384-
     sandbox run hung for ~24h because the shipped config set 0 (= off) and
     _run_subprocess did proc.wait(timeout=None). 0 stays a valid explicit
     opt-out; the default just is no longer 0."""
@@ -321,7 +321,7 @@ def test_main_default_trial_timeout_is_nonzero(tmp_path):
 
 def test_shipped_lifecycle_sweep_does_not_disable_trial_timeout():
     """The shipped lifecycle sweep must not force trial_timeout_sec: 0 (a
-    hung kernel would block the sweep forever). Omitting it inherits the
+    hung engine would block the sweep forever). Omitting it inherits the
     nonzero built-in default."""
     repo = Path(__file__).resolve().parents[3]
     cfg = load_sweep_config(repo / "config" / "oversub" / "lifecycle-1to6.yaml")

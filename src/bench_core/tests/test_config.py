@@ -47,7 +47,7 @@ def test_create_batch_validation_rejects_bad_values():
 
 # --- KernelConfig.from_raw: the shared loader (unified YAML schema) ---
 # Mirrors the nested->flat mapping the e2b/docker Configs used to each carry.
-# This is what load_config calls, so the kernel actually reads create_batch /
+# This is what load_config calls, so the engine actually reads create_batch /
 # test / browser / sandbox sections instead of running on defaults.
 
 
@@ -146,7 +146,7 @@ def test_from_raw_workflow_type_legacy_top_level():
 
 
 def test_from_raw_ignores_backend_block():
-    # Backend sections (e2b: / docker:) are passed through untouched; the kernel
+    # Backend sections (e2b: / docker:) are passed through untouched; the engine
     # never reads them, so from_raw must not choke on or copy them.
     raw = _unified_raw(e2b={"template": "t", "numa_bind": 2}, docker={"image": "img"})
 

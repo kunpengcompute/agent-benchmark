@@ -44,11 +44,11 @@ cooldown_sec: 30             # settle time between trials
 cleanup_between_trials: on   # pre-trial teardown of leftovers so they don't
                               # corrupt the ratio
 # trial_timeout_sec: 0         # omit -> inherits the 6h built-in default
-                                # (defense-in-depth backstop so a hung kernel
+                                # (defense-in-depth backstop so a hung engine
                                 # subprocess cannot block the sweep). 0 = off.
 # output_root: null           # null = results/oversub/oversub-N{N}-{timestamp}/
 
 reuse: false                  # skip completed-valid trials (restart safety)
 stop_on_failure: false       # halt on first invalid trial
 no_vm_monitor: false         # pass --no-vm-monitor through to bench-core
-bench_core_bin: [bench-core] # kernel subprocess command (tests point at a stub)
+bench_core_bin: [bench-core] # engine subprocess command (tests point at a stub)

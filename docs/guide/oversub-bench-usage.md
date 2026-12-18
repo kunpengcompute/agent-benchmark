@@ -3,7 +3,7 @@
 > New here? Start with the repo [README](../../README.md) quick start, then §1.1 below — five
 > edits in two YAML files, one command.
 
-`oversub-bench` drives the replay kernel across a set of memory/CPU oversubscription ratios and
+`oversub-bench` drives the replay engine across a set of memory/CPU oversubscription ratios and
 produces per-trial + per-ratio degradation curves; `oversub-compare` compares **already-produced**
 sweep results. The base replay workflow (modes, ratio configuration, reading results) lives in
 [bench-core-usage.md](bench-core-usage.md) §8.1–8.4.
@@ -12,14 +12,14 @@ sweep results. The base replay workflow (modes, ratio configuration, reading res
 
 The driver (`src/bench_core/oversub_run.py` — CLI + trial loop, `oversub_shards.py` — process
 sharding, `oversub_merge.py` — shard merging, `oversub.py` — config/validity/summary maths) sweeps
-the replay kernel across oversubscription ratios: `total_count = k×N` scales per trial; `running_concurrency` = `k×N` for lifecycle (full-scale
+the replay engine across oversubscription ratios: `total_count = k×N` scales per trial; `running_concurrency` = `k×N` for lifecycle (full-scale
 pause/resume fleet) and stays `N` for exec modes.
 One `bench-core` invocation per trial (one per shard when process-sharded); the driver reads each
 trial's machine-readable `run_summary.json` and aggregates per-trial + per-ratio degradation curves.
 
-**Layering: kernel emits raw facts, driver computes valid.** The driver imports no kernel data-path
+**Layering: engine emits raw facts, driver computes valid.** The driver imports no engine data-path
 internals (lifecycle / admission / stats / observability) — only the CLI, the YAML schema, the
-`run_summary.json` schema, and the shared `setup_logging` helper. The kernel does not know it is
+`run_summary.json` schema, and the shared `setup_logging` helper. The engine does not know it is
 "ratio k of a sweep"; it emits what happened, the driver decides whether a trial ran to completion.
 
 ## 1. Quick start
@@ -102,7 +102,7 @@ baseline that `total_count = k×N` derives from; there is no admission gate).
 oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.yaml
 ```
 
-Run `--dry-run` once first: it prints every generated `trial.yaml` and kernel command without
+Run `--dry-run` once first: it prints every generated `trial.yaml` and engine command without
 starting anything, which catches a wrong path or a leftover placeholder in seconds rather than
 hours in. Progress and artifacts land under `<output_root>/`; the curve you read at the end is
 `ratio-summary.csv` (§6) — `stress_throughput_gain_vs_1_1_pct` against
@@ -175,17 +175,17 @@ keys are **rejected** (a typo like `repeat:` vs `repeats:` fails loudly).
 | `failure_tolerance` | `0.0` | max `failure_rate` for a trial to count valid |
 | `cooldown_sec` | `30` | settle time between trials |
 | `cleanup_between_trials` | `on` | pre-trial `bench-core --cleanup` teardown of leftovers |
-| `trial_timeout_sec` | `21600` (6h) | outer wall-clock defense-in-depth backstop (a hung kernel cannot block the sweep); `0` = off |
-| `shards` | `auto` | kernel subprocesses per trial; `auto` = P=ratio (~N slots each, the load already proven at 1:1). Only admission-free modes (`exec_ephemeral` / `exec_only`) — `lifecycle` downgrades to 1 with a WARNING. See §3 |
+| `trial_timeout_sec` | `21600` (6h) | outer wall-clock defense-in-depth backstop (a hung engine cannot block the sweep); `0` = off |
+| `shards` | `auto` | engine subprocesses per trial; `auto` = P=ratio (~N slots each, the load already proven at 1:1). Only admission-free modes (`exec_ephemeral` / `exec_only`) — `lifecycle` downgrades to 1 with a WARNING. See §3 |
 | `output_root` | `results/oversub/oversub-N{N}-{ts}/` | sweep output dir |
 | `reuse` | `false` | skip a `(mode, ratio, repeat)` already valid (restart safety) |
 | `stop_on_failure` | `false` | halt on first invalid trial |
 | `no_vm_monitor` | `false` | pass `--no-vm-monitor` through to bench-core |
-| `bench_core_bin` | `[bench-core]` | kernel subprocess command (tests point at a stub) |
+| `bench_core_bin` | `[bench-core]` | engine subprocess command (tests point at a stub) |
 | `auto_compare` | `true` | post-sweep, auto-run a single-series `oversub-compare` into `<output_root>/comparison/` (per-stat degradation + same-trajectory cross-ratio table); `--no-auto-compare` disables |
 
 > **`sandboxsched` does not support the `lifecycle` mode yet.** The provider vetoes an explicit
-> `replay.mode=lifecycle` at kernel startup (pause/resume is not validated against a live
+> `replay.mode=lifecycle` at engine startup (pause/resume is not validated against a live
 > OpenSandbox server), so lifecycle trials with `--provider sandboxsched` fail fast — sweep it
 > with `--modes exec_only,exec_ephemeral`.
 
@@ -210,7 +210,7 @@ one-pass; `0` = sustained-until-duration). The ratio math itself (baseline VM co
 
 ## 3. Process sharding (`shards`)
 
-At high ratios the single-process client tops out before the host: the thread-per-sandbox kernel's
+At high ratios the single-process client tops out before the host: the thread-per-sandbox engine's
 dispatch is capped by one GIL (~50–55 steps/s at N=384, so past ratio 7 more load only grows client
 queueing, not host load — r9/r10 data is client-bound). `shards` splits a trial's k×N slots into P
 `bench-core` subprocesses (`auto` = P=k, ~N slots each — pinning every process at the already-proven
@@ -230,20 +230,20 @@ the driver only composes it:
   **`trial_dir/vm_monitor/`** (peer of `merged/` and `shard-*/`) — host data does not change with
   the shard count, and a crashed or slow shard can no longer take the host report down. Shard 0 keeps
   the **control-plane fleet gauge** (`monitor.api_state: true` → `raw_data/api_state_raw.csv`): shards
-  are kernel processes holding provider handles, while the driver only shells out and has no handle to
+  are engine processes holding provider handles, while the driver only shells out and has no handle to
   poll the API, so shard 0 samples the gauge in its own collection window; the other shards force it
   off to avoid P duplicate control-plane polls.
-- Each shard is a complete independent kernel run: `trial_dir/shard-{i:02d}/` holds `shard.yaml`
+- Each shard is a complete independent engine run: `trial_dir/shard-{i:02d}/` holds `shard.yaml`
   (its total_count/round_size share, its own `report.output_dir`, docker `container_prefix` suffixed
   `-s{i}` to avoid container-name collisions, pacing knobs `create_batch.interval_sec` /
   `task_batch.interval` ×P to preserve the global create/dispatch rate) +
-  `driver.log` + kernel artifacts; `trial.yaml` remains the unscaled logical provenance.
+  `driver.log` + engine artifacts; `trial.yaml` remains the unscaled logical provenance.
 - The driver merges P copies back to contract shape: `trial_dir/merged/{prefix}_run_summary.json` +
   `merged/trajectories/index.json` + `merged/{prefix}_lifecycle_series.jsonl` (counts summed, wall =
-  the **envelope** (max completed − min started, same semantics as the kernel's own `wall_sec ==
+  the **envelope** (max completed − min started, same semantics as the engine's own `wall_sec ==
   completed_epoch − started_epoch`), rates recomputed over the envelope wall, `sandbox_index`
   re-keyed by shard slot offset so run keys stay unique; merged index entries re-aggregate ALL
-  shards' runs with the kernel's rules — success_rate = per-run mean, elapsed_sec = upper-median p50
+  shards' runs with the engine's rules — success_rate = per-run mean, elapsed_sec = upper-median p50
   success-only with all-runs fallback + `all_failed`, error types first-seen across runs, deep `file`
   stays per-shard; the lifecycle series are concatenated into a **fleet-wide** timeline after re-keying
   `sandbox_index` by slot offset, so an inflight-concurrency analyzer sees all k×N slots, not one
@@ -261,19 +261,19 @@ the driver only composes it:
   8 sheets. It is never a concatenation of the P workbooks — the three model-driven sheets
   (Overview / Per-step timings / Lifecycle overhead) need `ReplayMetrics` accumulators, which die with
   a shard process, so the driver rebuilds them by replaying the merged series' events through the
-  kernel's own `add` / `record_retry_event` / `append_retries_per_slice` via
+  engine's own `add` / `record_retry_event` / `append_retries_per_slice` via
   `lifecycle_reconstruct.replay_states_from_events` (no second set of aggregation rules); the other
   five sheets read that same merged series directly. The Overview is trial-level: `total_count` =
   k×N, `running_concurrency` = N, `overcommit_ratio` = k, `wall_sec` = the envelope — consistent with
   the merged `run_summary.json` rates; the Admission block is empty by construction (shardable modes
-  have no admission). Not generated with `report.format: txt` (kernel's own gate); a render failure is
+  have no admission). Not generated with `report.format: txt` (engine's own gate); a render failure is
   a WARNING downgrade, never a takedown of an already-completed trial (per-shard workbooks and merged
   JSON remain). The merged summary's `paths.obs_xlsx` points at it.
 
-## 4. `run_summary.json` fields (kernel → driver contract)
+## 4. `run_summary.json` fields (engine → driver contract)
 
-Each trial writes `{prefix}_run_summary.json` — the only contract between kernel and driver, raw
-facts only (the kernel never recomputes a metric the driver needs):
+Each trial writes `{prefix}_run_summary.json` — the only contract between engine and driver, raw
+facts only (the engine never recomputes a metric the driver needs):
 
 | field | what it is / why it matters |
 |-------|-----------------------------|
@@ -323,7 +323,7 @@ the shard layout, including P=1 (§3), so the files sit one level down:
 ```
 repeat-XX/
 ├── trial.yaml                     # that trial's overridden config (logical provenance)
-├── shard-00/                      # one subprocess's kernel run: shard.yaml, driver.log,
+├── shard-00/                      # one subprocess's engine run: shard.yaml, driver.log,
 │                                  #   *_run_summary.json, *_obs.xlsx, *_lifecycle_series.jsonl,
 │                                  #   trajectories/index.json, text report
 ├── merged/                        # P=1 copies merge into the contract shape:
@@ -391,7 +391,7 @@ Run one sweep, then read in this order, from the overall curve down to single-st
   subprocess runs.
 
 **Interrupted vs timed-out trials** — a trial halted mid-run by Ctrl-C / a driver-initiated SIGTERM is
-*not* dropped: the kernel's SIGTERM-cooperative `finally` flushes a **partial** `run_summary.json` +
+*not* dropped: the engine's SIGTERM-cooperative `finally` flushes a **partial** `run_summary.json` +
 `trajectories/index.json` (artifacts are written atomically via temp-file + `os.replace`, so a second
 SIGTERM mid-flush leaves already-written files intact), and the driver captures it as a row with
 **`return_code == 130`** and `valid == False`. Its `total` / `wall_sec` reflect only what ran before
@@ -411,7 +411,7 @@ Compares and visualizes **already-produced** `oversub-bench` sweep results acros
 configs. It **runs no sandboxes and produces no benchmark data of its own** — it only consumes the
 driver's written CSV contract (`trajectory-detail.csv` + `trial-summary.csv`), joining N sweep output
 dirs on `(mode, ratio, trajectory_id)` to emit delta CSVs + an xlsx workbook. Sibling to
-`oversub-bench` (imports no kernel data-path internals).
+`oversub-bench` (imports no engine data-path internals).
 
 **Typical use:** ARM baseline vs several x86 freq/L3 configs, ratios 1:1–1:6, comparing
 per-trajectory end-to-end latency by ratio, the exec/resume/pause/wait component latencies, and
@@ -527,8 +527,8 @@ and read the two workbooks side by side.
   `E2B_API_URL` / `E2B_SANDBOX_URL` in `config/common/replay-ephemeral.yaml`. Isolate it with one
   create: `bench-core --provider aenv --config config/common/replay-ephemeral.yaml --create-only -n 1`.
 - **A long `test_duration` still dies at ~6 h** — the `trial_timeout_sec` backstop (21600 s), not the
-  kernel. Set `trial_timeout_sec: 0` (or a value above `test_duration`).
+  engine. Set `trial_timeout_sec: 0` (or a value above `test_duration`).
 - **High-ratio client-bound (GIL cap)** — single-process dispatch tops out at ~50–55 steps/s; more
-  load only grows client queueing. Set `shards` (auto = P=ratio) to split the load across kernel
+  load only grows client queueing. Set `shards` (auto = P=ratio) to split the load across engine
   subprocesses; note lifecycle always runs single-process (its k×N pause/resume fleet is one
   shared window).

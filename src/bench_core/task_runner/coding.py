@@ -770,7 +770,7 @@ class CodingConfig(WorkflowConfigBase):
             coding_interval_max=c.get("interval_max", 10.0),
         )
 
-    def validate(self, kernel_config: KernelConfig) -> None:
+    def validate(self, engine_config: KernelConfig) -> None:
         """No cross-section checks today (coding knobs are self-contained)."""
         return None
 

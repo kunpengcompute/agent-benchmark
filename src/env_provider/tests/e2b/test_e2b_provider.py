@@ -1,6 +1,6 @@
 """Tests for the E2B EnvironmentProvider adapter.
 
-The adapter wraps :class:`SandboxManager` behind the kernel's
+The adapter wraps :class:`SandboxManager` behind the engine's
 :class:`EnvironmentProvider` contract. These tests mock the manager and its SDK
 handles, verifying the translation + delegation logic -- not the e2b SDK itself
 (covered by ``test_sandbox_manager.py``).
@@ -54,7 +54,7 @@ def _provider_with(
     states: dict[int, SandboxState],
     *,
     config: Config | None = None,
-    kernel_config: KernelConfig | None = None,
+    engine_config: KernelConfig | None = None,
 ) -> tuple[E2BProvider, Mock]:
     """Build an E2BProvider over a mock manager holding the given states.
 
@@ -62,7 +62,7 @@ def _provider_with(
     setting ``_manager`` so no SDK client is ever built.
     """
     cfg = config if config is not None else Config()
-    kcfg = kernel_config if kernel_config is not None else KernelConfig()
+    kcfg = engine_config if engine_config is not None else KernelConfig()
     provider = E2BProvider(kcfg, cfg, Event())
     manager = Mock()
     manager.sandbox_states = dict(states)
@@ -112,7 +112,7 @@ class TestCreateAll:
 
         cm = provider.create_all()[1].creation_metrics
         assert cm.submit_time == 1000.0
-        assert cm.ready_time == 1002.3  # e2b port_ready_time -> kernel ready_time
+        assert cm.ready_time == 1002.3  # e2b port_ready_time -> engine ready_time
         assert cm.create_elapsed == 1.5
         assert cm.ready_check_elapsed == 0.8  # e2b port_wait_elapsed -> ready_check_elapsed
         assert cm.total_elapsed == 2.3
@@ -363,7 +363,7 @@ class TestLazyConstruction:
         assert provider._manager is None
 
     def test_cleanup_all_is_noop_before_construction(self):
-        # If the kernel fails before create_all (e.g. document preflight
+        # If the engine fails before create_all (e.g. document preflight
         # raises), the manager was never built -> cleanup must not raise.
         provider = E2BProvider(KernelConfig(), Config(), Event())
         provider.cleanup_all()
@@ -395,7 +395,7 @@ class TestBuildProvider:
 
         assert provider._config.template == "my-template"
         assert provider._config.e2b_domain == "dom"
-        assert provider._kernel_config.total_count == 7  # shared -> kernel
+        assert provider._engine_config.total_count == 7  # shared -> engine
 
 
 class TestTemplatePassthrough:
@@ -472,7 +472,7 @@ def e2b_build_provider(raw_config: dict) -> E2BProvider:
     """Helper: call build_provider with a KernelConfig built from the same raw."""
     from env_provider.e2b import build_provider
 
-    # Mirror bench_core.bench.main: the kernel builds KernelConfig from the raw
+    # Mirror bench_core.bench.main: the engine builds KernelConfig from the raw
     # dict's shared sections, then build_provider splits off the e2b block.
     return build_provider(KernelConfig.from_raw(raw_config), raw_config)
 

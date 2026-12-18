@@ -3,21 +3,21 @@
 > 第一次用先看仓库 [README](../../README.md) 的「快速开始」,然后按本文 §1.1 五步上手:
 > 两个 YAML 文件、五处改动、一条命令。
 
-`oversub-bench` 驱动 replay 内核扫过一组内存/CPU 超卖比,产出退化曲线;`oversub-compare` 对比
+`oversub-bench` 驱动 replay 引擎扫过一组内存/CPU 超卖比,产出退化曲线;`oversub-compare` 对比
 **已经产出**的扫描结果。基础 replay 工作流(mode、ratio 配置、结果怎么看)在
 [bench-core-usage-zh.md](bench-core-usage-zh.md) §8.1–8.4。
 
 ## 是什么
 
 driver(`src/bench_core/oversub_run.py` 管 CLI + trial 循环,`oversub_shards.py` 管进程分片,
-`oversub_merge.py` 管分片合并,`oversub.py` 管配置/有效性/汇总计算)把 replay 内核跑过一组超卖比:
+`oversub_merge.py` 管分片合并,`oversub.py` 管配置/有效性/汇总计算)把 replay 引擎跑过一组超卖比:
 `running_concurrency`(N)是 ratio 基准,`total_count = k×N` 每个 trial 缩放。lifecycle 时 running fleet 是**全部 k×N**(所有沙箱同时 pause/resume);admission-free 的 exec mode 本来就在 k×N 全并发。每个 trial 一次 `bench-core`
 调用(开启进程分片时每 shard 一次);driver 读每个 trial 的机器可读 `run_summary.json`,聚合
 per-trial + per-ratio 退化曲线。
 
-**分层:kernel 出原始事实,driver 算 valid。** driver 不导入 kernel 数据路径内部(lifecycle /
+**分层:引擎出原始事实,driver 算 valid。** driver 不导入引擎数据路径内部(lifecycle /
 admission / stats / observability)——只用 CLI、YAML schema、`run_summary.json` schema 和共享的
-`setup_logging` 助手。kernel 不知道自己是"扫描的第 k 个 ratio",只输出发生了什么,driver 判定
+`setup_logging` 助手。引擎不知道自己是"扫描的第 k 个 ratio",只输出发生了什么,driver 判定
 trial 是否跑完。
 
 ## 1. 快速开始
@@ -93,7 +93,7 @@ sweep 文件改(exec_ephemeral 里它只是 `total_count = k×N` 的基线,没�
 oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.yaml
 ```
 
-先跑一次 `--dry-run`:它只打印每个生成的 `trial.yaml` 和内核命令、不启动任何东西,几秒内就能发现
+先跑一次 `--dry-run`:它只打印每个生成的 `trial.yaml` 和引擎命令、不启动任何东西,几秒内就能发现
 路径写错或占位符没改,而不是几小时后才发现。进度和产物落在 `<output_root>/` 下;最后要看的曲线是
 `ratio-summary.csv`(§6)——`stress_throughput_gain_vs_1_1_pct` 对 `time_degradation_vs_1_1_pct`
 就是结论。Ctrl-C 中断后用 `--reuse` 续跑(已 valid 的 trial 跳过)。
@@ -159,16 +159,16 @@ oversub-bench --config config/common/replay.yaml --provider aenv --ratios 1,2,3 
 | `failure_tolerance` | `0.0` | trial 判 valid 允许的最大 `failure_rate` |
 | `cooldown_sec` | `30` | trial 间沉淀时间 |
 | `cleanup_between_trials` | `on` | 每 trial 前跑 `bench-core --cleanup` 拆残留 |
-| `trial_timeout_sec` | `21600`(6h) | 外层墙钟防御背板(防 hung kernel 卡死整个 sweep);`0` = 关 |
-| `shards` | `auto` | 每 trial 的 kernel 子进程数;`auto` = P=ratio(每进程约 N slot,即 1:1 已验证的负载)。仅无准入的模式(`exec_ephemeral` / `exec_only`)——`lifecycle` 会 WARNING 降为 1。见 §3 |
+| `trial_timeout_sec` | `21600`(6h) | 外层墙钟防御背板(防引擎卡死整个 sweep);`0` = 关 |
+| `shards` | `auto` | 每 trial 的引擎子进程数;`auto` = P=ratio(每进程约 N slot,即 1:1 已验证的负载)。仅无准入的模式(`exec_ephemeral` / `exec_only`)——`lifecycle` 会 WARNING 降为 1。见 §3 |
 | `output_root` | `results/oversub/oversub-N{N}-{ts}/` | 扫描输出目录 |
 | `reuse` | `false` | 跳过已 valid 的 `(mode, ratio, repeat)`(重启安全) |
 | `stop_on_failure` | `false` | 遇首个 invalid trial 即停 |
 | `no_vm_monitor` | `false` | 透传 `--no-vm-monitor` 给 bench-core |
-| `bench_core_bin` | `[bench-core]` | kernel 子进程命令(测试指向 stub) |
+| `bench_core_bin` | `[bench-core]` | 引擎子进程命令(测试指向 stub) |
 | `auto_compare` | `true` | sweep 结束后自动对本 sweep 目录跑单 series 的 `oversub-compare`,产物在 `<output_root>/comparison/`(分位数退化 + 同轨迹跨 ratio 表);`--no-auto-compare` 关闭 |
 
-> **`sandboxsched` 暂不支持 `lifecycle` 模式。** provider 会在内核启动时否决显式的
+> **`sandboxsched` 暂不支持 `lifecycle` 模式。** provider 会在引擎启动时否决显式的
 > `replay.mode=lifecycle`(pause/resume 尚未在真实 OpenSandbox 服务上验证通过),
 > 所以 `--provider sandboxsched` 的 lifecycle trial 会快速失败——请用
 > `--modes exec_only,exec_ephemeral` 扫描。
@@ -192,7 +192,7 @@ OR `test.duration` 秒(`1` = 有界单遍;`0` = 持续到 duration 的窗口)。
 
 ## 3. 进程分片(`shards`)
 
-高 ratio 下单进程客户端先于主机触顶:thread-per-sandbox kernel 的 dispatch 被单个 GIL 封顶
+高 ratio 下单进程客户端先于主机触顶:thread-per-sandbox 引擎的 dispatch 被单个 GIL 封顶
 (N=384 实测 ~50–55 steps/s,ratio≥7 后加压只涨客户端排队、不涨主机负载,r9/r10 数据为
 client-bound)。`shards` 把一个 trial 的 k×N slot 拆成 P 个 `bench-core` 子进程(`auto` = P=k,
 每进程 ~N slot——把每个进程的负载钉在 1:1 已验证的水平,GIL 天花板抬到 ~P×)。机制在
@@ -209,19 +209,19 @@ client-bound)。`shards` 把一个 trial 的 k×N slot 拆成 P 个 `bench-core`
   driver 起**一个** `vm-monitor` 监听这些标记的**并集**(第一个 shard 进入 stress → 最后一个
   shard 退出 stress),产物固定落在 **`trial_dir/vm_monitor/`**(与 `merged/`、`shard-*/` 同级),
   主机数据不随分片数变化、某个 shard 崩溃或拖慢也不再连累主机报告。shard 0 只保留**控制面
-  fleet 计数**(`monitor.api_state: true` → `raw_data/api_state_raw.csv`):shard 是 kernel 进程、
+  fleet 计数**(`monitor.api_state: true` → `raw_data/api_state_raw.csv`):shard 是引擎进程、
   持有 provider handle,而 driver 只 shell 出去、没有 handle,轮询不了 API,只能让 shard 0 在它
   的采集窗口里顺带打计数;其余 shard 强制不发计数,避免 P 个进程重复打控制面。
-- 每个 shard 是完整独立的 kernel run:`trial_dir/shard-{i:02d}/` 下有 `shard.yaml`(total_count/
+- 每个 shard 是完整独立的引擎运行:`trial_dir/shard-{i:02d}/` 下有 `shard.yaml`(total_count/
   round_size = 份额、`report.output_dir` = 本 shard 目录、docker `container_prefix` 加 `-s{i}`
   后缀防容器重名、pacing 旋钮 `create_batch.interval_sec` /
-  `task_batch.interval` ×P 保持全局创建/派发速率)+ `driver.log` + kernel 产物;`trial.yaml`
+  `task_batch.interval` ×P 保持全局创建/派发速率)+ `driver.log` + 引擎产物;`trial.yaml`
   保留为未分片的逻辑 provenance。
 - driver 把 P 份产物合并回契约形状:`trial_dir/merged/{prefix}_run_summary.json` +
   `merged/trajectories/index.json` + `merged/{prefix}_lifecycle_series.jsonl`(计数求和、wall 取
-  **包络**(max completed − min started,与 kernel 自身 `wall_sec == completed_epoch −
+  **包络**(max completed − min started,与引擎自身 `wall_sec == completed_epoch −
   started_epoch` 语义一致)、速率按包络 wall 重算、`sandbox_index` 按 shard slot 偏移重键保证
-  run key 唯一;merged index 的 entry 级聚合按 kernel 规则对**全部 shard 的 runs** 重算——
+  run key 唯一;merged index 的 entry 级聚合按引擎规则对**全部 shard 的 runs** 重算——
   success_rate 取 per-run 均值、elapsed_sec 取成功 run 的 p50(全失败回退全量 p50 +
   `all_failed`)、error type 跨 runs first-seen、deep `file` 留在各 shard 置 None;lifecycle
   series 按 slot 偏移重键 `sandbox_index` 后拼接成**全队**时间线,这样 inflight 并发分析看到的
@@ -237,17 +237,17 @@ client-bound)。`shards` 把一个 trial 的 k×N slot 拆成 P 个 `bench-core`
   结果读),driver 另出 `trial_dir/merged/{prefix}_obs.xlsx`,8 个 sheet 齐全。它不是把 P 份
   workbook 拼接——三个由数据模型驱动的 sheet(Overview / Per-step timings / Lifecycle overhead)
   需要 `ReplayMetrics` 累加器,而分片进程的累加器随进程消失,所以用
-  `lifecycle_reconstruct.replay_states_from_events` 把 merged series 的事件按 kernel 自己的
+  `lifecycle_reconstruct.replay_states_from_events` 把 merged series 的事件按引擎自己的
   `add` / `record_retry_event` / `append_retries_per_slice` 重放一遍重建(没有第二套聚合规则),
-  其余五个 sheet 与 kernel 一样直接读同一份 merged series。Overview 是 trial 级:`total_count`
+  其余五个 sheet 与引擎一样直接读同一份 merged series。Overview 是 trial 级:`total_count`
   = k×N、`running_concurrency` = N、`overcommit_ratio` = k,`wall_sec` 用包络,因此与 merged
   `run_summary.json` 的速率自洽;Admission 区块按构造为空(可分片 mode 无准入)。`report.format:
-  txt` 时不生成(沿用 kernel 的 gate);渲染异常只 WARNING 降级、绝不让报告拖垮已跑完的 trial
+  txt` 时不生成(沿用引擎的 gate);渲染异常只 WARNING 降级、绝不让报告拖垮已跑完的 trial
   (各 shard workbook 与 merged JSON 仍在)。merged summary 的 `paths.obs_xlsx` 指向它。
 
-## 4. `run_summary.json` 字段(kernel → driver 契约)
+## 4. `run_summary.json` 字段(引擎 → driver 契约)
 
-每个 trial 写 `{prefix}_run_summary.json`——kernel 与 driver 间唯一契约,只含原始事实(kernel
+每个 trial 写 `{prefix}_run_summary.json`——引擎与 driver 间唯一契约,只含原始事实(引擎
 绝不为 driver 重算指标;字段表见下):
 
 | 字段 | 含义 |
@@ -296,7 +296,7 @@ client-bound)。`shards` 把一个 trial 的 k×N slot 拆成 P 个 `bench-core`
 ```
 repeat-XX/
 ├── trial.yaml                     # 该 trial 的覆盖配置(逻辑来源)
-├── shard-00/                      # 单个子进程的内核跑:shard.yaml、driver.log、
+├── shard-00/                      # 单个子进程的引擎跑:shard.yaml、driver.log、
 │                                  #   *_run_summary.json、*_obs.xlsx、*_lifecycle_series.jsonl、
 │                                  #   trajectories/index.json、文本报告
 ├── merged/                        # P=1 也合并成契约形状:*_run_summary.json、
@@ -353,7 +353,7 @@ step / 单 sandbox 级别就开 `merged/*_obs.xlsx`。
 - **`--dry-run`**:打印每个 `trial.yaml` + bench-core 命令并写空输出,不跑子进程。
 
 **中断 vs 超时的 trial** — 被 Ctrl-C / driver 发起的 SIGTERM 中途打断的 trial **不丢弃**——
-kernel 的 SIGTERM 协作 `finally` flush 出一份**部分** `run_summary.json` +
+引擎的 SIGTERM 协作 `finally` flush 出一份**部分** `run_summary.json` +
 `trajectories/index.json`(产物经 temp-file + `os.replace` 原子写,flush 中途再来一次 SIGTERM 已
 写文件仍完好),driver 捕获为一行,**`return_code == 130`** 且 `valid == False`。其 `total` /
 `wall_sec` 只反映打断前跑掉的部分——这本身就是退化信号(某 ratio 在停滞窗口卡在 200/1152 条
@@ -370,7 +370,7 @@ trial(非零 `return_code` ≠ 130)**不结束**——扫描继续下一个 rati
 对**已经产出的** `oversub-bench` sweep 结果做跨架构/跨配置的对比与可视化。它**不跑沙箱、不产生
 benchmark 数据**——只消费 driver 已写好的 CSV 契约(`trajectory-detail.csv` + `trial-summary.
 csv`),把 N 个 sweep 目录按 `(mode, ratio, trajectory_id)` join,产出 delta CSV + xlsx。跟
-`oversub-bench` 是兄弟,同样不导入 kernel 数据路径内部。
+`oversub-bench` 是兄弟,同样不导入引擎数据路径内部。
 
 **典型场景:** ARM 基线 vs 若干 x86 频率/L3 配置,ratio 1:1–1:6,看各轨迹在不同超分比下的端到端
 时延、exec/resume/pause/wait 分量、总体退化。host 级 freq/L3 cap 在 benchmark 外设(BIOS /
@@ -473,7 +473,7 @@ series 比较就是 apples-to-oranges。不一致默认拒绝,`--allow-mismatche
   里还留着 `your_e2b_*` 占位符、`template`(镜像/disk 名字)写错、或
   `E2B_API_URL` / `E2B_SANDBOX_URL` 打不通。先建一个隔离:
   `bench-core --provider aenv --config config/common/replay-ephemeral.yaml --create-only -n 1`。
-- **`test_duration` 设得很大,却在 ~6h 死掉** —— 是 `trial_timeout_sec` 兜底(21600s),不是内核。
+- **`test_duration` 设得很大,却在 ~6h 死掉** —— 是 `trial_timeout_sec` 兜底(21600s),不是引擎。
   设 `trial_timeout_sec: 0`(或大于 `test_duration` 的值)。
 - **高 ratio 下 client-bound(GIL 封顶)** — 单进程 dispatch ~50–55 steps/s 就到顶,加压只涨客户端
-  排队。设 `shards`(auto = P=ratio)把负载拆到多个 kernel 进程;注意 lifecycle(全局准入)不可分片。
+  排队。设 `shards`(auto = P=ratio)把负载拆到多个引擎进程;注意 lifecycle(全局准入)不可分片。

@@ -131,7 +131,7 @@ replay:
   # template's issue set stays fixed across ratios (per-issue execution count
   # then scales linearly with k); without it a large pool lets the issue mix
   # drift with ratio and confounds linearity. For a MULTI-template pool (T>1)
-  # the kernel further clamps N to N//T (the ratio-1 per-template fleet share)
+  # the engine further clamps N to N//T (the ratio-1 per-template fleet share)
   # so count_t <= fleet_t(ratio 1) and the running issue set stays fixed.
   # Per-template (not a global first-N) keeps every template covered. Omit/null
   # = use the whole pool.

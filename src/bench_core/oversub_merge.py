@@ -34,7 +34,7 @@ _RUN_SCOPED_KEYS = (
     "kill_error_type",
 )
 
-# Entry-level AGGREGATES recomputed from the merged runs[] with the kernel's
+# Entry-level AGGREGATES recomputed from the merged runs[] with the engine's
 # own rules (trajectory_summary.aggregate_trajectories + trajectory_export.
 # _index_row). Never inherited from one shard's entry: that value describes
 # only the shard's runs subset (inheriting shard 0's success_rate/error types/
@@ -141,7 +141,7 @@ def _merged_throughput(summaries: list[dict], wall_sec: float | None) -> dict:
 
     Summing per-shard rates would overstate the fleet rate whenever shard
     walls differ (setup skew, a straggler); ``count / max_wall`` is the honest
-    trial-level rate and matches the kernel's own ``succeeded / wall_sec``.
+    trial-level rate and matches the engine's own ``succeeded / wall_sec``.
     """
     tp = {k: sum((s.get("throughput") or {}).get(k) or 0 for s in summaries) for k in _THROUGHPUT_COUNT_KEYS}
     tp["tasks_per_sec"] = round(tp["succeeded"] / wall_sec, 3) if wall_sec else None
@@ -153,7 +153,7 @@ def _merged_span(summaries: list[dict]) -> dict:
     """min start / max end across shards (the trial's wall-clock envelope).
 
     ``wall_sec`` is the ENVELOPE (max completed − min started), not max of the
-    shard walls: the kernel's own ``wall_sec`` is measured over exactly its
+    shard walls: the engine's own ``wall_sec`` is measured over exactly its
     ``[started_epoch, completed_epoch]`` span, so the envelope is what a single
     process running k×N slots would have reported -- and every rate is divided
     by it. Max-of-walls would overstate fleet throughput whenever shards start
@@ -251,7 +251,7 @@ def merge_run_summaries(
     Schema-2 keys keep their exact meaning at trial level (counts summed,
     wall = envelope, rates recomputed over it, span = envelope); shard
     provenance rides in ADDITIONAL keys (``shard_*``) so a consumer that only
-    knows schema 2 reads the merged file as if one kernel run of k*N slots had
+    knows schema 2 reads the merged file as if one engine run of k*N slots had
     produced it.
     """
     present = [s for s in summaries if s is not None]
@@ -320,19 +320,19 @@ def _promote_legacy_entry(entry: dict) -> list[dict]:
 
 
 def _none_last(value) -> tuple[int, float]:
-    """None-safe ascending sort key (mirrors the kernel's _sort_key intent)."""
+    """None-safe ascending sort key (mirrors the engine's _sort_key intent)."""
     return (1, 0.0) if value is None else (0, float(value))
 
 
 def _p50(values: list[float]) -> float:
-    """The kernel's p50 (utils.calc_percentiles): upper median, NOT the mean of
+    """The engine's p50 (utils.calc_percentiles): upper median, NOT the mean of
     the middle two for even n -- statistics.median would diverge at k=2."""
     ordered = sorted(values)
     return ordered[min(len(ordered) // 2, len(ordered) - 1)]
 
 
 def _aggregate_entry(merged: dict) -> None:
-    """Recompute one merged entry's aggregates from its runs[], kernel rules.
+    """Recompute one merged entry's aggregates from its runs[], engine rules.
 
     Mirrors ``aggregate_trajectories`` + ``_index_row`` exactly: counts are
     sums; ``success_rate`` is the mean of per-run rates; headline
@@ -341,7 +341,7 @@ def _aggregate_entry(merged: dict) -> None:
     across runs; entry-level ``time_breakdown_sec`` is the per-segment median
     over the same use-set (successful runs, else all); error types are
     first-seen across the runs. Runs are sorted by ``(sandbox_index,
-    round_id)`` like the kernel's index rows.
+    round_id)`` like the engine's index rows.
     """
     runs = sorted(merged["runs"], key=lambda r: (_none_last(r.get("sandbox_index")), _none_last(r.get("round_id"))))
     merged["runs"] = runs
@@ -375,7 +375,7 @@ def merge_trajectory_indexes(catalogs: list[tuple[int, dict]]) -> dict:
     ``sandbox_index`` is re-keyed by the shard's slot offset -- the run
     identity ``(trajectory_id, sandbox_index, round_id)`` stays unique across
     the merged file, exactly as in a single-process k*N trial. Entry-level
-    aggregates are recomputed from the merged runs with the kernel's own rules
+    aggregates are recomputed from the merged runs with the engine's own rules
     (:func:`_aggregate_entry`); only true per-trajectory scalars
     (``action_series`` and friends) are inherited first-non-null.
     """
@@ -412,7 +412,7 @@ def merge_lifecycle_series(summaries: list[dict], plan: ShardPlan, merged_dir: P
     incomparable with the single-process series of a k*N trial. Each event's
     ``sandbox_index`` is re-keyed by the shard's slot offset (same rule as the
     merged index) so per-sandbox reconstruction never conflates two shards'
-    sandboxes; consumers then work off event ``timestamp`` (the kernel's own
+    sandboxes; consumers then work off event ``timestamp`` (the engine's own
     writer ordering is burst-coalesced, not sorted), so a plain concat is
     contract-faithful. Returns ``None`` when no shard wrote a series.
     """
@@ -467,12 +467,12 @@ def render_merged_obs(
     """Render ONE fleet-wide obs workbook for a sharded trial.
 
     Each shard already wrote its own ``_obs.xlsx`` (its own N slots), which a
-    k*N reader cannot consume as a trial result. This rebuilds the kernel's
+    k*N reader cannot consume as a trial result. This rebuilds the engine's
     model over the merged series instead of concatenating those workbooks:
     the three model-backed sheets (Overview / Per-step timings / Lifecycle
     overhead) come from ``ReplayMetrics`` accumulators replayed out of the
-    series by the kernel's own mutators, and the five series-backed sheets
-    read the same merged JSONL the kernel renderer reads -- so the workbook is
+    series by the engine's own mutators, and the five series-backed sheets
+    read the same merged JSONL the engine renderer reads -- so the workbook is
     produced by one code path, not a shard-aware fork of it.
 
     ``wall_sec`` is the trial envelope (not max-of-shard-walls), matching the
@@ -481,7 +481,7 @@ def render_merged_obs(
     the render cost never lands inside a stress window.
 
     Returns ``None`` when the trial does not want a workbook
-    (``report.format: txt``, the kernel's own gate) and on any failure (with a
+    (``report.format: txt``, the engine's own gate) and on any failure (with a
     warning) -- the per-shard workbooks + merged JSON artifacts remain, and a
     reporting step must never fail a trial that already ran.
     """
@@ -497,7 +497,7 @@ def render_merged_obs(
             return None
         # Stream the series: the rebuild never holds the event dicts, only the
         # accumulators (~9x smaller). The five series-backed sheets parse the
-        # file again inside the renderer, exactly as the kernel's own path does.
+        # file again inside the renderer, exactly as the engine's own path does.
         obs = ReplayObservability(
             config,
             replay_states_from_events(iter_events(series_path)),
@@ -520,10 +520,10 @@ def write_merged_artifacts(
 ) -> Path:
     """Write ``merged/{prefix}_run_summary.json`` (+ index); return summary path.
 
-    The merged pair sits at a driver-owned fixed path (not a kernel timestamped
+    The merged pair sits at a driver-owned fixed path (not a engine timestamped
     run dir) so ``--reuse`` and ``run_summary_path`` consumers have one stable
     location; ``_trajectory_rows`` finds the index via the same parent-relative
-    ``trajectories/index.json`` convention as a kernel run dir.
+    ``trajectories/index.json`` convention as a engine run dir.
     """
     merged_dir = trial_dir / "merged"
     merged_dir.mkdir(parents=True, exist_ok=True)

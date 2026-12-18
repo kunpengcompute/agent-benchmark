@@ -1,6 +1,6 @@
 """Unit tests for the run_summary.json writer (replay-only, raw facts).
 
-The writer is a pure renderer of inputs the kernel already holds
+The writer is a pure renderer of inputs the engine already holds
 (ReplayObservability + admission_snapshot + ReplayMetrics). These tests
 construct a StatsCollector with hand-built sandbox states so no provider /
 SDK is needed.
@@ -110,7 +110,7 @@ def test_run_summary_throughput_multi_pass_slot_stays_dimensional(tmp_path):
 
 
 def test_run_summary_has_no_valid_field(tmp_path):
-    """Raw facts only — experiment validity is the driver's job, not the kernel's."""
+    """Raw facts only — experiment validity is the driver's job, not the engine's."""
     config = _replay_config(tmp_path, total=2)
     sc = _stats_with_replay_metrics(config, total=2, succeeded=2)
     sc.start_time = 1700000000.0

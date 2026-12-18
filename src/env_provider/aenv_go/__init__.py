@@ -43,9 +43,9 @@ logger = logging.getLogger(__name__)
 
 
 def build_provider(config: KernelConfig, raw_config: dict) -> AenvGoProvider:
-    """Construct an AenvGoProvider from a raw YAML dict (kernel smoke path).
+    """Construct an AenvGoProvider from a raw YAML dict (engine smoke path).
 
-    Same shape as ``env_provider.aenv.build_provider``: kernel config already
+    Same shape as ``env_provider.aenv.build_provider``: engine config already
     built. The e2b-style block is read from ``aenv_go:`` with a KEY-BY-KEY
     fall back to the ``aenv:`` block (the go block needs only its overrides --
     ``go_client_bin`` etc.; everything else inherits the aenv settings, so
@@ -144,13 +144,13 @@ class AenvGoProvider(AenvProvider):
     name = "aenv-go"
     default_replay_mode = "lifecycle"
 
-    def __init__(self, kernel_config: KernelConfig, config: Config,
+    def __init__(self, engine_config: KernelConfig, config: Config,
                  stop_event: threading.Event, *, binary: str | None = None) -> None:
         # Validate + record binary identity BEFORE anything else: a missing or
         # stale worker must fail fast (no E2B fallback, hard semantics).
         self.go_binary = binary_path(binary)
         self.go_metadata = binary_metadata(binary)
-        super().__init__(kernel_config, config, stop_event)
+        super().__init__(engine_config, config, stop_event)
         self._go_api: GoSandboxAPI | None = None
         self._shim_lock = threading.Lock()
 
@@ -187,7 +187,7 @@ class AenvGoProvider(AenvProvider):
             if self._go_api is None:
                 self._go_api = GoSandboxAPI(str(self.go_binary))
             return SandboxManager(
-                self._kernel_config,
+                self._engine_config,
                 self._config,
                 self._stop_event,
                 sandbox_cls=_build_shim_cls(

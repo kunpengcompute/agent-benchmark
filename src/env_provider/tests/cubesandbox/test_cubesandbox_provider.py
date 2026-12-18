@@ -2,7 +2,7 @@
 
 CubesandboxProvider wraps a CubesandboxManager; exec/save_ids/_to_instance are
 exercised by injecting a fake manager whose sandbox_states carries a fake SDK
-handle. build_provider (the kernel smoke path) is driven directly against a
+handle. build_provider (the engine smoke path) is driven directly against a
 raw YAML dict.
 """
 from __future__ import annotations
@@ -121,7 +121,7 @@ def test_cube_is_snapshot_size_capable():
 # --------------------------------------------------------------------- build_provider
 def test_build_provider_reads_cubesandbox_block():
     """build_provider must read the `cubesandbox:` block, not `e2b:`."""
-    kernel_cfg = KernelConfig(workflow_type="replay", total_count=1)
+    engine_cfg = KernelConfig(workflow_type="replay", total_count=1)
     raw = {
         "e2b": {
             "template": "e2b-tpl",
@@ -139,7 +139,7 @@ def test_build_provider_reads_cubesandbox_block():
             },
         },
     }
-    provider = build_provider(kernel_cfg, raw)
+    provider = build_provider(engine_cfg, raw)
 
     # The CubesandboxProvider must have consumed the cubesandbox block, not e2b.
     assert provider._config.template == "cube-tpl"

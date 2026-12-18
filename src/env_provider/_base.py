@@ -123,10 +123,10 @@ class BaseSandboxManager(ABC):
     # creation status for stats); docker is True.
     _set_killed_on_cleanup: bool = False
 
-    def __init__(self, kernel_config: Any, stop_event: Event) -> None:
-        self.kernel_config = kernel_config
+    def __init__(self, engine_config: Any, stop_event: Event) -> None:
+        self.engine_config = engine_config
         self.stop_event = stop_event
-        self.kernel_config.validate()
+        self.engine_config.validate()
         self._states: dict[int, BackendState] = {}
         # Sandboxes whose per-trajectory kill was never confirmed and whose slot
         # was then reused. Dropping them with the slot would drop the only
@@ -164,9 +164,9 @@ class BaseSandboxManager(ABC):
         in-flight creates (None = ``total_count``). There is no batch barrier
         between waves -- a fast create never waits for its peers.
         """
-        total = self.kernel_config.total_count
-        interval_sec = self.kernel_config.create_batch_interval_sec or 0.0
-        max_inflight = self.kernel_config.create_batch_size
+        total = self.engine_config.total_count
+        interval_sec = self.engine_config.create_batch_interval_sec or 0.0
+        max_inflight = self.engine_config.create_batch_size
         max_workers = min(total, max_inflight) if max_inflight and max_inflight > 0 else max(1, total)
 
         logger.info(f"\n{'=' * 60}")
@@ -217,7 +217,7 @@ class BaseSandboxManager(ABC):
                         logger.info(f"[{label}] Created in {result['create_elapsed']:.1f}s, checking ready...")
                         ready = self._ready_checker().check(
                             self._handle_of(state),
-                            self.kernel_config.workflow_type,
+                            self.engine_config.workflow_type,
                             label,
                         )
                         self._apply_ready(state, ready, create_elapsed=result["create_elapsed"])
@@ -292,7 +292,7 @@ class BaseSandboxManager(ABC):
                 state.creation_metrics.status = BackendSandboxStatus.CREATED
                 logger.info(f"[{label}] Attached successfully")
 
-                ready = self._ready_checker().check(handle, self.kernel_config.workflow_type, label)
+                ready = self._ready_checker().check(handle, self.engine_config.workflow_type, label)
                 self._apply_ready(state, ready)
             except Exception as e:
                 state.creation_metrics.status = BackendSandboxStatus.FAILED

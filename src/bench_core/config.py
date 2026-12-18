@@ -1,16 +1,16 @@
-"""Host-agnostic kernel configuration (core fields only).
+"""Host-agnostic engine configuration (core fields only).
 
-``KernelConfig`` holds the configuration the benchmark kernel needs to drive any
+``KernelConfig`` holds the configuration the benchmark engine needs to drive any
 provider. Provider-specific config (e2b env vars, docker image, NUMA binding,
 smap_tool) lives in the provider's own config; vm_monitor is orchestrated
-host-side via the ``monitor:`` section (see MonitorController). The kernel
+host-side via the ``monitor:`` section (see MonitorController). The engine
 reads only the host-agnostic subset.
 
 Per-workflow config (browser/coding/document/replay knobs) lives on typed views
 (``BrowserConfig``/``CodingConfig``/``DocumentConfig``/``ReplayConfig``)
 attached as ``workflow_config`` and built by ``from_raw`` via the active
 ``WorkflowSpec``'s ``config_cls`` (``migrate -> from_raw -> validate``); runners
-narrow at entry. The kernel carries only the shared stress fields
+narrow at entry. The engine carries only the shared stress fields
 (sandbox/batch/benchmark/test/report) plus the ``warmup_only`` bench-mode
 toggle. Per-language coding profiles, replacement pairs, and verify templates
 live in :mod:`bench_core.payload.coding_payload`.
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
 # In-sandbox scene layout per document case kind. These paths live inside the
 # sandbox image (the document seed is baked in by the provider's prepare hook);
-# they are host-agnostic, so they belong to the kernel, not to e2b.
+# they are host-agnostic, so they belong to the engine, not to e2b.
 DOCUMENT_SCENE_LAYOUTS: dict[str, dict[str, str]] = {
     "pdf": {
         "seed_dir": "/opt/document-bench/pdf",
@@ -165,7 +165,7 @@ class KernelConfig:
         The single reader of the shared stress sections (``sandbox`` /
         ``create_batch`` / ``task_batch`` / ``browser`` / ``test`` / ``report``
         / ``workflow_type``). Lifts the nested->flat mapping the e2b and docker
-        provider Configs each used to carry a copy of, so the kernel reads the
+        provider Configs each used to carry a copy of, so the engine reads the
         YAML's stress params instead of falling back to defaults.
 
         Backend blocks (``e2b:`` / ``docker:``) are ignored here -- the provider
@@ -208,7 +208,7 @@ class KernelConfig:
         # Phase 2: build the workflow's typed config view. ``ensure_workflow_registered``
         # imports the active workflow's ``task_runner`` module (idempotent via the
         # importlib cache) so its ``register_workflow`` fires and ``config_cls`` is set
-        # before the lookup. Per-workflow knobs live only on the view; the kernel
+        # before the lookup. Per-workflow knobs live only on the view; the engine
         # keeps just the shared fields (plus warmup_only from the browser section).
         # ponytail: keep the ensure call inside from_raw -- runner modules import config
         # at runtime, so config is fully loaded before from_raw runs; hoisting this to
@@ -255,6 +255,6 @@ class KernelConfig:
         )
         if view is not None:
             # Cross-section checks (e.g. replay_running_concurrency <= total_count)
-            # run after the dataclass is built, so kernel_config is available.
+            # run after the dataclass is built, so engine_config is available.
             view.validate(config)
         return config

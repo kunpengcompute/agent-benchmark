@@ -39,7 +39,7 @@ never the exact 1/qps spacing). Production leaves them at the ``time.*``
 defaults.
 
 Both classes use plain ``threading`` (``Condition``/``Semaphore``/``Lock``,
-``time.perf_counter``/``time.monotonic``). No asyncio — the kernel is
+``time.perf_counter``/``time.monotonic``). No asyncio — the engine is
 thread-based and the sibling toolkit's async controllers cannot be imported
 here.
 """

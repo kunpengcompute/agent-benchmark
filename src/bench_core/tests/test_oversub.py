@@ -112,7 +112,7 @@ def test_build_trial_config_overrides_and_preserves_base():
 def test_build_trial_config_carries_scenario_into_the_config():
     """The dataset is a trial input: trial.yaml (and every shard config derived
     from it) carries replay.scenario, so no --scenario argv passthrough is needed
-    and the kernel records it in run_summary."""
+    and the engine records it in run_summary."""
     cfg = build_trial_config(
         _base_yaml(),
         mode="exec_only",
@@ -133,7 +133,7 @@ def test_build_trial_config_carries_scenario_into_the_config():
 
 def test_build_trial_config_lifecycle_running_concurrency_scales():
     """Lifecycle oversub runs the FULL fleet: rc == total_count == k*N so the
-    kernel builds no running-slot cap and all k*N sandboxes pause/resume
+    engine builds no running-slot cap and all k*N sandboxes pause/resume
     concurrently. The admission-free exec modes keep rc = N (the ratio basis
     for the payload issue-set clamp + trial reporting)."""
     base = _base_yaml()
@@ -345,7 +345,7 @@ def test_build_trial_config_no_multiplier_keeps_benchmark_mode():
 
 def test_build_trial_config_multiplier_zero_clears_base_multiplier():
     """--multiplier 0 explicitly disables M: a base carrying replay.multiplier must
-    have it cleared (popped) so the kernel's stop_when_done triple
+    have it cleared (popped) so the engine's stop_when_done triple
     (fixed+exec_ephemeral+replay_multiplier) cannot fire on the stray base value,
     and the driver must not force benchmark_mode=fixed. replay.multiplier=0 in the
     trial would otherwise trip replay_config's ``must be >= 1`` validator."""

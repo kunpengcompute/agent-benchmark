@@ -12,7 +12,7 @@ become provider calls:
 
 The wave-based warmup path (e2b's >100-sandbox create-in-waves optimisation) is
 out of scope here: it belongs to the batch scheduler, which is a follow-on phase.
-The kernel creates all sandboxes in one ``provider.create_all()`` call -- a
+The engine creates all sandboxes in one ``provider.create_all()`` call -- a
 provider that needs to batch does so inside that method.
 
 ``main()`` is the host-agnostic smoke entry (``--provider fake``); real entries
@@ -82,7 +82,7 @@ def provider_vmm_type(name: str) -> str | None:
     guard their SDK imports, so reading the class attribute is side-effect-free.
     A consumer that holds no provider handle -- the oversub driver, which runs
     the host collector for a whole sharded trial -- needs this to honour
-    ``monitor.vmm: auto`` exactly as the kernel would.
+    ``monitor.vmm: auto`` exactly as the engine would.
     """
     module_path, class_name = _PROVIDERS[name]
     return getattr(getattr(importlib.import_module(module_path), class_name, None), "vmm_type", None)
@@ -106,9 +106,9 @@ def _capability_hint(protocol_cls: type) -> str:
 
 
 def _promote(instances: dict[int, SandboxInstance], workflow_type: str) -> dict[int, BenchSandbox]:
-    """Promote each provider :class:`SandboxInstance` to a kernel state.
+    """Promote each provider :class:`SandboxInstance` to a engine state.
 
-    The provider returns lean lifecycle instances; the kernel attaches the
+    The provider returns lean lifecycle instances; the engine attaches the
     workflow metrics + runtime counters it reads. ``from_instance`` copies the
     lifecycle fields generically, so the provider stays unaware of ``BenchSandbox``.
     """
@@ -141,7 +141,7 @@ def _make_sigterm_handler(stop_event: threading.Event, sigterm_flag: list[bool] 
 
     Limitation: cooperative unwinding only happens when SIGTERM is received on
     the main thread mid-run. A SECOND SIGTERM during the ``finally``
-    partial-flush cannot be cooperatively handled -- the kernel writes each
+    partial-flush cannot be cooperatively handled -- the engine writes each
     artifact atomically (temp file + ``os.replace``), so a mid-flush kill
     leaves a previously fully-written artifact intact rather than torn.
     Completion is not guaranteed under a hard kill; integrity of
@@ -391,7 +391,7 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
     """Run the host-agnostic single-test benchmark flow.
 
     Args:
-        config: Kernel configuration (host-agnostic fields).
+        config: Engine configuration (host-agnostic fields).
         provider: The sandbox backend, already constructed.
 
     Returns:
@@ -529,7 +529,7 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
         provider.save_ids(instances)
         return {"report": report, "filepath": None}
 
-    # Promote to the kernel's working state (attaches workflow metrics).
+    # Promote to the engine's working state (attaches workflow metrics).
     states = _promote(instances, config.workflow_type)
 
     # 4. Warmup-only: warm sandboxes and leave them running for a later run.
@@ -767,7 +767,7 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
         if series_writer is not None:
             series_writer.close()
 
-        # Only tear down sandboxes the kernel created; detect mode leaves them running.
+        # Only tear down sandboxes the engine created; detect mode leaves them running.
         if not config.detect_existing:
             provider.cleanup_all()
             _cleaned_up = True
@@ -842,7 +842,7 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
 
         # Oversub driver contract: machine-readable run summary (replay only).
         # Raw facts only; the driver computes experiment validity. Wrapped so a
-        # writer failure never breaks the kernel's primary report flow.
+        # writer failure never breaks the engine's primary report flow.
         if config.workflow_type == "replay":
             try:
                 from bench_core.observability.run_summary import write_run_summary

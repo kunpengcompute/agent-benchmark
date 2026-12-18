@@ -2,7 +2,7 @@
 
 Mechanism units (planning, per-shard config, merge algebra, group supervision)
 are pure/stdlib-only; the e2e test drives ``oversub.main`` with a stub
-bench-core (the established ``--bench-core-bin`` pattern) so no kernel, SDK,
+bench-core (the established ``--bench-core-bin`` pattern) so no engine, SDK,
 or host is needed."""
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ pfx = cfg["report"]["filename_prefix"]
 out = Path(cfg["report"]["output_dir"])
 out.mkdir(parents=True, exist_ok=True)
 (out / "argv.json").write_text(json.dumps(sys.argv[1:]))
-# Stand in for the kernel's stress bracket: publish this shard's marker for a
+# Stand in for the engine's stress bracket: publish this shard's marker for a
 # window that differs per shard, so a union bracket is distinguishable from
 # one shard's window. (The driver-owned collector watches exactly this.)
 lock = Path((cfg.get("monitor") or {}).get("stress_file", "/dev/shm/stub.lock"))
@@ -79,7 +79,7 @@ run_dir = out / f"{pfx}_{time.strftime('%Y%m%d-%H%M%S')}"
 (run_dir / "trajectories").mkdir(parents=True, exist_ok=True)
 total = cfg["sandbox"]["total_count"]
 m = (cfg.get("replay") or {}).get("multiplier") or 1
-# Real wall-clock epochs, like the kernel writes: the driver scopes artifact
+# Real wall-clock epochs, like the engine writes: the driver scopes artifact
 # selection to the current attempt by started_epoch (a stale-summary guard).
 finished = time.time()
 summary = {
@@ -284,7 +284,7 @@ def test_e2e_ratio_one_driver_owns_the_host_collector(tmp_path, monkeypatch):
     """P=1 still hands the host collector to the driver, over the one shard's window.
 
     This is the case the original report was about (ratio-1 host report missing):
-    a kernel-owned collector could miss a short window and idle forever. With the
+    a engine-owned collector could miss a short window and idle forever. With the
     driver owning it, the output lands at <trial_dir>/vm_monitor and is bracketed
     by the shard's marker -- the same contract as P >= 2.
     """

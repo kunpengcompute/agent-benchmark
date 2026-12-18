@@ -294,7 +294,7 @@ def test_load_pool_trajectory_limit_caps_per_template(tmp_path):
 
 def test_load_pool_limit_clamped_to_fleet_share(tmp_path):
     """Oversub linearity clamp: 3 templates, trajectory_limit=N=6, running_concurrency=6.
-    The kernel clamps N to N//T = 6//3 = 2 (the ratio-1 per-template fleet share)
+    The engine clamps N to N//T = 6//3 = 2 (the ratio-1 per-template fleet share)
     so count_t <= fleet_t(ratio 1) and the issue set stays fixed across ratios.
     Without the clamp each template would keep 6 but only 2 run at ratio 1
     (drifting with ratio until k>=T)."""

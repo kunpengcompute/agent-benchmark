@@ -119,7 +119,7 @@ def _auto_compare(output_root: Path) -> None:
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="oversub-bench",
-        description="Sweep the bench-core replay kernel across oversubscription ratios.",
+        description="Sweep the bench-core replay engine across oversubscription ratios.",
     )
     p.add_argument(
         "--sweep-config", default=None, help="sweep-config YAML (all knobs + base_config); CLI flags override it"
@@ -168,7 +168,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--shards",
         default=None,
-        help="kernel processes per trial for admission-free modes (exec_ephemeral/exec_only): "
+        help="engine processes per trial for admission-free modes (exec_ephemeral/exec_only): "
         "'auto' = one shard per ratio (each ~N slots, its own GIL) or an explicit P >= 1 "
         "(P=1 = one shard, keeps the same shard-00/ + merged/ + driver-owned vm_monitor "
         "layout as any P, so ratio-1 trials share one structure with higher ratios). "
@@ -211,7 +211,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="pass --no-vm-monitor through to bench-core (default off)",
     )
     p.add_argument(
-        "--bench-core-bin", nargs="+", default=None, help="command for the kernel subprocess (default bench-core)"
+        "--bench-core-bin", nargs="+", default=None, help="command for the engine subprocess (default bench-core)"
     )
     p.add_argument(
         "--auto-compare",
@@ -224,7 +224,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 # Grace given to bench-core after SIGTERM (terminate) before the hard kill.
-# Must exceed the kernel's partial-flush wall time (series.close +
+# Must exceed the engine's partial-flush wall time (series.close +
 # export_trajectories + write_run_summary -- seconds for a 1152-trajectory
 # fleet; larger fleets or vm_monitor-on may need more). Future: expose as a CLI
 # flag so a heavy aenv+vm_monitor trial can bump it without code change.
@@ -237,7 +237,7 @@ def _run_subprocess(cmd: list[str], log_path: Path, timeout_sec: int) -> int:
     """Run cmd, stream stdout+stderr to log_path; portable hard-kill on timeout.
 
     ``terminate`` -> ``_TERMINATE_GRACE_SEC`` grace -> ``kill``. The grace must
-    exceed the kernel's partial-flush wall time (``series.close`` +
+    exceed the engine's partial-flush wall time (``series.close`` +
     ``export_trajectories`` + ``write_run_summary`` -- seconds for a
     1152-trajectory fleet; larger fleets or vm_monitor-on may need more) so a
     SIGTERM-triggered flush completes before the hard ``kill``. The bench
@@ -257,7 +257,7 @@ def _run_subprocess(cmd: list[str], log_path: Path, timeout_sec: int) -> int:
         except KeyboardInterrupt:
             # Tear down the trial subprocess so Ctrl-C does not orphan a run
             # managing hundreds of sandboxes + a vm_monitor host collector. The
-            # generous grace lets the kernel's SIGTERM-cooperative handler flush
+            # generous grace lets the engine's SIGTERM-cooperative handler flush
             # partial artifacts (run_summary.json / trajectories/index.json)
             # before the hard kill -- _run_trial then captures them as a row.
             proc.terminate()
@@ -275,14 +275,14 @@ def _run_cleanup(args: argparse.Namespace, *, label: str, halt_on_interrupt: boo
 
     Idempotent (lists + kills whatever is still alive). Two callers:
       * pre-trial, so a prior run's leftovers don't corrupt the ratio;
-      * on a Ctrl+C sweep halt, so an interrupted trial (kernel SIGTERM'd
-        mid-stress, which leaves sandboxes for THIS reaper -- the kernel's
+      * on a Ctrl+C sweep halt, so an interrupted trial (engine SIGTERM'd
+        mid-stress, which leaves sandboxes for THIS reaper -- the engine's
         SIGTERM path deliberately skips cleanup so the driver owns teardown)
         does not orphan them when the sweep halts with no next trial to run
         the pre-trial cleanup.
 
     Each ratio must start from a clean host, so the pre-trial call is STRICT:
-    the kernel's cleanup reports ``Cleanup residual: N`` and the driver retries
+    the engine's cleanup reports ``Cleanup residual: N`` and the driver retries
     the cleanup (up to ``_CLEANUP_ATTEMPTS`` passes, with a pause for the server
     to finish in-flight teardowns) until N is zero. If it still cannot verify a
     clean host -- residual > 0, a failed/timed-out cleanup, or an unreachable
@@ -358,9 +358,9 @@ _CLEANUP_RESIDUAL_RE = re.compile(r"Cleanup residual:\s*(\d+|unknown)")
 
 
 def _parse_cleanup_residual(stdout, stderr) -> int | None:
-    """The kernel cleanup's ``Cleanup residual: N`` line (None = unverifiable).
+    """The engine cleanup's ``Cleanup residual: N`` line (None = unverifiable).
 
-    The kernel logs through the stdlib logger to stdout; parse the LAST
+    The engine logs through the stdlib logger to stdout; parse the LAST
     occurrence because a cleanup pass can report per-ratio progress first.
     """
     text = _cleanup_output(stdout, stderr, limit=100_000)
@@ -391,7 +391,7 @@ def _find_reusable_summary(trial_dir: Path, prefix: str) -> Path | None:
     """Locate a finished trial's summary for ``--reuse``.
 
     Sharded trials carry the driver-merged summary at a fixed path; legacy
-    single-process trials keep the kernel's timestamped run dir. Merged first
+    single-process trials keep the engine's timestamped run dir. Merged first
     (it is the trial-level contract); either shape feeds the same
     ``compute_valid`` because the merge is schema-faithful.
     """
@@ -442,7 +442,7 @@ def _run_trial(
     # trajectories, stop-when-done); a no-op for lifecycle. The raw value is
     # passed through (not ``or None``) so 0 stays distinct from unset: M=0 is an
     # explicit "disable M" -- build_trial_config then clears any base
-    # replay.multiplier so a stray base value cannot fire the kernel's
+    # replay.multiplier so a stray base value cannot fire the engine's
     # fixed+exec_ephemeral+M triple (stop_when_done). compute_valid reads 0 as
     # falsy (``if multiplier``), identical to unset -- no M-aware floor.
     m = args.multiplier if mode == "exec_ephemeral" else None
@@ -576,7 +576,7 @@ def _run_trial(
         )
 
     # No --scenario here: the trial YAML already carries replay.scenario, so the
-    # kernel resolves the dataset from the config alone.
+    # engine resolves the dataset from the config alone.
     cmd = [*args.bench_core_bin, "--config", str(trial_yaml), "--provider", args.provider]
     if args.no_vm_monitor:
         cmd.append("--no-vm-monitor")
@@ -589,7 +589,7 @@ def _run_trial(
     try:
         rc = _run_subprocess(cmd, trial_dir / "driver.log", args.trial_timeout_sec)
     except KeyboardInterrupt:
-        # The kernel's SIGTERM-cooperative handler flushed partial artifacts
+        # The engine's SIGTERM-cooperative handler flushed partial artifacts
         # (run_summary.json / trajectories/index.json) during the generous
         # terminate-grace; fall through to capture them as an invalid row
         # instead of orphaning the trial from the CSVs.
@@ -667,7 +667,7 @@ def _run_sharded_trial(
     index: int,
     total: int,
 ) -> dict | None:
-    """Run one trial as P kernel subprocesses; merge back to a single trial row.
+    """Run one trial as P engine subprocesses; merge back to a single trial row.
 
     Thin composition: planning / per-shard config derivation / group supervision
     / the driver-owned host collector / artifact merging all live in
@@ -716,7 +716,7 @@ def _run_sharded_trial(
         result = ShardGroupRunner(commands, [spec.log_path for spec in plan.specs], args.trial_timeout_sec).run()
     finally:
         # Order matters: close the bracket (the collector's sampling window),
-        # then let it export. On an interrupt mirror the kernel: a short wait for
+        # then let it export. On an interrupt mirror the engine: a short wait for
         # the fast artifact instead of a 300 s export block after Ctrl+C.
         if bracket is not None:
             bracket.stop()
@@ -940,7 +940,7 @@ def main(argv: list[str] | None = None) -> int:
         output_root,
     )
     logger.info(
-        "shards=%s: admission-free modes (exec_ephemeral/exec_only) run one kernel "
+        "shards=%s: admission-free modes (exec_ephemeral/exec_only) run one engine "
         "process per shard ('auto' = P=ratio, ~N slots each); lifecycle "
         "always single-process (full-scale, not sharded)",
         args.shards,
@@ -956,7 +956,7 @@ def main(argv: list[str] | None = None) -> int:
                 break
             if row is not None and row.get("_interrupted"):
                 logger.warning("[interrupted] partial results preserved; halting sweep")
-                # The interrupted trial's kernel was SIGTERM'd mid-stress, so it
+                # The interrupted trial's engine was SIGTERM'd mid-stress, so it
                 # skipped cleanup (the driver owns teardown); with the sweep
                 # halting there is no next trial to run the pre-trial cleanup,
                 # so tear down the leftovers here.

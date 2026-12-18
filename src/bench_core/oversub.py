@@ -1,28 +1,28 @@
 """Oversubscription benchmark sweep driver.
 
-Runs the bench-core replay kernel across a matrix of memory/CPU
+Runs the bench-core replay engine across a matrix of memory/CPU
 oversubscription ratios: ``running_concurrency`` (N) is the ratio basis (from
 the base config), ``total_count = N * ratio (k)`` scales per trial. For
 ``lifecycle`` the running fleet is the FULL ``k*N`` (all sandboxes pause/resume
 concurrently); the admission-free exec modes run ``k*N`` by construction. One
 ``bench-core`` invocation per trial; the driver reads each trial's
-machine-readable ``run_summary.json`` (the only contract with the kernel) and
+machine-readable ``run_summary.json`` (the only contract with the engine) and
 aggregates per-trial + per-ratio degradation curves.
 
 Inspired by ``replay-aenv-main/scripts/run_pause_resume_oversubscription_benchmark.py``
-but leaner (~400 lines) because the kernel owns the per-trial lifecycle,
+but leaner (~400 lines) because the engine owns the per-trial lifecycle,
 admission, observability, trajectory export, and vm_monitor orchestration.
 
 Admission-free modes (``exec_ephemeral`` / ``exec_only``) run PROCESS-SHARDED
 by default (``--shards auto`` -> P = ratio): a single CPython process saturates
 one GIL (~1 core, ~50-55 steps/s at N=384) and high-ratio trials turn
-client-bound, so each trial splits into P kernel subprocesses of ~N slots --
+client-bound, so each trial splits into P engine subprocesses of ~N slots --
 the mechanism lives in :mod:`bench_core.oversub_shards`; this driver composes
 it and merges the shard artifacts back into the single-trial
 ``run_summary.json`` / ``trajectories/index.json`` contract, so every
 downstream consumer (validity, CSVs, compare, reuse) is shard-unaware.
 
-The driver directly imports no kernel data-path internals (lifecycle /
+The driver directly imports no engine data-path internals (lifecycle /
 admission / stats / task dispatch) -- only the CLI, the YAML schema, the
 ``run_summary.json`` schema, and the shared ``setup_logging`` CLI helper; the
 host-monitor contract is reached through :mod:`bench_core.oversub_shards`.
@@ -131,7 +131,7 @@ def default_running_concurrency(base: dict) -> int:
 
 
 # Default outer wall-clock per trial (seconds). A defense-in-depth safety net: a
-# hung kernel subprocess (e.g. a pathological post-kill render) cannot block the
+# hung engine subprocess (e.g. a pathological post-kill render) cannot block the
 # sweep indefinitely. 21600s = 6h -- generous enough that a legitimate large
 # lifecycle trial (1152 trajectories, replay + render) completes well within it,
 # while still catching a multi-hour hang instead of waiting forever. Override per
@@ -215,7 +215,7 @@ def build_trial_config(
     ``report.filename_prefix``. Everything else passes through unchanged --
     notably ``test.round_count`` (the work-amount knob: how many passes of the
     fleet). A trial ends at whichever comes first: ``round_count`` rounds OR
-    ``test.duration`` seconds (the kernel's own ``round_count``/``duration``
+    ``test.duration`` seconds (the engine's own ``round_count``/``duration``
     whichever-first semantics; see config/common/replay.yaml). Set
     ``round_count: 1`` (base default) for a bounded one-pass trial, ``0`` for a
     sustained-until-duration window.
@@ -224,7 +224,7 @@ def build_trial_config(
     target = ratio * n
     cfg.setdefault("sandbox", {})["total_count"] = target
     # Lifecycle oversub runs the FULL fleet: rc = target (== total_count), so
-    # the kernel builds no running-slot cap and all k*N sandboxes pause/resume
+    # the engine builds no running-slot cap and all k*N sandboxes pause/resume
     # CONCURRENTLY -- the ratio-k load is k*N simultaneous resumes, not N slots
     # multiplexed over k*N paused snapshots. Admission-free exec modes keep
     # rc = N (they are already full-fleet by construction), which also stays the
@@ -232,20 +232,20 @@ def build_trial_config(
     cfg.setdefault("replay", {})["running_concurrency"] = target if mode == "lifecycle" else n
     # Fix the issue set across ratios so only concurrency varies. Sets
     # trajectory_limit=N (the single-template strategy: first N per template).
-    # For multi-template (T>1) the kernel's ``load_pool`` further clamps this to
+    # For multi-template (T>1) the engine's ``load_pool`` further clamps this to
     # N//T (the ratio-1 per-template fleet share under the balanced fleet) so
     # count_t <= fleet_t(ratio 1) and the running issue set stays fixed across
     # ratios -- without that clamp, capping to N lets only N/T issues per
     # template run at ratio 1 and the set grows with ratio until k>=T, drifting
     # the baseline. The driver cannot compute T itself (the trajectory pool /
     # manifest live on the test host, not necessarily the driver's box), so the
-    # clamp is kernel-side. Per-template (not global first-N) keeps every
+    # clamp is engine-side. Per-template (not global first-N) keeps every
     # template covered in a multi-template manifest.
     cfg["replay"]["trajectory_limit"] = n
     cfg["replay"]["mode"] = mode
     # The dataset is part of the trial's inputs, so it belongs in trial.yaml
     # (and the shard configs derived from it) rather than in a per-subprocess
-    # CLI flag: the kernel then resolves the pool from the config alone, and the
+    # CLI flag: the engine then resolves the pool from the config alone, and the
     # scenario is recorded in every artifact the trial writes.
     if scenario is not None:
         cfg["replay"]["scenario"] = scenario
@@ -263,7 +263,7 @@ def build_trial_config(
     # multiplier (M): N>0 -> switch this trial to fixed+exec_ephemeral+M (the
     # fleet runs M trajectories per shell of work -- ratio*N*M in total -- from
     # one shared queue, then exits, stop-when-done); 0 -> explicitly disable M
-    # (clear any base replay.multiplier so the kernel's stop_when_done triple
+    # (clear any base replay.multiplier so the engine's stop_when_done triple
     # cannot fire on a stray base value, and keep the base benchmark_mode);
     # None -> leave the base untouched.
     # total_count/round_size/trajectory_limit are retained for config-object
@@ -278,7 +278,7 @@ def build_trial_config(
 
 
 def parse_run_summary(path: Path | str) -> dict:
-    """Read a trial's ``run_summary.json`` (the kernel's raw-facts contract)."""
+    """Read a trial's ``run_summary.json`` (the engine's raw-facts contract)."""
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
@@ -297,7 +297,7 @@ def compute_valid(
     trajectories and is valid when it actually ran (close to) the full running
     fleet without over-admitting:
 
-      * ``return_code == 0`` (the kernel subprocess succeeded),
+      * ``return_code == 0`` (the engine subprocess succeeded),
       * the summary recorded no ``error`` (a merged sharded summary has no rc;
         a dead shard surfaces here instead),
       * ``throughput.total >= 0.9 * expected``. ``expected = N`` by default
@@ -386,7 +386,7 @@ def compute_valid(
 #                         a server-side variable being diagnosed, not workload.
 #
 # Interrupted trials: a trial halted mid-run by Ctrl-C / driver SIGTERM (the
-# kernel's SIGTERM-cooperative `finally` flushes a PARTIAL run_summary.json +
+# engine's SIGTERM-cooperative `finally` flushes a PARTIAL run_summary.json +
 # trajectories/index.json) surfaces here as ``return_code == 130`` and
 # ``valid == False`` -- its ``total`` / ``wall_sec`` reflect only what ran
 # before the interrupt, which is itself the degradation signal (a ratio that
@@ -447,7 +447,7 @@ RATIO_COLUMNS = [
     "stress_throughput_gain_vs_1_1_pct",
 ]
 
-# Per-trajectory timing breakdown columns. Sourced from the kernel-emitted
+# Per-trajectory timing breakdown columns. Sourced from the engine-emitted
 # ``time_breakdown_sec`` sub-dict in trajectories/index.json; together they
 # decompose ``elapsed_sec`` into exec / lifecycle-API (resume+pause) /
 # inter-step think delay / create+kill cost / queueing waits, so a reader can
@@ -478,7 +478,7 @@ _TRAJECTORY_BREAKDOWN_COLUMNS = [
     "command_rate_pacing_wait_sec",
     "running_slot_held_sec",
     # Legacy-compat aliases for the old agent-benchmark CSV parser. Each maps
-    # EXACTLY onto a kernel-measured segment (see
+    # EXACTLY onto a engine-measured segment (see
     # trajectory_export._BREAKDOWN_ALIASES): command_wait == exec_sec (the
     # pure command body), post_command_pause == pause_sec, command_start ==
     # command_rate_pacing_wait (the "command" QPS dispatch wait).
@@ -605,7 +605,7 @@ def _cmd_exec_stats(traj_rows: list[dict]) -> dict[tuple[str, int], tuple[float,
     Per-cmd exec time = a run's ``exec_sec / n_steps``, over runs that executed
     at least one step and had **no failed steps** (a failed run carries
     truncated / zero exec that would drag the mean down -- the same exclusion
-    rule as the kernel's per-action latency stats). ``avg`` is the true
+    rule as the engine's per-action latency stats). ``avg`` is the true
     per-cmd mean ``sum(exec) / sum(steps)``; ``median`` is the median of
     per-run means (robust to run-length outliers). Keys absent when a ratio
     has no qualifying run (callers default to 0.0, matching _median).
@@ -761,7 +761,7 @@ def _trajectory_rows(trials: list[dict]) -> list[dict]:
     a reader can attribute each run's ``elapsed_sec``; a ``groupby
     trajectory_id`` over the per-run rows yields the per-trajectory median.
     ``started_at``/``completed_at`` carry each run's wall-clock bounds (from
-    the kernel's per-run ``started_epoch``/``completed_epoch``) so a reader can
+    the engine's per-run ``started_epoch``/``completed_epoch``) so a reader can
     see when a run actually occupied its slot.
 
     Backward compat: an older index.json without ``runs[]`` yields one row per

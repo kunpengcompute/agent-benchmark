@@ -125,7 +125,7 @@ def test_build_provider_reads_aenv_block_not_e2b():
     """build_provider must read the `aenv:` block, not `e2b:` (BLOCKER regression)."""
     from env_provider.aenv import build_provider
 
-    kernel_cfg = KernelConfig(workflow_type="replay", total_count=1)
+    engine_cfg = KernelConfig(workflow_type="replay", total_count=1)
     raw = {
         "e2b": {
             "template": "e2b-tpl",
@@ -137,7 +137,7 @@ def test_build_provider_reads_aenv_block_not_e2b():
             "env": {"E2B_API_URL": "http://127.0.0.1:8000"},
         },
     }
-    provider = build_provider(kernel_cfg, raw)
+    provider = build_provider(engine_cfg, raw)
 
     # The AenvProvider must have consumed the aenv block, not e2b.
     assert provider._config.template == "aenv-tpl"

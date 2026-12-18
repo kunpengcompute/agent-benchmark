@@ -5,7 +5,7 @@ and the admission snapshot already hold -- it consumes them, never recomputes
 an independent path. Written for replay workflows only (browser/coding/
 document have different success semantics and no consumer yet).
 
-Layering rule: RAW FACTS ONLY. The kernel does not know it is "ratio k of a
+Layering rule: RAW FACTS ONLY. The engine does not know it is "ratio k of a
 sweep," so it emits what happened; the oversub driver computes ``valid``.
 """
 from __future__ import annotations
@@ -40,7 +40,7 @@ def write_run_summary(
     Returns the path written, or ``None`` when skipped (non-replay workflow).
     Consumes ``ReplayObservability`` + ``stats_collector.admission_snapshot``
     + each sandbox's ``ReplayMetrics`` accumulators -- it never recomputes a
-    metric the kernel already holds. See module docstring for the layering rule.
+    metric the engine already holds. See module docstring for the layering rule.
     """
     if config.workflow_type != "replay":
         return None

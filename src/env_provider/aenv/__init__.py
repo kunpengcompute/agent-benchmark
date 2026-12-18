@@ -82,9 +82,9 @@ except ImportError:
 
 
 def build_provider(config: KernelConfig, raw_config: dict) -> AenvProvider:
-    """Construct an AenvProvider from a raw YAML dict (kernel smoke path).
+    """Construct an AenvProvider from a raw YAML dict (engine smoke path).
 
-    Mirrors ``env_provider.e2b.build_provider``: the kernel's KernelConfig is
+    Mirrors ``env_provider.e2b.build_provider``: the engine's KernelConfig is
     already built; the e2b-style Config is rebuilt here from the ``aenv:``
     block (same shape as ``e2b:``, with ``E2B_API_URL`` pointing at the AENV
     server).
@@ -145,13 +145,13 @@ class AenvProvider(E2BProvider):
         the firecracker under a new pid (AENV pause kills the process; resume
         takes a fresh one from the warm pool), so the pid is unstable and
         re-binding per resume would block the stress path (post-resume commands
-        depend on the binding). Read the replay mode off the kernel's workflow
+        depend on the binding). Read the replay mode off the engine's workflow
         view; a missing/non-replay config skips (backward compat: ``ccl_bind``
         is a no-op outside exec_only / exec_ephemeral).
         """
         if not getattr(self._config, "ccl_bind", False):
             return False
-        wf = getattr(self._kernel_config, "workflow_config", None)
+        wf = getattr(self._engine_config, "workflow_config", None)
         mode = getattr(wf, "replay_mode", None)
         if mode not in ("exec_only", "exec_ephemeral"):
             logger.warning(
@@ -167,7 +167,7 @@ class AenvProvider(E2BProvider):
     def _bind_ccl(self, state) -> None:
         """Pin one sandbox's firecracker to its CCL. Best-effort; never raises.
 
-        ``state.sandbox_id`` is the 1-based kernel sequence; the CCL index is
+        ``state.sandbox_id`` is the 1-based engine sequence; the CCL index is
         0-based (``sandbox_id - 1``), matching the reference's ``index - 1``
         convention. Failed/no-handle states have ``sandbox_obj is None`` ->
         empty sandbox_id -> the bind helper skips with a warning.
@@ -254,7 +254,7 @@ class AenvProvider(E2BProvider):
             mgr._slot_templates[index] = result.get("template")
             ready = mgr._ready_checker().check(
                 mgr._handle_of(state),
-                self._kernel_config.workflow_type,
+                self._engine_config.workflow_type,
                 label,
             )
             mgr._apply_ready(state, ready, create_elapsed=result["create_elapsed"])

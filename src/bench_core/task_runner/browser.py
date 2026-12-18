@@ -508,7 +508,7 @@ class BrowserConfig(WorkflowConfigBase):
             warmup_delay=b.get("warmup_delay", 10),
         )
 
-    def validate(self, kernel_config: KernelConfig) -> None:
+    def validate(self, engine_config: KernelConfig) -> None:
         """No cross-section checks today (browser / warmup are self-contained)."""
         return None
 

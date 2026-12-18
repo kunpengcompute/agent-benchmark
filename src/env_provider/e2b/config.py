@@ -18,7 +18,7 @@ than sending the placeholder to the SDK as a real token. Mirrors
 
 Legacy ``e2b_bench`` keeps its own ``e2b_bench/config.py`` (with the old-schema
 load_from_yaml / merge_with_args / from_args CLI flow and the full _FieldSpec
-table); this module is the src kernel's backend config and is consumed only by
+table); this module is the src engine's backend config and is consumed only by
 :func:`env_provider.e2b.build_provider`.
 """
 from __future__ import annotations

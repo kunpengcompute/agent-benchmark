@@ -1,7 +1,7 @@
 # config/common/browser.yaml
 # Unified browser benchmark config — backend-agnostic (E2B + Docker).
 #
-# Read by the src kernel (bench_core). Either backend block below loads into its
+# Read by the src engine (bench_core). Either backend block below loads into its
 # provider Config; the shared stress sections (sandbox / create_batch /
 # task_batch / browser / test / report / workflow_type) load into KernelConfig.
 # Pick the backend with --provider; the SAME stress profile runs on either:
@@ -62,7 +62,7 @@ docker:
   memory_limit: "2g"                       # Memory limit per container (-m)
   create_timeout: 300                      # Container creation timeout (seconds)
   # Readiness (browser port probe, coding uname, document validate) is a workflow
-  # concern owned by the kernel's ReadyChecker -- provider-transparent, so no
+  # concern owned by the engine's ReadyChecker -- provider-transparent, so no
   # port_check block here. See src/env_provider/_ready.py.
 
 # === shared stress sections (all -> KernelConfig) ===

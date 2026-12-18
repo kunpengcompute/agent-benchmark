@@ -14,7 +14,7 @@ port/timing fields; a YAML ``docker:`` block with just image + resources loads.
 
 Legacy ``docker_bench`` keeps its own ``docker_bench/config.py`` (with the
 old-schema load_from_yaml / merge_with_args / from_args CLI flow); this module
-is the src kernel's backend config and is consumed only by
+is the src engine's backend config and is consumed only by
 :func:`env_provider.docker.build_provider`.
 """
 from __future__ import annotations

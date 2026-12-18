@@ -44,8 +44,8 @@ class FakeManager(BaseSandboxManager):
     _noun = "Sandbox"
     _set_killed_on_cleanup = False
 
-    def __init__(self, kernel_config, stop_event, *, create_fails=(), ready_fails=()):
-        super().__init__(kernel_config, stop_event)
+    def __init__(self, engine_config, stop_event, *, create_fails=(), ready_fails=()):
+        super().__init__(engine_config, stop_event)
         self.created: list[int] = []
         self.killed: list[int] = []
         self.seen_templates: list[tuple[int, str | None]] = []
@@ -97,7 +97,7 @@ class FakeManager(BaseSandboxManager):
         return checker
 
 
-def _kernel_config(total_count=4, create_batch_size=None, create_batch_interval_sec=None):
+def _engine_config(total_count=4, create_batch_size=None, create_batch_interval_sec=None):
     from bench_core.config import KernelConfig
 
     return KernelConfig(
@@ -111,7 +111,7 @@ def _kernel_config(total_count=4, create_batch_size=None, create_batch_interval_
 # ---------------------------------------------------------------------- create
 class TestCreateAll:
     def test_concurrent_create_marks_ready(self):
-        mgr = FakeManager(_kernel_config(total_count=3), Event())
+        mgr = FakeManager(_engine_config(total_count=3), Event())
         states = mgr.create_all()
 
         assert sorted(states) == [1, 2, 3]
@@ -121,7 +121,7 @@ class TestCreateAll:
 
     def test_create_all_paced_and_concurrency_capped(self):
         mgr = FakeManager(
-            _kernel_config(total_count=4, create_batch_size=2, create_batch_interval_sec=0),
+            _engine_config(total_count=4, create_batch_size=2, create_batch_interval_sec=0),
             Event(),
         )
         states = mgr.create_all()
@@ -131,7 +131,7 @@ class TestCreateAll:
 
     def test_create_all_spaces_launch_starts(self):
         mgr = FakeManager(
-            _kernel_config(total_count=3, create_batch_interval_sec=0.05),
+            _engine_config(total_count=3, create_batch_interval_sec=0.05),
             Event(),
         )
         import time
@@ -144,7 +144,7 @@ class TestCreateAll:
         assert elapsed >= 0.08  # 3 starts spaced 0.05s -> at least two gaps
 
     def test_create_fail_marks_failed(self):
-        mgr = FakeManager(_kernel_config(total_count=3), Event(), create_fails={2})
+        mgr = FakeManager(_engine_config(total_count=3), Event(), create_fails={2})
         states = mgr.create_all()
 
         assert states[2].creation_metrics.status == BackendSandboxStatus.FAILED
@@ -152,7 +152,7 @@ class TestCreateAll:
         assert states[1].creation_metrics.status == BackendSandboxStatus.PORT_READY
 
     def test_ready_fail_marks_port_failed(self):
-        mgr = FakeManager(_kernel_config(total_count=3), Event(), ready_fails={3})
+        mgr = FakeManager(_engine_config(total_count=3), Event(), ready_fails={3})
         states = mgr.create_all()
 
         assert states[3].creation_metrics.status == BackendSandboxStatus.PORT_FAILED
@@ -163,7 +163,7 @@ class TestCreateAll:
         stop = Event()
         stop.set()
         mgr = FakeManager(
-            _kernel_config(total_count=4, create_batch_size=2, create_batch_interval_sec=0),
+            _engine_config(total_count=4, create_batch_size=2, create_batch_interval_sec=0),
             stop,
         )
         states = mgr.create_all()
@@ -175,7 +175,7 @@ class TestCreateAll:
 # ----------------------------------------------------------------------- detect
 class TestDetectExisting:
     def test_detect_attaches_and_marks_ready(self):
-        mgr = FakeManager(_kernel_config(), Event())
+        mgr = FakeManager(_engine_config(), Event())
         states = mgr.detect_existing()
 
         assert sorted(states) == [1, 2]
@@ -184,7 +184,7 @@ class TestDetectExisting:
         assert states[1].creation_metrics.port_wait_elapsed == 0.5
 
     def test_detect_empty_list_returns_empty(self):
-        mgr = FakeManager(_kernel_config(), Event())
+        mgr = FakeManager(_engine_config(), Event())
         mgr._list_existing = lambda: []  # type: ignore[method-assign]
         assert mgr.detect_existing() == {}
 
@@ -195,7 +195,7 @@ class TestCleanupExisting:
         # --cleanup lists fresh, attaches each, kills each -- WITHOUT the
         # readiness probe (we are tearing down, not running tasks), so a dead
         # sandbox or a service-down browser container can't stall teardown.
-        mgr = FakeManager(_kernel_config(), Event())
+        mgr = FakeManager(_engine_config(), Event())
         mgr._list_existing = lambda: [FakeListed("sbx-a"), FakeListed("sbx-b")]  # type: ignore[assignment]
 
         killed = mgr.cleanup_existing()
@@ -208,13 +208,13 @@ class TestCleanupExisting:
         assert mgr._ready is None
 
     def test_empty_list_kills_none(self):
-        mgr = FakeManager(_kernel_config(), Event())
+        mgr = FakeManager(_engine_config(), Event())
         mgr._list_existing = lambda: []  # type: ignore[assignment]
         assert mgr.cleanup_existing() == 0
         assert mgr.killed == []
 
     def test_list_failure_returns_zero(self):
-        mgr = FakeManager(_kernel_config(), Event())
+        mgr = FakeManager(_engine_config(), Event())
 
         def boom():
             raise RuntimeError("list API down")
@@ -224,7 +224,7 @@ class TestCleanupExisting:
         assert mgr.killed == []
 
     def test_one_kill_error_does_not_abort_rest(self):
-        mgr = FakeManager(_kernel_config(), Event())
+        mgr = FakeManager(_engine_config(), Event())
         mgr._list_existing = lambda: [FakeListed("a"), FakeListed("b"), FakeListed("c")]  # type: ignore[assignment]
         # Make the second attach fail; the others must still be killed.
         original_attach = mgr._attach
@@ -246,7 +246,7 @@ class TestCleanupExisting:
 # --------------------------------------------------------------------- cleanup
 class TestCleanupAll:
     def test_kill_all_marks_stopped_by_cleanup(self):
-        mgr = FakeManager(_kernel_config(total_count=3), Event())
+        mgr = FakeManager(_engine_config(total_count=3), Event())
         mgr.create_all()
         mgr.cleanup_all()
 
@@ -259,7 +259,7 @@ class TestCleanupAll:
         # Ephemeral per-round kill_one marks torn_down -> cleanup_all must skip
         # (no misleading "not found" re-kill). A FAILED kill must NOT be marked
         # torn_down, so this cleanup retries it (no leak).
-        mgr = FakeManager(_kernel_config(total_count=3), Event())
+        mgr = FakeManager(_engine_config(total_count=3), Event())
         mgr.create_all()
         mgr._states[1].torn_down = True  # already killed per-round
 
@@ -279,7 +279,7 @@ class TestCleanupAll:
         assert mgr._states[3].torn_down is True
 
     def test_no_handle_skipped(self):
-        mgr = FakeManager(_kernel_config(total_count=2), Event(), create_fails={1, 2})
+        mgr = FakeManager(_engine_config(total_count=2), Event(), create_fails={1, 2})
         mgr.create_all()  # both failed -> no handle
         mgr.cleanup_all()
         assert mgr.killed == []
@@ -288,14 +288,14 @@ class TestCleanupAll:
         class KillSetsStatus(FakeManager):
             _set_killed_on_cleanup = True
 
-        mgr = KillSetsStatus(_kernel_config(total_count=2), Event())
+        mgr = KillSetsStatus(_engine_config(total_count=2), Event())
         mgr.create_all()
         mgr.cleanup_all()
 
         assert all(s.creation_metrics.status == BackendSandboxStatus.KILLED for s in mgr._states.values())
 
     def test_already_offline_not_marked_stopped(self):
-        mgr = FakeManager(_kernel_config(total_count=2), Event())
+        mgr = FakeManager(_engine_config(total_count=2), Event())
         mgr.create_all()
         mgr._states[1].is_alive = False  # already offline before cleanup
         mgr.cleanup_all()
@@ -307,7 +307,7 @@ class TestCleanupAll:
 class TestCreateAllTemplates:
     def test_create_all_threads_templates_to_create_single(self):
         # _FakeManager records (index, template) seen by _create_single.
-        mgr = FakeManager(_kernel_config(total_count=3), Event())
+        mgr = FakeManager(_engine_config(total_count=3), Event())
         mgr.create_all(templates={0: "swb-a", 1: "swb-b", 2: "swb-a"})
         seen = {i: t for i, t in mgr.seen_templates}
         assert seen[1] == "swb-a"  # slot 0 -> sandbox_id 1
@@ -317,21 +317,21 @@ class TestCreateAllTemplates:
         assert mgr._slot_templates == {1: "swb-a", 2: "swb-b", 3: "swb-a"}
 
     def test_create_all_none_templates_passes_none_per_slot(self):
-        mgr = FakeManager(_kernel_config(total_count=2), Event())
+        mgr = FakeManager(_engine_config(total_count=2), Event())
         mgr.create_all()  # no templates
         assert all(t is None for _, t in mgr.seen_templates)
 
     def test_create_all_records_template_on_failure(self):
         # Failed creates still record the resolved template in _slot_templates,
         # so downstream code can inspect the per-slot mapping regardless of outcome.
-        mgr = FakeManager(_kernel_config(total_count=2), Event(), create_fails={2})
+        mgr = FakeManager(_engine_config(total_count=2), Event(), create_fails={2})
         mgr.create_all(templates={0: "swb-a", 1: "swb-b"})
         assert mgr._slot_templates[1] == "swb-a"
         assert mgr._slot_templates[2] == "swb-b"  # failure path still records
         assert mgr._states[2].creation_metrics.status == BackendSandboxStatus.FAILED
 
     def test_create_paced_threads_templates(self):
-        cfg = _kernel_config(total_count=4, create_batch_size=2, create_batch_interval_sec=0)
+        cfg = _engine_config(total_count=4, create_batch_size=2, create_batch_interval_sec=0)
         mgr = FakeManager(cfg, Event())
         mgr.create_all(templates={0: "t0", 1: "t1", 2: "t2", 3: "t3"})
         seen = {i: t for i, t in mgr.seen_templates}
@@ -355,7 +355,7 @@ class TestListStates:
             def __init__(self, state):
                 self.state = state
 
-        mgr = FakeManager(_kernel_config(), Event())
+        mgr = FakeManager(_engine_config(), Event())
         mgr._list_existing = lambda: [  # type: ignore[method-assignment]
             _Listed(_EnumState("RUNNING")),
             _Listed(_EnumState("RUNNING")),
@@ -368,7 +368,7 @@ class TestListStates:
         assert mgr.list_states() == {"running": 3, "paused": 1, "failed": 1, "unknown": 1}
 
     def test_empty_fleet_is_an_empty_mapping(self):
-        mgr = FakeManager(_kernel_config(), Event())
+        mgr = FakeManager(_engine_config(), Event())
         mgr._list_existing = lambda: []  # type: ignore[method-assignment]
         assert mgr.list_states() == {}
 
@@ -379,7 +379,7 @@ class TestUnconfirmedKillOrphans:
         kill was never confirmed, overwriting its state would drop the only
         handle to a live sandbox; it must survive as an orphan and be reaped by
         cleanup_all."""
-        mgr = FakeManager(_kernel_config(total_count=1), Event())
+        mgr = FakeManager(_engine_config(total_count=1), Event())
         predecessor = mgr._new_state(1)
         predecessor.sandbox_obj = object()
         mgr._states[1] = predecessor
@@ -393,7 +393,7 @@ class TestUnconfirmedKillOrphans:
         assert mgr.killed == [1, 1]  # successor slot state + orphan
 
     def test_confirmed_kill_is_not_orphaned(self):
-        mgr = FakeManager(_kernel_config(total_count=1), Event())
+        mgr = FakeManager(_engine_config(total_count=1), Event())
         predecessor = mgr._new_state(1)
         predecessor.sandbox_obj = object()
         predecessor.torn_down = True
@@ -411,7 +411,7 @@ class TestPendingCreateSweep:
         """A timeout create whose outcome was unknown at the reconcile deadline
         is remembered by its bench_attempt token; if the server finishes the
         launch later, cleanup_all sweeps it by metadata so the trial ends clean."""
-        mgr = FakeManager(_kernel_config(total_count=1), Event())
+        mgr = FakeManager(_engine_config(total_count=1), Event())
         mgr._pending_create_tokens = {"tok-1"}
         mgr._list_existing = lambda: [  # type: ignore[assignment]
             FakeListed("sbx-late", {"bench_attempt": "tok-1"}),
@@ -428,7 +428,7 @@ class TestPendingCreateSweep:
 
         monkeypatch.setattr(_base, "_PENDING_SWEEP_SEC", 0.01)
         monkeypatch.setattr(_base, "_PENDING_SWEEP_POLL_SEC", 0.001)
-        mgr = FakeManager(_kernel_config(total_count=1), Event())
+        mgr = FakeManager(_engine_config(total_count=1), Event())
         mgr._pending_create_tokens = {"tok-never"}
         mgr._list_existing = lambda: []  # type: ignore[assignment]
 

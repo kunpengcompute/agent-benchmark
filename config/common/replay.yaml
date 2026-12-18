@@ -175,7 +175,7 @@ replay:
                                # driver overrides it to k*N for lifecycle (full-scale).
   # The two control-plane knobs below are INDEPENDENT, not a pair: omitting one
   # bypasses only its own concern. Default (both omitted): no rate shaping, no
-  # concurrency fuse -- the kernel paces nothing. Enable either alone or both.
+  # concurrency fuse -- the engine paces nothing. Enable either alone or both.
   # control_plane_qps: 1000.0          # rate-pacing 1/qps dispatch shaping (a RATE
                                         # control). Omit = unlimited (default). Enable to
                                         # smooth bursty control-plane traffic; calibrate

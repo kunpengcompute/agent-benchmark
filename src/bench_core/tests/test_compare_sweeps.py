@@ -537,7 +537,7 @@ def test_per_ratio_lifecycle_overhead_chart_skips_for_exec_only(tmp_path):
     """exec_only emits no lifecycle_overhead (cells NaN), so Block 3 self-skips
     -- the Per-ratio sheet carries only the absolute + degradation charts, and
     no "Lifecycle overhead" banner row. Mirrors the real driver, which leaves
-    the cell empty when the kernel reports no lifecycle_overhead."""
+    the cell empty when the engine reports no lifecycle_overhead."""
     arm = _seed_series(tmp_path / "arm", ratios=[1, 2], mode="exec_only", elapsed={(1, "t0"): 2.0, (2, "t0"): 4.0})
     x86 = _seed_series(tmp_path / "x86", ratios=[1, 2], mode="exec_only", elapsed={(1, "t0"): 1.0, (2, "t0"): 2.0})
     manifest = {

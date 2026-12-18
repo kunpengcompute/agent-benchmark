@@ -62,7 +62,7 @@ class ReplayConfig(WorkflowConfigBase):
     Range checks (``replay_running_concurrency`` / ``control_plane_*`` / lifecycle
     knobs) and the ``replay_mode`` allowed-set live in ``validate`` -- the sole view
     with real cross-section checks (``running_concurrency <= total_count`` reads
-    ``kernel_config``). The ``exec_only -> ready_probe=False`` normalization lives
+    ``engine_config``). The ``exec_only -> ready_probe=False`` normalization lives
     in ``__post_init__``."""
 
     replay_trajectory_dir: str = "trajectories"
@@ -101,7 +101,7 @@ class ReplayConfig(WorkflowConfigBase):
     # step 0 is the injected ``ln -sfn /<repo> /testbed`` bootstrap, so set 1
     # alongside ``workdir: /testbed``. 0 (default) = the workdir pre-exists;
     # apply it from step 0 (unchanged behavior). Scenario-declared, not
-    # inferred -- the kernel stays host/scenario-agnostic.
+    # inferred -- the engine stays host/scenario-agnostic.
     replay_workdir_bootstrap_steps: int = 0
     # Materialize the workdir as a REAL directory instead of a symlink.
     # swe-bench step 0 injects ``ln -sfn /<repo> /testbed``; GNU find does
@@ -203,7 +203,7 @@ class ReplayConfig(WorkflowConfigBase):
             replay_site_preflight=r.get("site_preflight", True),
         )
 
-    def validate(self, kernel_config: KernelConfig) -> None:
+    def validate(self, engine_config: KernelConfig) -> None:
         """Range checks + the sole cross-section (running_concurrency <= total_count)."""
         if self.replay_scenario == "webarena" and self.replay_target_host is None:
             logger.warning(
@@ -227,10 +227,10 @@ class ReplayConfig(WorkflowConfigBase):
                 raise WorkflowConfigError(
                     f"replay_running_concurrency must be >= 1, got {self.replay_running_concurrency}"
                 )
-            if self.replay_running_concurrency > kernel_config.total_count:
+            if self.replay_running_concurrency > engine_config.total_count:
                 raise WorkflowConfigError(
                     f"replay_running_concurrency ({self.replay_running_concurrency}) must be <= "
-                    f"total_count ({kernel_config.total_count})"
+                    f"total_count ({engine_config.total_count})"
                 )
         if self.replay_trajectory_limit is not None and self.replay_trajectory_limit < 1:
             raise WorkflowConfigError(f"replay_trajectory_limit must be >= 1, got {self.replay_trajectory_limit}")
@@ -241,14 +241,14 @@ class ReplayConfig(WorkflowConfigBase):
         # exec_ephemeral branch; round_robin uses round_count). Warn so a stray
         # value under another mode surfaces instead of being silently ignored.
         if self.replay_multiplier is not None and (
-            self.replay_mode != "exec_ephemeral" or kernel_config.benchmark_mode != "fixed"
+            self.replay_mode != "exec_ephemeral" or engine_config.benchmark_mode != "fixed"
         ):
             logger.warning(
                 "replay.multiplier=%d set but mode=%r / benchmark_mode=%r -- consulted only "
                 "in fixed+exec_ephemeral; ignoring.",
                 self.replay_multiplier,
                 self.replay_mode,
-                kernel_config.benchmark_mode,
+                engine_config.benchmark_mode,
             )
         if self.replay_control_plane_qps is not None and self.replay_control_plane_qps <= 0:
             raise WorkflowConfigError(f"replay_control_plane_qps must be > 0, got {self.replay_control_plane_qps}")

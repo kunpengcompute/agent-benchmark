@@ -1,17 +1,17 @@
 """Driver-side interrupt / partial-flush capture for ``oversub-bench``.
 
-Companion to ``test_bench_interrupt.py`` (kernel side). Covers the driver's
+Companion to ``test_bench_interrupt.py`` (engine side). Covers the driver's
 half of the no-stats-on-interrupt contract: when a trial is interrupted
-mid-fleet, the partial ``run_summary.json`` the kernel's ``finally`` flushed
+mid-fleet, the partial ``run_summary.json`` the engine's ``finally`` flushed
 must surface in ``trial-summary.csv`` as an invalid row (rc=130) instead of
 being orphaned, and a user-initiated interrupt must halt the sweep AND tear
-down the interrupted trial's sandboxes (the kernel was SIGTERM'd mid-stress
+down the interrupted trial's sandboxes (the engine was SIGTERM'd mid-stress
 and skipped cleanup -- the driver owns teardown).
 
 Two interrupt flavors, distinguished by whether the DRIVER saw a
 ``KeyboardInterrupt`` (not by the subprocess exit code, which is 130 in both):
 
-  * trial-exit-130: the kernel exited 130 (SIGTERM-cooperative) but the driver
+  * trial-exit-130: the engine exited 130 (SIGTERM-cooperative) but the driver
     was not itself interrupted -> the row is captured invalid and the sweep
     CONTINUES (no ``_interrupted`` sentinel).
   * user-interrupt: the driver's ``_run_subprocess`` raised ``KeyboardInterrupt``
@@ -38,7 +38,7 @@ def _write_stub_bench_core_partial(stub_path, *, exit_code):
     """Stub bench-core: writes a PARTIAL run_summary (succeeded = total//2) +
     trajectories/index.json, then exits ``exit_code``.
 
-    Models a trial interrupted mid-fleet: the kernel's SIGTERM-cooperative
+    Models a trial interrupted mid-fleet: the engine's SIGTERM-cooperative
     ``finally`` flushed partial artifacts (ran half the fleet) before exiting.
     """
     stub_path.write_text(
@@ -133,7 +133,7 @@ def _common_argv(base, out_root, stub):
 
 
 def test_interrupted_trial_exit_130_captured_as_invalid_sweep_continues(tmp_path):
-    """Trial subprocess exits 130 (kernel SIGTERM-cooperative exit) but the
+    """Trial subprocess exits 130 (engine SIGTERM-cooperative exit) but the
     driver was NOT itself interrupted: the partial row is captured
     (rc=130, valid=False) and the sweep CONTINUES (no ``_interrupted``
     sentinel, so main does not halt)."""
@@ -152,7 +152,7 @@ def test_interrupted_trial_exit_130_captured_as_invalid_sweep_continues(tmp_path
 
 def test_user_interrupt_halts_sweep_and_captures_partial_row(tmp_path, monkeypatch):
     """User Ctrl-C of the DRIVER mid-trial: ``_run_subprocess`` raises
-    KeyboardInterrupt (after the kernel flushed a partial summary during the
+    KeyboardInterrupt (after the engine flushed a partial summary during the
     terminate-grace), ``_run_trial`` captures it as rc=130 + ``_interrupted``
     and ``main`` halts the sweep (returns 130, runs no further trials)."""
     stub = tmp_path / "stub_partial_interrupt.py"
@@ -161,7 +161,7 @@ def test_user_interrupt_halts_sweep_and_captures_partial_row(tmp_path, monkeypat
 
     # Run the stub to completion (it writes the partial summary), then raise
     # KeyboardInterrupt to model the user ctrl-c'ing the driver during the
-    # post-trial grace -- the kernel's SIGTERM-cooperative handler has already
+    # post-trial grace -- the engine's SIGTERM-cooperative handler has already
     # flushed partial artifacts, so _run_trial must capture them as a row.
     import bench_core.oversub as oversub_mod
 
@@ -183,8 +183,8 @@ def test_user_interrupt_halts_sweep_and_captures_partial_row(tmp_path, monkeypat
     assert rows[0]["run_summary_path"]  # the partial summary was captured
 
 
-def test_grace_constants_match_kernel_partial_flush_budget():
-    """The terminate-grace must exceed the kernel's partial-flush wall time so a
+def test_grace_constants_match_engine_partial_flush_budget():
+    """The terminate-grace must exceed the engine's partial-flush wall time so a
     SIGTERM-triggered flush completes before the hard kill. Locked at 30s/5s;
     future CLI migration should not silently regress this."""
     from bench_core.oversub import _POSTKILL_GRACE_SEC, _TERMINATE_GRACE_SEC
@@ -384,7 +384,7 @@ def test_user_interrupt_runs_post_interrupt_cleanup(tmp_path, monkeypatch):
     """A Ctrl+C during a trial halts the sweep AND tears down the interrupted
     trial's sandboxes.
 
-    The kernel was SIGTERM'd mid-stress (it skips cleanup -- the driver owns
+    The engine was SIGTERM'd mid-stress (it skips cleanup -- the driver owns
     teardown), and with the sweep halting there is no next trial to run the
     pre-trial cleanup, so ``main`` runs a post-interrupt ``bench-core --cleanup``
     itself. Spies on ``subprocess.run`` (used only by ``_run_cleanup``; the

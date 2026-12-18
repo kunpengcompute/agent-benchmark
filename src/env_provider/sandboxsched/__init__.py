@@ -1,15 +1,15 @@
 """SandboxSched :class:`EnvironmentProvider` adapter.
 
 Wraps :class:`env_provider.sandboxsched.manager.SandboxManager` behind the
-kernel's :class:`env_provider.EnvironmentProvider` contract. The manager owns
+engine's :class:`env_provider.EnvironmentProvider` contract. The manager owns
 the OpenSandbox SDK handles (``SandboxState.sandbox_obj`` -- an async
 ``opensandbox.Sandbox``); the adapter translates those into host-agnostic
 :class:`SandboxInstance` objects and routes ``exec`` calls back through the
-manager's handle table -- the kernel never sees an SDK type.
+manager's handle table -- the engine never sees an SDK type.
 
-This is the only sandboxsched-specific code the kernel ever loads. It is
+This is the only sandboxsched-specific code the engine ever loads. It is
 lazy-imported by ``bench_core.bench._build_provider``, so ``bench_core`` itself
-never depends on the opensandbox SDK -- the layering rule (kernel must not
+never depends on the opensandbox SDK -- the layering rule (engine must not
 import provider packages) holds.
 
 Lifecycle / ephemeral support: the OpenSandbox E2B runtime (Firecracker
@@ -20,7 +20,7 @@ EphemeralCapable`` (``create_one``/``kill_one`` for trajectory mode). It does
 NOT implement ``SnapshotSizeCapable``: the SDK model carries no snapshot byte
 size (``SnapshotInfo`` has only id / status / created_at) and the server
 rejects ``create_snapshot`` from a paused sandbox, so there is no size to
-report -- the kernel skips the ``snapshot_size`` series event for this
+report -- the engine skips the ``snapshot_size`` series event for this
 provider entirely. The containerd runtime has no pause at all; lifecycle
 calls on such a sandbox raise a clear error from the SDK.
 
@@ -54,7 +54,7 @@ from .schemas import SandboxState
 
 logger = logging.getLogger(__name__)
 
-# BackendSandboxStatus.value -> kernel SandboxStatus. The manager sets a
+# BackendSandboxStatus.value -> engine SandboxStatus. The manager sets a
 # BackendSandboxStatus on each state's creation_metrics (PENDING/CREATING/
 # CREATED/PORT_READY/ACTIVE/FAILED/PORT_FAILED/OFFLINE/KILLED -- the shared
 # backend-granular enum from env_provider._base, re-exported via schemas).
@@ -77,11 +77,11 @@ _STATUS_MAP: dict[str, SandboxStatus] = {
 class SandboxSchedProvider(EnvironmentProvider):
     """EnvironmentProvider backed by a SandboxSched :class:`SandboxManager`.
 
-    The adapter holds the kernel's :class:`KernelConfig` (shared stress params)
+    The adapter holds the engine's :class:`KernelConfig` (shared stress params)
     plus the sandboxsched :class:`Config` (connection, sandbox_group, template,
     IDs-file path) plus the stop event. The :class:`SandboxManager` is
-    constructed lazily on first use -- so the kernel can run host-side preflight
-    and fail before any SDK client is built. The kernel never sees the manager
+    constructed lazily on first use -- so the engine can run host-side preflight
+    and fail before any SDK client is built. The engine never sees the manager
     or SDK types directly.
     """
 
@@ -98,8 +98,8 @@ class SandboxSchedProvider(EnvironmentProvider):
     # once a live run passes end to end.
     default_replay_mode = "exec_only"
 
-    def __init__(self, kernel_config: KernelConfig, config: Config, stop_event: threading.Event) -> None:
-        self._kernel_config = kernel_config
+    def __init__(self, engine_config: KernelConfig, config: Config, stop_event: threading.Event) -> None:
+        self._engine_config = engine_config
         self._config = config
         self._stop_event = stop_event
         # Guards the lazy build below (same concurrency story as the manager's
@@ -111,13 +111,13 @@ class SandboxSchedProvider(EnvironmentProvider):
     def manager(self) -> SandboxManager:
         """The wrapped SandboxManager, constructed on first access.
 
-        Lazy so the kernel's preflight / prepare_env / header-print can run (and
+        Lazy so the engine's preflight / prepare_env / header-print can run (and
         fail) before any SDK client is built. Tests inject a mock by setting
         ``_manager`` directly.
         """
         with self._manager_lock:
             if self._manager is None:
-                self._manager = SandboxManager(self._kernel_config, self._config, self._stop_event)
+                self._manager = SandboxManager(self._engine_config, self._config, self._stop_event)
         return self._manager
 
     # ------------------------------------------------------------------ lifecycle
@@ -161,7 +161,7 @@ class SandboxSchedProvider(EnvironmentProvider):
         # Defensive re-check of the build-time veto (see _ensure_lifecycle_allowed):
         # the bench-core CLI already rejects lifecycle at provider build, so this
         # only guards direct-API callers who constructed the provider themselves.
-        _ensure_lifecycle_allowed(self._kernel_config)
+        _ensure_lifecycle_allowed(self._engine_config)
         self._config.setup_env()
 
     # ------------------------------------------------------------------ command exec
@@ -199,7 +199,7 @@ class SandboxSchedProvider(EnvironmentProvider):
         if not entries:
             logger.warning(f"No ready sandbox IDs to save to {path}")
             return
-        # Overwrite: each kernel run owns the file (mirrors e2b). Persist
+        # Overwrite: each engine run owns the file (mirrors e2b). Persist
         # ``<id>\t<template>`` when a concrete template was bound; bare ``<id>``
         # otherwise. detect_from_file recovers the template so affinity routing
         # survives the create->detect boundary.
@@ -269,7 +269,7 @@ class SandboxSchedProvider(EnvironmentProvider):
             mgr._slot_templates[index] = result.get("template")
             ready = mgr._ready_checker().check(
                 mgr._handle_of(state),
-                self._kernel_config.workflow_type,
+                self._engine_config.workflow_type,
                 label,
             )
             mgr._apply_ready(state, ready, create_elapsed=result["create_elapsed"])
@@ -334,7 +334,7 @@ class SandboxSchedProvider(EnvironmentProvider):
         )
 
 
-def _ensure_lifecycle_allowed(kernel_config: KernelConfig) -> None:
+def _ensure_lifecycle_allowed(engine_config: KernelConfig) -> None:
     """Reject replay.mode=lifecycle until pause/resume is validated live.
 
     The mode machinery is implemented (the provider satisfies LifecycleCapable),
@@ -347,8 +347,8 @@ def _ensure_lifecycle_allowed(kernel_config: KernelConfig) -> None:
     they never touch pause/resume, and a fleet left by a pre-restriction run
     must stay reachable via ``--cleanup`` (the shared replay.yaml hardcodes mode: lifecycle as the lifecycle baseline; sandboxsched must override replay.mode).
     """
-    replay_mode = getattr(getattr(kernel_config, "workflow_config", None), "replay_mode", None)
-    if replay_mode == "lifecycle" and not getattr(kernel_config, "cleanup_only", False):
+    replay_mode = getattr(getattr(engine_config, "workflow_config", None), "replay_mode", None)
+    if replay_mode == "lifecycle" and not getattr(engine_config, "cleanup_only", False):
         raise ValueError(
             "sandboxsched replay.mode=lifecycle is disabled: pause/resume has "
             "not been validated against a live OpenSandbox server yet. "
@@ -357,13 +357,13 @@ def _ensure_lifecycle_allowed(kernel_config: KernelConfig) -> None:
         )
 
 
-def from_config(kernel_config: KernelConfig, config: Config, stop_event: threading.Event) -> SandboxSchedProvider:
+def from_config(engine_config: KernelConfig, config: Config, stop_event: threading.Event) -> SandboxSchedProvider:
     """Build a :class:`SandboxSchedProvider` from a KernelConfig + Config.
 
     The SandboxManager is constructed lazily on first use, so this is cheap and
     does not talk to the opensandbox SDK yet.
     """
-    return SandboxSchedProvider(kernel_config, config, stop_event)
+    return SandboxSchedProvider(engine_config, config, stop_event)
 
 
 def build_provider(config: KernelConfig, raw_config: dict) -> SandboxSchedProvider:
@@ -372,7 +372,7 @@ def build_provider(config: KernelConfig, raw_config: dict) -> SandboxSchedProvid
     ``config`` is the already-built :class:`KernelConfig` (shared stress params
     from :meth:`KernelConfig.from_raw`); the sandboxsched backend Config is
     rebuilt here from the ``sandboxsched:`` block of the same raw dict. Both are
-    passed to the provider: the kernel drives ``config``, the manager reads
+    passed to the provider: the engine drives ``config``, the manager reads
     backend knobs from the sandboxsched Config.
 
     This is the bench-core CLI's argparse stage: the replay.mode=lifecycle veto

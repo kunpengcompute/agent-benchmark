@@ -8,7 +8,7 @@ identical resolved config out.
 
 P2-2 moved the per-workflow fields off ``KernelConfig`` onto the typed views, so the
 golden dict splits each entry into ``shared`` (read off ``cfg``) and ``view`` (read
-off ``cfg.workflow_config``). ``test_moved_fields_are_gone_from_kernel_config`` pins
+off ``cfg.workflow_config``). ``test_moved_fields_are_gone_from_engine_config`` pins
 that the moved names no longer surface on ``KernelConfig`` (zombie-field guard).
 """
 from __future__ import annotations
@@ -34,7 +34,7 @@ def _load(name: str) -> KernelConfig:
     return KernelConfig.from_raw(raw)
 
 
-# Each entry: ``shared`` = resolved kernel fields (read off ``cfg``); ``view`` =
+# Each entry: ``shared`` = resolved engine fields (read off ``cfg``); ``view`` =
 # resolved per-workflow fields (read off ``cfg.workflow_config``). ``warmup_only``
 # stays shared (D3); the warmup URLs/loops/delay moved onto BrowserConfig.
 EXPECTED = {
@@ -153,7 +153,7 @@ EXPECTED = {
         view=dict(
             # trajectory pointers, workdir and bootstrap are scenario knobs (the
             # swe-bench dataset.yaml supplies /testbed + bootstrap=1);
-            # from_raw is dataset-agnostic and keeps the kernel defaults.
+            # from_raw is dataset-agnostic and keeps the engine defaults.
             replay_trajectory_dir="trajectories",
             replay_trajectory_glob="*.replay.json",
 replay_workdir="/",
@@ -269,7 +269,7 @@ _MOVED_FLAT_FIELDS = (
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))
-def test_moved_fields_are_gone_from_kernel_config(name: str):
+def test_moved_fields_are_gone_from_engine_config(name: str):
     """P2-2: the per-workflow fields moved off KernelConfig onto the views.
 
     A zombie flat def (forgotten deletion) surfaces here as a leftover attribute.

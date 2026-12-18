@@ -454,7 +454,7 @@ class DocumentConfig(WorkflowConfigBase):
         """In-sandbox workspace dir for the active document case kind."""
         return document_scene_layout(self.document_case_kind)["workspace_dir"]
 
-    def validate(self, kernel_config: KernelConfig) -> None:
+    def validate(self, engine_config: KernelConfig) -> None:
         """No cross-section checks today (document knobs are self-contained)."""
         return None
 

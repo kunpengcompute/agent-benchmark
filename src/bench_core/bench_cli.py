@@ -1,4 +1,4 @@
-"""CLI entry for the host-agnostic benchmark kernel.
+"""CLI entry for the host-agnostic benchmark engine.
 
 Split out of :mod:`bench_core.bench` so the spine (``run_benchmark``) stays
 importable without argparse. Installed as the ``bench-core`` console script.
@@ -32,10 +32,10 @@ def load_config(
     """Load a :class:`KernelConfig` from a YAML file (unified schema).
 
     Reads the shared stress sections via :meth:`KernelConfig.from_raw`, so the
-    kernel picks up ``create_batch`` / ``test`` / ``browser`` / ``sandbox``
+    engine picks up ``create_batch`` / ``test`` / ``browser`` / ``sandbox``
     instead of running on defaults. Returns the config plus the raw YAML dict;
     backend blocks (``e2b:`` / ``docker:``) are passed through for the provider
-    to read -- the kernel never reads them.
+    to read -- the engine never reads them.
 
     ``workflow_type_override`` is applied to ``raw`` *before* ``from_raw`` (not
     post-hoc on the built config) so ``from_raw`` selects the right
@@ -347,7 +347,7 @@ def _apply_dns_fail_fast_override(raw: dict[str, Any], provider: str) -> None:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     """Host-agnostic CLI. Provider packages add their own flags on top."""
-    parser = argparse.ArgumentParser(description="Host-agnostic benchmark kernel")
+    parser = argparse.ArgumentParser(description="Host-agnostic benchmark engine")
     parser.add_argument("--config", help="YAML config path")
     parser.add_argument("--provider", default="fake", choices=list(_PROVIDERS))
     parser.add_argument(
@@ -417,7 +417,7 @@ def _build_provider(name: str, config: KernelConfig, raw_config: dict[str, Any])
     """Construct a provider by name.
 
     All providers live as submodules of ``env_provider`` (``e2b``, ``docker``,
-    ``fake``, ``aenv``) and are lazy-imported here -- the kernel never imports a
+    ``fake``, ``aenv``) and are lazy-imported here -- the engine never imports a
     backend statically, so the layering rule (bench_core must not import
     e2b_bench / docker_bench) holds. ``env_provider``'s contract stays
     SDK-free; loading a provider submodule is what pulls in that backend's SDK.

@@ -88,7 +88,7 @@ task_batch:
   interval: 5                       # Interval between task batches (seconds)
 
 # Document task configuration. case_kind selects the XLSX scene recipe; the seed/
-# workspace paths are kernel-resolved from case_kind (see bench_core.config.
+# workspace paths are engine-resolved from case_kind (see bench_core.config.
 # DOCUMENT_SCENE_LAYOUTS). recipe_path omitted -> canonical repo path.
 document:
   case_kind: "xlsx"                 # document case kind: "pdf" or "xlsx"

@@ -1,4 +1,4 @@
-"""Host-agnostic metrics model + the kernel's working sandbox state.
+"""Host-agnostic metrics model + the engine's working sandbox state.
 
 ``bench_core`` measures three orthogonal workflows -- browser, coding, document --
 over a fleet of sandboxes. The metric types here are workflow-specific but
@@ -688,12 +688,12 @@ class ReplayMetrics(TaskMetricsBase):
 
 @dataclass
 class BenchSandbox(SandboxInstance):
-    """The kernel's working per-sandbox state.
+    """The engine's working per-sandbox state.
 
     Extends the lean :class:`SandboxInstance` (lifecycle + creation timing) with
     the workflow task metrics, round-robin tab state, and runtime counters the
     stats collector and task runners read. Providers construct this for the
-    kernel and keep the SDK handle in their own ``{index: handle}`` table; the
+    engine and keep the SDK handle in their own ``{index: handle}`` table; the
     instance never carries a provider-specific handle.
     """
 
@@ -741,7 +741,7 @@ class BenchSandbox(SandboxInstance):
 
     @classmethod
     def from_instance(cls, inst: SandboxInstance, workflow_type: str) -> BenchSandbox:
-        """Promote a provider's lean :class:`SandboxInstance` to a kernel state.
+        """Promote a provider's lean :class:`SandboxInstance` to a engine state.
 
         Copies every lifecycle + creation-metrics field generically (so a new
         ``SandboxInstance`` field is picked up automatically) and attaches fresh

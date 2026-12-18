@@ -438,7 +438,7 @@ def test_driver_sigterm_interrupt_skips_cleanup(tmp_path, monkeypatch):
     captured: dict = {}
 
     def _capture_signal(sig, handler):
-        # The kernel installs its cooperative SIGTERM handler here; capture it
+        # The engine installs its cooperative SIGTERM handler here; capture it
         # so the patched dispatch can fire it (modelling the driver's
         # terminate). Returning a non-None prev sentinel satisfies the restore.
         captured["handler"] = handler
