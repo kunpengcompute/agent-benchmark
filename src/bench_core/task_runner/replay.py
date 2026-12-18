@@ -1021,7 +1021,7 @@ class ReplayBaseRunner(TaskRunner):
             self.state.replay_metrics._mark_completion()
         # Kill the per-trajectory sandbox; the slot may not reuse its index until the
         # server confirms the teardown (otherwise live sandboxes exceed slots).
-        kill_sec, kill_ok = self._kill_one_with_retry(traj.instance_id)
+        kill_sec, kill_ok, kill_error = self._kill_one_with_retry(traj.instance_id)
         if not kill_ok:
             # Keep this slot alive (its orphan is retried by cleanup) but stop it
             # from creating the next sandbox: one live sandbox per slot is what
@@ -1032,19 +1032,21 @@ class ReplayBaseRunner(TaskRunner):
                 f"[Sandbox{self.state.index}] kill unconfirmed after retries; "
                 f"retiring this slot (leaked sandbox is retried by cleanup)"
             )
-        self._series_write(
-            {
-                "event": "trajectory_kill",
-                "sandbox_index": self.state.index,
-                "timestamp": time.time(),
-                "trajectory_id": traj.instance_id,
-                "round_id": getattr(self, "round_id", None),
-                "kill_sec": kill_sec,
-                "success": kill_ok,
-            }
-        )
+        kill_event = {
+            "event": "trajectory_kill",
+            "sandbox_index": self.state.index,
+            "timestamp": time.time(),
+            "trajectory_id": traj.instance_id,
+            "round_id": getattr(self, "round_id", None),
+            "kill_sec": kill_sec,
+            "success": kill_ok,
+        }
+        if kill_error is not None:
+            kill_event["error_type"] = type(kill_error).__name__
+            kill_event["error"] = str(kill_error)[:120]
+        self._series_write(kill_event)
 
-    def _kill_one_with_retry(self, trajectory_id: str) -> tuple[float, bool]:
+    def _kill_one_with_retry(self, trajectory_id: str) -> tuple[float, bool, Exception | None]:
         """Kill this trajectory's sandbox, retrying transient control-plane errors.
 
         A DELETE that times out / 502s is normally the server still completing
@@ -1052,8 +1054,9 @@ class ReplayBaseRunner(TaskRunner):
         retry until the server confirms it gone (a 404 counts as gone). Blocking
         here is deliberate backpressure -- the slot must not create the next
         sandbox while the previous one may still be alive. Returns
-        ``(elapsed_sec, confirmed)`` where ``confirmed`` False means the slot
-        must be retired.
+        ``(elapsed_sec, confirmed, error)`` where ``confirmed`` False means
+        the slot must be retired; ``error`` carries the final kill failure for
+        the ``trajectory_kill`` event (None on success).
         """
         attempts = self.cfg.replay_lifecycle_retries + 1
         started = time.perf_counter()
@@ -1061,7 +1064,7 @@ class ReplayBaseRunner(TaskRunner):
             attempt_started = time.perf_counter()
             try:
                 self.provider.kill_one(self.state)
-                return time.perf_counter() - started, True
+                return time.perf_counter() - started, True, None
             except Exception as e:
                 transient = is_transient_sandbox_error(e)
                 if attempt + 1 >= attempts or not transient:
@@ -1082,7 +1085,7 @@ class ReplayBaseRunner(TaskRunner):
                     logger.warning(
                         f"[Sandbox{self.state.index}] kill failed after {attempt + 1} attempt(s): {str(e)[:100]}"
                     )
-                    return time.perf_counter() - started, False
+                    return time.perf_counter() - started, False, e
                 delay = min(2.0**attempt, 30.0)
                 self._series_write(
                     {
@@ -1109,8 +1112,8 @@ class ReplayBaseRunner(TaskRunner):
                     f"(attempt {attempt + 1}/{attempts}): {str(e)[:80]}; retrying in {delay:.0f}s"
                 )
                 if self.stop_event.wait(delay):
-                    return time.perf_counter() - started, False
-        return time.perf_counter() - started, False  # pragma: no cover - loop returns
+                    return time.perf_counter() - started, False, e
+        return time.perf_counter() - started, False, None  # pragma: no cover - loop returns
 
     def _failed_step_result(self, step: ReplayStep) -> StepResult:
         """Synthesize a zero-duration failed StepResult for an exception path."""

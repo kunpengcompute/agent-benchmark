@@ -348,7 +348,9 @@ class _StubGoApi:
         self.closed = False
 
     # -- SandboxManager seam surface (create/list/connect via the shim) --
-    def create_sandbox(self, *, template=None, metadata=None, timeout=86400, allow_internet_access=True):
+    def create_sandbox(
+        self, *, template=None, metadata=None, timeout=86400, request_timeout=120, allow_internet_access=True
+    ):
         self.calls.append(("create", template, allow_internet_access))
         sid = f"sbx{len(self.sandboxes) + 1:04d}"
         # GoSandbox reads data["sandboxID"] -- the worker's row shape.

@@ -410,15 +410,23 @@ def _scenario_of(base_yaml: dict, args: argparse.Namespace) -> str | None:
     return args.scenario or replay.get("scenario") or "swe-bench"
 
 
-# Pool pointers that change the dataset without changing the scenario name:
-# two explicit pools under the same scenario share its recording conditions.
-# ``--reuse`` compares them (via the prior trial.yaml) so it never reuses one
-# pool's result for another.
-_DATASET_POINTER_KEYS = ("trajectory_dir", "template_manifest", "trajectory_glob")
+# Dataset identity used by --reuse. The scenario alone is not enough once an
+# explicit trajectory_dir is allowed to coexist with a scenario's recording
+# conditions: a custom pool under the default scenario must not reuse a prior
+# artifacts/<scenario>/traces run.
+_DATASET_KEYS = ("scenario", "trajectory_dir", "template_manifest", "trajectory_glob")
 
 
-def _dataset_pointers(replay: dict) -> tuple:
-    return tuple(replay.get(key) for key in _DATASET_POINTER_KEYS)
+def _dataset_identity(replay: dict) -> tuple:
+    return tuple(replay.get(key) for key in _DATASET_KEYS)
+
+
+def _current_dataset_identity(base_yaml: dict, args: argparse.Namespace) -> tuple:
+    replay = dict(base_yaml.get("replay") or {})
+    scenario = _scenario_of(base_yaml, args)
+    if scenario is not None:
+        replay["scenario"] = scenario
+    return _dataset_identity(replay)
 
 
 def _run_trial(
@@ -475,33 +483,32 @@ def _run_trial(
             try:
                 s = parse_run_summary(prior)
                 scenario = _scenario_of(base_yaml, args)
-                current_pointers = _dataset_pointers(base_yaml.get("replay") or {})
-                try:
-                    prior_cfg = yaml.safe_load((trial_dir / "trial.yaml").read_text(encoding="utf-8")) or {}
-                    if not isinstance(prior_cfg, dict):
-                        prior_cfg = {}
-                    prior_pointers = _dataset_pointers(prior_cfg.get("replay") or {})
-                except (OSError, yaml.YAMLError):
-                    prior_pointers = None
+                prior_trial = trial_dir / "trial.yaml"
+                prior_dataset = None
+                if prior_trial.exists():
+                    try:
+                        prior_doc = yaml.safe_load(prior_trial.read_text(encoding="utf-8")) or {}
+                        prior_dataset = _dataset_identity(prior_doc.get("replay") or {})
+                    except (OSError, yaml.YAMLError):
+                        prior_dataset = None
+                current_dataset = _current_dataset_identity(base_yaml, args)
                 if s.get("scenario") != scenario or (
-                    prior_pointers is not None and prior_pointers != current_pointers
+                    prior_dataset is not None and prior_dataset != current_dataset
                 ):
                     # Same trial dir, different dataset: a prior run must never
-                    # be reused across scenarios or explicit pool pointers (the
-                    # result would mix datasets). Two explicit pools can share
-                    # one scenario name -- they inherit its recording conditions.
+                    # be reused across datasets (the result would mix them).
                     logger.info(
-                        "[%s/%s] %s ratio=%d repeat=%d: prior dataset (scenario=%r, pool=%r) differs "
-                        "from this run (scenario=%r, pool=%r) -- re-running",
+                        "[%s/%s] %s ratio=%d repeat=%d: prior run used scenario %r / dataset %r, "
+                        "this run %r / %r -- re-running",
                         index,
                         total,
                         mode,
                         ratio,
                         repeat,
                         s.get("scenario"),
-                        prior_pointers,
+                        prior_dataset,
                         scenario,
-                        current_pointers,
+                        current_dataset,
                     )
                 elif compute_valid(s, 0, n=n, failure_tolerance=args.failure_tolerance, multiplier=m, ratio=ratio):
                     logger.info(

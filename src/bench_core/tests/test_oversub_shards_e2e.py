@@ -554,3 +554,7 @@ def test_e2e_reuse_refuses_a_prior_run_from_another_dataset(tmp_path):
     assert main(_common_argv(tmp_path, explicit, out_root, stub) + trial_args + ["--reuse"]) == 0
     # Different pool -> the prior summary is not reusable; the stub re-ran.
     assert marker.read_text(encoding="utf-8") != "SENTINEL"
+    marker.write_text("SENTINEL2", encoding="utf-8")
+    assert main(_common_argv(tmp_path, explicit, out_root, stub) + trial_args + ["--reuse"]) == 0
+    # Same explicit pool on the next run -> reusable again.
+    assert marker.read_text(encoding="utf-8") == "SENTINEL2"

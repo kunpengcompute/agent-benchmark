@@ -224,7 +224,7 @@ def test_shipped_lifecycle_1to6_sweep_config_loads():
     assert cfg["ratios"] == [1, 2, 3, 4, 5, 6]
     assert cfg["modes"] == ["lifecycle"]
     assert cfg["running_concurrency"] == 384  # pinned so both archs share N
-    assert cfg["repeats"] == 3
+    assert cfg["repeats"] == 1
 
 
 def test_shipped_compare_manifest_loads():
