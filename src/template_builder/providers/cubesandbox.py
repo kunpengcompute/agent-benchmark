@@ -1,0 +1,316 @@
+"""Build an envd image and resume CubeMaster template registration."""
+
+import argparse
+import json
+import logging
+import os
+import re
+import shutil
+import time
+import uuid
+from urllib.parse import urlencode
+
+from template_builder import runner
+from template_builder.providers.network import APT, docker_network, validate_network
+from template_builder.contracts import PhaseOutcome
+from template_builder.providers.common import api_json, save_json, valid_url, validate
+
+logger = logging.getLogger(__name__)
+PHASES = DEFAULT_PHASES = ("pull", "build", "smoke", "push", "cube")
+BUILD_PHASE = "cube"
+DEFAULTS = dict(
+    registry=None,
+    cpu=2,
+    memory=4096,
+    timeout=1800,
+    cube_url=None,
+    cube_registry=None,
+    envd_image="ghcr.io/tencentcloud/cubesandbox-base:2026.16",
+    build_network="default",
+    build_proxy=True,
+    apt_mirror=None,
+    pull_registry=None,
+    writable_layer_size="10G",
+    image_suffix="cube-envd",
+    cube_node=[],
+    registry_http=False,
+    http_timeout=30.0,
+    poll_interval=2.0,
+    smoke_timeout=30.0,
+    build_dir=None,
+)
+ENV_DEFAULTS = {"cube_url": "CUBE_MASTER_URL"}
+DOCKERFILE = (
+    """ARG SOURCE_IMAGE
+ARG ENVD_IMAGE
+FROM ${ENVD_IMAGE} AS base
+FROM ${SOURCE_IMAGE}
+USER root
+COPY --from=base /usr/bin/envd /usr/bin/envd
+ARG APT_MIRROR
+RUN id user || useradd -m -s /bin/bash user
+RUN """
+    + json.dumps(["/bin/sh", "-ec", "command -v curl >/dev/null && exit 0\n" + APT + "curl"])
+    + """
+EXPOSE 49983
+ENTRYPOINT ["/usr/bin/envd"]
+CMD []
+"""
+)
+
+
+def add_cli_options(parser):
+    group = parser.add_argument_group("CubeSandbox", argument_default=argparse.SUPPRESS)
+    for flag in ("cube-registry", "cube-url", "envd-image", "build-dir", "image-suffix", "writable-layer-size"):
+        group.add_argument("--" + flag)
+    for flag in ("http-timeout", "poll-interval", "smoke-timeout"):
+        group.add_argument("--" + flag, type=float)
+    for flag in ("registry-http",):
+        group.add_argument("--" + flag, action=argparse.BooleanOptionalAction)
+    group.add_argument("--cube-node", action="append")
+
+
+def validate_options(options):
+    errors = validate(options, DEFAULTS, ("build_dir", "cube_url", "cube_registry", "apt_mirror"))
+    image = options.get("envd_image")
+    if (
+        not isinstance(image, str)
+        or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/-]*(?:@sha256:[a-f0-9]{64})?", image)
+        or "://" in image
+    ):
+        errors.append("envd_image must be an image reference without credentials")
+    if options.get("cube_registry"):
+        errors.extend(validate({"registry": options["cube_registry"]}, DEFAULTS))
+    if not valid_url(options.get("cube_url") or os.getenv("CUBE_MASTER_URL")):
+        errors.append("cube_url or CUBE_MASTER_URL must be a bare HTTP(S) URL")
+    errors.extend(validate_network(options))
+    if options.get("cube_registry") and options.get("pull_registry"):
+        errors.append("choose one of --cube-registry and --pull-registry")
+    if not re.fullmatch("[a-zA-Z0-9_.-]+", str(options.get("image_suffix", ""))):
+        errors.append("invalid image_suffix")
+    return errors
+
+
+def preflight(cases, ctx):
+    return [] if shutil.which("docker") else ["docker not found"]
+
+
+def target_ref(case, options):
+    return runner.default_target_ref(case, options) + "-" + options["image_suffix"]
+
+
+def cube_build(case, ctx):
+    opts = ctx.options
+    folder = ctx.build_dir / case.template
+    if not ctx.dry_run:
+        if not runner.arch_ok(case.remote, ctx.arch):
+            raise ValueError("source architecture mismatch")
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "Dockerfile").write_text(DOCKERFILE, encoding="utf8")
+        (folder / ".dockerignore").write_text("*\n!Dockerfile\n", encoding="utf8")
+    cmd = [
+        "docker",
+        "build",
+        "--platform",
+        runner.platform_for(ctx.arch),
+        "--build-arg",
+        "APT_MIRROR=" + (opts.get("apt_mirror") or ""),
+        "--build-arg",
+        "SOURCE_IMAGE=" + case.remote,
+        "--build-arg",
+        "ENVD_IMAGE=" + opts["envd_image"],
+        "-t",
+        ctx.target(case),
+    ]
+    net, env = docker_network(opts, ctx.dry_run)
+    cmd.extend(net)
+    for key in env:
+        cmd.extend(["--build-arg", key])
+    ctx.runner.run([*cmd, str(folder)], env=env, log_path=ctx.log_path(case), check=True)
+    return 0
+
+
+def cube_smoke(case, ctx):
+    target = ctx.target(case)
+
+    def docker(*args, check=True):
+        return ctx.runner.run(
+            ["docker", *args],
+            capture=True,
+            check=check,
+            timeout=ctx.options["smoke_timeout"],
+            log_path=ctx.log_path(case),
+        )
+
+    if not ctx.dry_run and not runner.arch_ok(target, ctx.arch):
+        raise ValueError("target architecture mismatch")
+    cid = docker("create", "--network", "none", target).stdout.strip() or "<cid>"
+    try:
+        docker("start", cid)
+        deadline = time.monotonic() + ctx.options["smoke_timeout"]
+        while True:
+            result = docker(
+                "exec",
+                cid,
+                "curl",
+                "--max-time",
+                "2",
+                "-sS",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+                "http://127.0.0.1:49983/health",
+                check=False,
+            )
+            if ctx.dry_run or (not result.returncode and result.stdout.strip() == "204"):
+                break
+            if time.monotonic() >= deadline:
+                raise TimeoutError("envd /health did not return 204")
+            time.sleep(0.5)
+        docker("exec", cid, "/bin/bash", "-lc", "set -e; id user >/dev/null; /usr/bin/envd -version")
+    finally:
+        docker("rm", "-f", cid, check=False)
+    return 0
+
+
+def _cube_payload(case, options, source_image_ref):
+    payload = {
+        "instance_type": "cubebox",
+        "network_type": "tap",
+        "exposed_ports": [49983],
+        "source_image_ref": source_image_ref,
+        "writable_layer_size": options["writable_layer_size"],
+        "container_overrides": {
+            "resources": {"cpu": str(options["cpu"] * 1000) + "m", "mem": str(options["memory"]) + "Mi"},
+            "probe": {
+                "probe_handler": {"http_get": {"path": "/health", "port": 49983, "host": ""}},
+                "probe_timeout_ms": 300,
+                "timeout_ms": 30000,
+                "period_ms": 500,
+                "failure_threshold": 60,
+                "success_threshold": 1,
+            },
+        },
+    }
+    if options["cube_node"]:
+        payload["nodes"] = options["cube_node"]
+    return payload
+
+
+def _digest(case, ctx):
+    target = ctx.target(case)
+    refs = json.loads(
+        ctx.runner.run(
+            ["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", target], capture=True, check=True
+        ).stdout
+    )
+    matches = [r for r in refs or [] if r.startswith(target.rsplit(":", 1)[0] + "@sha256:")]
+    if len(matches) != 1:
+        raise ValueError(f"expected one pushed digest for {target}")
+    insecure = ctx.options["registry_http"]
+    digest = matches[0]
+    if prefix := ctx.options.get("cube_registry") or ctx.options.get("pull_registry"):
+        digest = prefix.rstrip("/") + "/" + digest.rsplit("/", 1)[1]
+    ctx.runner.run(
+        ["docker", "manifest", "inspect", *(["--insecure"] if insecure else []), digest], capture=True, check=True
+    )
+    return ("http://" if insecure else "") + digest
+
+
+def _url(ctx):
+    return (ctx.options.get("cube_url") or os.environ["CUBE_MASTER_URL"]).rstrip("/")
+
+
+def cube_template(case, ctx):
+    url = _url(ctx)
+    endpoint = "/cube/template/from-image"
+    folder = ctx.build_dir / case.template
+    path = folder / "job.json"
+    if ctx.dry_run:
+        logger.info("POST %s%s <- %s", url, endpoint, folder / "request.json")
+        return 0
+
+    def request(route, body=None):
+        data = api_json(url + route, os.getenv("CUBE_API_KEY"), body, ctx.options["http_timeout"])
+        code = data.get("ret", {}).get("ret_code", 200)
+        if code not in (0, 200):
+            raise ValueError(f"CubeMaster returned code {code}")
+        return data.get("job", data.get("data", data))
+
+    if path.exists() and not ctx.force:
+        state = json.loads(path.read_text("utf8"))
+        if state.get("target", ctx.target(case)) != ctx.target(case):
+            raise ValueError("image target changed; submit with --force")
+        if state["cube_url"] != url:
+            raise ValueError("CubeMaster changed; check --cube-url or use --force")
+        result = request(endpoint + "?" + urlencode({"job_id": state["job_id"]}))
+    else:
+        payload = _cube_payload(case, ctx.options, _digest(case, ctx))
+        payload["requestID"] = str(uuid.uuid4())
+        save_json(folder / "request.json", payload)
+        result = request(endpoint, payload)
+        state = {"target": ctx.target(case), "cube_url": url, "request": payload, "job_id": result["job_id"]}
+    deadline = time.monotonic() + ctx.options["timeout"]
+    while True:
+        for field in ("template_id", "phase", "status", "template_status"):
+            if result.get(field):
+                state[field] = result[field]
+        if not state.get("job_id") or not state.get("status"):
+            raise ValueError("invalid CubeMaster job response")
+        save_json(path, state)
+        status = state.get("status", "").upper()
+        if status in ("FAILED", "CANCELLED", "CANCELED"):
+            raise ValueError(f"job {status}; use --force to resubmit")
+        if status == "READY":
+            tid = state.get("template_id", "")
+            if not re.fullmatch("tpl-[A-Za-z0-9_-]+", tid):
+                raise ValueError("invalid template_id")
+            template = request("/cube/template?" + urlencode({"template_id": tid}))
+            if template.get("template_id", tid) != tid or template.get("status", "").upper() != "READY":
+                raise ValueError("template is not READY")
+            return PhaseOutcome(0, data={"template_id": tid})
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"job retained in {path}")
+        if ctx.runner.cancelled.wait(min(remaining, ctx.options["poll_interval"])):
+            raise InterruptedError("job retained")
+        result = request(endpoint + "?" + urlencode({"job_id": state["job_id"]}))
+
+
+def post_run(cases, ctx):
+    if BUILD_PHASE not in ctx.phases or ctx.dry_run:
+        return 0
+    path = ctx.mapping_out
+    if path is None:
+        return 1
+    meta = path.with_suffix(".meta.json")
+    identity = {"scenario": ctx.scenario, "arch": ctx.arch, "cube_url": _url(ctx)}
+    if path.exists() and meta.exists():
+        old = json.loads(meta.read_text("utf8"))
+        if any(old.get(k) != v for k, v in identity.items()):
+            raise ValueError("mapping belongs to another backend or scenario; choose --mapping-out")
+    source = json.loads((ctx.traces_dir / "image-map.json").read_text("utf8"))
+    mapping = json.loads(path.read_text("utf8")) if path.exists() else {}
+    if not isinstance(mapping, dict):
+        raise ValueError("invalid CubeSandbox mapping")
+    mapping = {k: v for k, v in mapping.items() if k in source}
+    for case in cases:
+        out = ctx.outcome(case.template, BUILD_PHASE)
+        if out and out.code == 0 and out.data.get("template_id"):
+            mapping.update({k: out.data["template_id"] for k in case.replays if source.get(k) == case.template})
+    save_json(meta, identity)
+    save_json(path, mapping)
+    logger.info(
+        "%d/%d replays mapped\nreplay:\n  template_manifest: %s",
+        len(mapping),
+        len(source),
+        json.dumps(path.resolve().as_posix()),
+    )
+    if missing := sorted(source.keys() - mapping.keys()):
+        logger.warning("unmapped replays: %s", missing)
+    return 0
+
+
+HANDLERS = {"build": cube_build, "smoke": cube_smoke, "cube": cube_template}
+COMMANDS = ()

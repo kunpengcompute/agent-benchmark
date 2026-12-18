@@ -31,11 +31,25 @@ traces/
 ## 3. 镜像与模板
 
 ```bash
-bash artifacts/osworld/images/download-images.sh   # 按本机架构拉镜像
-python artifacts/osworld/images/build-template.py  # inspect -> tag -> push -> aenv pull --name osworld
+template-builder --scenario osworld --provider aenv --list
+template-builder --scenario osworld --provider aenv
 ```
 
-`build-template.py` 默认 `--registry 127.0.0.1:5000`（AENV 必须能访问）、`--name osworld`、`--cpu 2`、`--memory 4096`、`--timeout 1800`。`--arch` 指定目标架构；`--list` / `--dry-run` 只打印。已 ready 的模板会复用。
+构建前确认 Docker、AENV 和可写镜像仓库就绪。`--arch` 指定后端架构。[切换至 CubeSandbox 或 E2B](../../docs/guide/e2e-bench-zh.md)
+
+| 旧入口 | 替代命令 |
+|---|---|
+| `build-template.py` | `template-builder --scenario osworld --provider aenv` |
+| `download-images.sh` | `template-builder --scenario osworld --provider aenv --phase pull --force` |
+
+运行主机、轨迹池和后端架构应一致。CubeSandbox 映射使用绝对路径。
+
+```yaml
+replay:
+  template_manifest: /opt/agent-benchmark/artifacts/osworld/images/template-manifests/cubesandbox-x86.json
+```
+
+`template-builder` 默认 `--registry 127.0.0.1:5000`（AENV 必须能访问）、`--template osworld`、`--cpu 2`、`--memory 4096`、`--timeout 1800`。`--arch` 指定目标架构；`--list` / `--dry-run` 只打印。已 ready 的模板会复用。
 
 ## 4. 配置
 
@@ -45,7 +59,7 @@ python artifacts/osworld/images/build-template.py  # inspect -> tag -> push -> a
 config/common/replay-ephemeral.yaml + --scenario osworld
 ```
 
-配置里**不要**写 `replay.trajectory_dir` / `replay.template_manifest`：显式 pool 会绕过场景，架构自动选择也随之失效。
+只有显式设置 `replay.trajectory_dir` 才会绕过场景选池。可以单独设置 `replay.template_manifest`。
 
 ## 5. 跑法
 
@@ -70,7 +84,7 @@ oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.
 
 扫描配置复制 `config/oversub/exec-ephemeral-1to3.yaml`，改 `scenario: osworld`、`ratios`（k 值）、`multiplier`（M；干净的单槽位一遍用 1）、`test_duration`、`provider`。`running_concurrency` 不用写：它默认取 base profile 的 384，384 个槽位会重复回放 18 条任务池。对应的 CLI 覆盖是 `--scenario osworld --ratios 1,2,3 --multiplier 1 --test-duration <秒>`。
 
-不要写 `replay.trajectory_dir` 或 `replay.template_manifest`：显式 pool 会绕过场景，架构自动选择也随之失效。
+只有显式设置 `replay.trajectory_dir` 才会绕过场景选池。可以单独设置 `replay.template_manifest`。
 
 ## 6. 验证与注意事项
 

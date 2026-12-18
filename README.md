@@ -53,7 +53,7 @@ bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8 --t
 
 第 2 步的 `aenv:` 块要改三处：
 
-- `template` 换成你自己的模板名；
+- `template` 在场景模式下仅作兜底，模板名由 image-map.json 决定；
 - `env.E2B_ACCESS_TOKEN` / `env.E2B_API_KEY` 贴密钥（保留 `your_*_here` 占位符则回落 `~/.e2b/config.json`）；
 - `env.E2B_API_URL` / `env.E2B_SANDBOX_URL` 指向服务端。
 
@@ -69,21 +69,21 @@ bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8 --t
 | `webarena` | GitLab + Magento 浏览器任务 | 28 条 / 410 步 | `config/common/webarena-replay.yaml` | `REPLAY_TARGET_HOST=<站点IP> bench-core --provider aenv --config config/common/webarena-replay.yaml -n 8` | [webarena](artifacts/webarena/README-zh.md) |
 | `osworld` | 桌面 GUI 任务 | 18 条 / 每条 342 步 | `replay-ephemeral.yaml --scenario osworld` | `bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario osworld -n 18` | [osworld](artifacts/osworld/README-zh.md) |
 
-AENV 上跑之前，先把对应镜像灌成模板（`fake` / `docker` 不需要）：
+## 构建场景模板
+
+使用 AENV、CubeSandbox 或 E2B 回放前，先为目标后端构建模板。fake 和 docker 可跳过这一步。AENV 需要已登录的 CLI 和可写、后端可达的镜像仓库。
 
 ```bash
-# SWE-bench：55 个模板，名称来自 image-map.json（swb-*）
-bash artifacts/swe-bench/images/download-images.sh
-python artifacts/swe-bench/images/build_template.py
-
-# WebArena：一个 browser-webarena 模板
-bash artifacts/webarena/images/download-images.sh
-python artifacts/webarena/images/build-template.py
-
-# OSWorld：一个 osworld 模板
-bash artifacts/osworld/images/download-images.sh
-python artifacts/osworld/images/build-template.py
+pip install -e .
+template-builder --list
+template-builder --scenario osworld --dry-run
+template-builder --scenario osworld
+template-builder --scenario swe-bench --jobs 4
+template-builder --scenario webarena
+bash artifacts/webarena/images/pull-sites.sh
 ```
+
+默认使用 AENV。切换后端、检查配置和恢复构建的步骤见[场景模板指南](docs/guide/e2e-bench-zh.md#场景模板构建template-builder)。
 
 WebArena 另外需要先起两个站点容器：
 

@@ -2,6 +2,8 @@
 
 [中文版](README-zh.md)
 
+One ARM64 trajectory has been verified on AgentENV, E2B and CubeSandbox. This check covers the AfterShip parser case only.
+
 Full-trajectory replay of 55 SWE-bench coding-agent tasks. Part of [E2E Bench](../../docs/guide/e2e-bench.md); this page is the concrete runbook.
 
 ## 1. Workload
@@ -30,12 +32,20 @@ traces/
 On the AENV host, from the repo root, with Docker and the `aenv` CLI configured (`aenv auth` done) and a writable registry reachable by AENV:
 
 ```bash
-bash artifacts/swe-bench/images/download-images.sh              # pull the 55 images for this host's arch
-python artifacts/swe-bench/images/build_template.py --dry-run   # preview the commands
-python artifacts/swe-bench/images/build_template.py             # inspect arch -> tag -> push -> aenv pull, 55 templates
+template-builder --scenario swe-bench --provider aenv --list
+template-builder --scenario swe-bench --provider aenv --jobs 4
 ```
 
-`build_template.py` checks each local image's architecture against `manifest.csv` / `image-map.json`. Useful flags: `--template <name>` (repeatable), `--registry` (push prefix, default `127.0.0.1:5000/swerebench`), `--arch`, `--timeout` (default 1800), `--list`, `--dry-run`. Ready templates are reused, not rebuilt.
+Configure Docker, AENV and a writable registry first. Set `--arch` to the backend architecture. [Switch to CubeSandbox or E2B](../../docs/guide/e2e-bench.md)
+
+| Legacy script | Replacement |
+|---|---|
+| `build_template.py` | `template-builder --scenario swe-bench --provider aenv` |
+| `download-images.sh` | `template-builder --scenario swe-bench --provider aenv --phase pull --force` |
+
+Start with `--jobs 4`. The null cpu and memory values in build.yaml omit both AENV flags.
+
+`template-builder` checks each local image's architecture against `manifest.csv` / `image-map.json`. Useful flags: `--template <name>` (repeatable), `--registry` (push prefix, default `127.0.0.1:5000/swerebench`), `--arch`, `--timeout` (default 1800), `--list`, `--dry-run`. Ready templates are reused, not rebuilt.
 
 ## 4. Configs
 

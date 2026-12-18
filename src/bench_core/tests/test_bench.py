@@ -4,6 +4,7 @@ Drives :func:`run_benchmark` with a :class:`FakeProvider` (no e2b/docker needed)
 across the four exit shapes: round-robin benchmark, fixed benchmark, create-only,
 and warmup-only. Plus the no-ready-sandboxes early exit.
 """
+
 from __future__ import annotations
 
 import logging
@@ -13,7 +14,8 @@ from pathlib import Path
 import pytest
 
 from bench_core.bench import run_benchmark
-from bench_core.bench_cli import SCENARIOS_ROOT
+from bench_core import scenario as scenario_module
+from bench_core.scenario import SCENARIOS_ROOT
 from bench_core.config import KernelConfig
 from bench_core.task_runner.browser import BrowserConfig
 from bench_core.task_runner.replay import ReplayConfig
@@ -263,8 +265,9 @@ def test_scenario_checks_selected_architecture_pool_exists(tmp_path, monkeypatch
     (dataset / "replays-x86").mkdir(parents=True)
     (dataset / "image-map.json").write_text("{}", encoding="utf-8")
     (dataset / "dataset.yaml").write_text(
-        "trajectory_dirs:\n  arm64: replays-arm\n  x86: replays-x86\n", encoding="utf-8")
-    monkeypatch.setattr(bench_cli, "SCENARIOS_ROOT", tmp_path)
+        "trajectory_dirs:\n  arm64: replays-arm\n  x86: replays-x86\n", encoding="utf-8"
+    )
+    monkeypatch.setenv(scenario_module.ARTIFACTS_ROOT_ENV, str(tmp_path))
     monkeypatch.setattr("platform.machine", lambda: "aarch64")
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\n", encoding="utf-8")
@@ -282,7 +285,7 @@ def test_scenario_rejects_invalid_architecture_pool_directory(tmp_path, monkeypa
     dataset.mkdir(parents=True)
     (dataset / "dataset.yaml").write_text(yaml.safe_dump({"trajectory_dirs": {"arm64": directory}}), encoding="utf-8")
     (dataset / "image-map.json").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(bench_cli, "SCENARIOS_ROOT", tmp_path)
+    monkeypatch.setenv(scenario_module.ARTIFACTS_ROOT_ENV, str(tmp_path))
     monkeypatch.setattr("platform.machine", lambda: "aarch64")
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\n", encoding="utf-8")
@@ -299,7 +302,7 @@ def test_scenario_rejects_invalid_architecture_mapping(tmp_path, monkeypatch, ma
     dataset = tmp_path / "custom" / "traces"
     dataset.mkdir(parents=True)
     (dataset / "dataset.yaml").write_text(yaml.safe_dump({"trajectory_dirs": mapping}), encoding="utf-8")
-    monkeypatch.setattr(bench_cli, "SCENARIOS_ROOT", tmp_path)
+    monkeypatch.setenv(scenario_module.ARTIFACTS_ROOT_ENV, str(tmp_path))
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\n", encoding="utf-8")
     with pytest.raises(ValueError, match="trajectory_dirs must map architectures"):
@@ -364,7 +367,7 @@ def test_load_config_scenario_missing_dataset_files_raises(tmp_path, monkeypatch
 
     scenario = tmp_path / "broken" / "traces"
     (scenario / "replays").mkdir(parents=True)  # manifest missing
-    monkeypatch.setattr(bench_cli, "SCENARIOS_ROOT", tmp_path)
+    monkeypatch.setenv(scenario_module.ARTIFACTS_ROOT_ENV, str(tmp_path))
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\nreplay:\n  mode: lifecycle\n", encoding="utf-8")
     with pytest.raises(ValueError, match="image-map.json"):
@@ -386,7 +389,7 @@ def test_load_config_implicit_default_scenario_absent_warns(tmp_path, monkeypatc
     from bench_core import bench_cli
     from bench_core.bench import load_config
 
-    monkeypatch.setattr(bench_cli, "SCENARIOS_ROOT", tmp_path / "no-artifacts")
+    monkeypatch.setenv(scenario_module.ARTIFACTS_ROOT_ENV, str(tmp_path / "no-artifacts"))
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\nreplay:\n  mode: lifecycle\n", encoding="utf-8")
     with caplog.at_level(logging.WARNING):
@@ -421,7 +424,7 @@ def test_load_config_scenario_tolerates_null_replay_block(tmp_path):
 
 
 def test_dataset_glob_falls_back_when_dataset_yaml_root_is_not_a_mapping(tmp_path):
-    from bench_core.bench_cli import _dataset_glob
+    from bench_core.scenario import dataset_glob as _dataset_glob
 
     dataset_yaml = tmp_path / "dataset.yaml"
     dataset_yaml.write_text("glob: '*.json'\n", encoding="utf-8")

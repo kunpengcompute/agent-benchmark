@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+AgentENV、E2B 和 CubeSandbox 已完成一条 AfterShip 解析器轨迹的 ARM64 实机验证，覆盖范围为该样本。
+
 回放 55 条 SWE-bench 代码 Agent 任务的完整轨迹。属于 [E2E Bench](../../docs/guide/e2e-bench-zh.md)；本页是该场景的完整 runbook。
 
 ## 1. 负载与规模
@@ -30,12 +32,20 @@ traces/
 在 AENV 主机上、仓库根目录执行；需要 Docker、已 `aenv auth` 的 `aenv` CLI，以及 AENV 能访问的可写 Registry：
 
 ```bash
-bash artifacts/swe-bench/images/download-images.sh              # 按本机架构拉 55 个镜像
-python artifacts/swe-bench/images/build_template.py --dry-run   # 预览将执行的命令
-python artifacts/swe-bench/images/build_template.py             # 校验架构 -> tag -> push -> aenv pull，建 55 个模板
+template-builder --scenario swe-bench --provider aenv --list
+template-builder --scenario swe-bench --provider aenv --jobs 4
 ```
 
-`build_template.py` 会校验本地镜像架构与 `manifest.csv` / `image-map.json` 一致。常用参数：`--template <name>`（可重复）、`--registry`（推送前缀，默认 `127.0.0.1:5000/swerebench`）、`--arch`、`--timeout`（默认 1800）、`--list`、`--dry-run`。已 ready 的模板会复用，不重建。
+构建前确认 Docker、AENV 和可写镜像仓库就绪。`--arch` 指定后端架构。[切换至 CubeSandbox 或 E2B](../../docs/guide/e2e-bench-zh.md)
+
+| 旧入口 | 替代命令 |
+|---|---|
+| `build_template.py` | `template-builder --scenario swe-bench --provider aenv` |
+| `download-images.sh` | `template-builder --scenario swe-bench --provider aenv --phase pull --force` |
+
+默认 build.yaml 中 cpu 和 memory 为 null，AENV 命令省略这两个参数。建议从 `--jobs 4` 开始。
+
+`template-builder` 会校验本地镜像架构与 `manifest.csv` / `image-map.json` 一致。常用参数：`--template <name>`（可重复）、`--registry`（推送前缀，默认 `127.0.0.1:5000/swerebench`）、`--arch`、`--timeout`（默认 1800）、`--list`、`--dry-run`。已 ready 的模板会复用，不重建。
 
 ## 4. 配置
 

@@ -1,0 +1,518 @@
+"""E2B image preparation and isolated SDK builds."""
+
+import argparse
+import importlib.util
+import json
+import logging
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+
+from template_builder import runner
+from template_builder.providers.network import APT, docker_network, pull_ref, validate_network, PROXIES
+from template_builder.contracts import PhaseOutcome, TerminalCommand
+from template_builder.providers.common import api_json, save_json, valid_url, validate
+
+logger = logging.getLogger(__name__)
+PHASES = ("pull", "tag", "push", "flatten", "prebake", "e2b")
+DEFAULT_PHASES = ("pull", "flatten", "e2b")
+BUILD_PHASE = "e2b"
+DEFAULTS = dict(
+    registry=None,
+    pull_registry=None,
+    apt_mirror=None,
+    build_proxy=True,
+    build_network="default",
+    cpu=2,
+    memory=4096,
+    timeout=3600,
+    image_source="flat",
+    e2b_api_version="sdk",
+    local_config=False,
+    skip_cache=False,
+    log_dir=None,
+    refresh_config=False,
+)
+SOURCES = ("flat", "e2bready", "remote", "registry")
+APPLY_METHOD = "workdir+user+profile.d/v1"
+PREBAKE_SCRIPT = (
+    APT
+    + """bash curl ca-certificates sudo procps systemd systemd-sysv openssh-server chrony linuxptp socat
+apt-get clean
+rm -f /etc/ssh/ssh_host_*_key*
+id user >/dev/null 2>&1 || useradd -m -s /bin/bash user
+"""
+)
+
+
+def add_cli_options(parser):
+    group = parser.add_argument_group("E2B", argument_default=argparse.SUPPRESS)
+    group.add_argument("--image-source", choices=SOURCES)
+    group.add_argument("--log-dir")
+    group.add_argument("--e2b-api-version", choices=("sdk", "v2"))
+    group.add_argument("--local-config", action=argparse.BooleanOptionalAction)
+    for name in ("--skip-cache", "--refresh-config"):
+        group.add_argument(name, action=argparse.BooleanOptionalAction)
+
+
+def validate_options(options):
+    errors = validate(options, DEFAULTS, ("log_dir", "apt_mirror")) + validate_network(options)
+    if options.get("image_source") not in SOURCES:
+        errors.append("invalid image_source")
+    if options.get("e2b_api_version", "sdk") not in ("sdk", "v2"):
+        errors.append("invalid e2b_api_version")
+    return errors
+
+
+def config_problems():
+    errors = []
+    if not valid_url(os.getenv("E2B_API_URL")):
+        errors.append("set E2B_API_URL to an HTTP(S) endpoint")
+    if not os.getenv("E2B_API_KEY"):
+        errors.append("set E2B_API_KEY")
+    return errors
+
+
+def preflight(cases, ctx):
+    errors = config_problems()
+    if (set(ctx.phases) - {"e2b"} or ctx.options.get("local_config")) and not shutil.which("docker"):
+        errors.append("docker not found")
+    if "e2b" in ctx.phases and ctx.options.get("e2b_api_version") != "v2" and importlib.util.find_spec("e2b") is None:
+        errors.append("install e2b==2.46.0")
+    return errors
+
+
+def list_e2b_templates():
+    if errors := config_problems():
+        raise ValueError(", ".join(errors))
+    records = api_json(os.environ["E2B_API_URL"].rstrip("/") + "/templates", os.environ["E2B_API_KEY"])
+    if not isinstance(records, list):
+        raise ValueError("expected E2B template list")
+    return {name.split(":")[0]: item for item in records for name in (item.get("aliases") or item.get("names") or [])}
+
+
+def check_config(cases, ctx):
+    if not config_problems():
+        try:
+            if ctx.options["e2b_api_version"] == "v2":
+                _api("/sandboxes")
+            else:
+                list_e2b_templates()
+        except ValueError as exc:
+            return [str(exc)]
+    return []
+
+
+def _split_ref(ref):
+    repo, tag = ref.rsplit(":", 1)
+    host, sep, path = repo.partition("/")
+    if not sep or ("." not in host and ":" not in host and host != "localhost"):
+        path = repo if sep else "library/" + repo
+        host = "registry-1.docker.io"
+    return ("registry-1.docker.io" if host == "docker.io" else host), path, tag
+
+
+def fetch_image_config(remote, arch):
+    host, repo, tag = _split_ref(remote)
+    headers = {
+        "Accept": ", ".join(
+            [
+                "application/vnd.docker.distribution.manifest.v2+json",
+                "application/vnd.docker.distribution.manifest.list.v2+json",
+                "application/vnd.oci.image.index.v1+json",
+                "application/vnd.oci.image.manifest.v1+json",
+            ]
+        )
+    }
+
+    def get(path):
+        req = urllib.request.Request(f"https://{host}/v2/{repo}/{path}", headers={"Accept": headers["Accept"]})
+        if "Authorization" in headers:
+            req.add_unredirected_header("Authorization", headers["Authorization"])
+        try:
+            with urllib.request.urlopen(req, timeout=30) as response:
+                return json.load(response)
+        except HTTPError as exc:
+            if exc.code != 401 or "Authorization" in headers:
+                raise
+            challenge = exc.headers.get("WWW-Authenticate", "")
+            params = dict(re.findall(r'(\w+)="([^"]*)"', challenge))
+            realm = params.get("realm", "")
+            if not realm.startswith("https://"):
+                raise
+            url = realm + "?" + urlencode({"service": params.get("service", host), "scope": f"repository:{repo}:pull"})
+            token = api_json(url, None)
+            headers["Authorization"] = "Bearer " + (token.get("token") or token["access_token"])
+            return get(path)
+
+    manifest = get("manifests/" + tag)
+    cpu = runner.platform_for(arch).split("/")[1]
+    if "manifests" in manifest:
+        digest = next(
+            x["digest"]
+            for x in manifest["manifests"]
+            if x.get("platform", {}).get("architecture") == cpu and x["platform"].get("os") == "linux"
+        )
+        manifest = get("manifests/" + digest)
+    digest = manifest["config"]["digest"]
+    blob = get("blobs/" + digest)
+    if blob.get("architecture", cpu) != cpu:
+        raise ValueError("image architecture mismatch")
+    cfg = blob["config"]
+    return dict(
+        env=cfg.get("Env") or [], workdir=cfg.get("WorkingDir") or "/", user=cfg.get("User") or "root", digest=digest
+    )
+
+
+def _local_config(remote, arch):
+    record = json.loads(subprocess.check_output(["docker", "image", "inspect", remote], timeout=30))[0]
+    if record["Os"] + "/" + record["Architecture"] != runner.platform_for(arch):
+        raise ValueError("wrong platform")
+    cfg = record["Config"]
+    return dict(
+        env=cfg.get("Env") or [],
+        workdir=cfg.get("WorkingDir") or "/",
+        user=cfg.get("User") or "root",
+        digest=record["Id"],
+    )
+
+
+def safe_image_env(entries):
+    """Never persist proxy settings or credentials from source image metadata."""
+    for item in entries:
+        key, sep, value = item.partition("=")
+        if (
+            not sep
+            or key.lower() in PROXIES
+            or re.search("TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|CREDENTIAL|ACCESS_KEY|AUTH", key, re.I)
+        ):
+            continue
+        if re.search(r"://[^/\s]*@", value):
+            continue
+        yield item
+
+
+def _load_image_configs(cases, arch, cache, refresh, local=False):
+    configs = json.loads(cache.read_text("utf8")) if cache.exists() else {}
+    if not isinstance(configs, dict):
+        raise ValueError("invalid E2B image config cache")
+    dirty = False
+    for cfg in configs.values():
+        if not isinstance(cfg, dict) or not isinstance(cfg.get("env"), list):
+            raise ValueError("invalid cached image metadata")
+        clean = list(safe_image_env(cfg["env"]))
+        if clean != cfg["env"]:
+            cfg["env"] = clean
+            dirty = True
+    for case in cases:
+        key = f"{arch}|{case.remote}"
+        if not refresh and key in configs:
+            continue
+        configs.pop(key, None)
+        dirty = True
+        try:
+            cfg = (_local_config if local else fetch_image_config)(case.remote, arch)
+            configs[key] = dict(cfg, env=list(safe_image_env(cfg["env"])))
+        except Exception as exc:
+            logger.warning("%s: image config unavailable (%s)", case.template, type(exc).__name__)
+    if dirty:
+        save_json(cache, configs)
+    return configs
+
+
+def _configs(cases, ctx):
+    return _load_image_configs(
+        cases,
+        ctx.arch,
+        ctx.images_dir / "cache" / "e2b" / ctx.arch / "image-configs.json",
+        ctx.options["refresh_config"] or ctx.options["local_config"],
+        ctx.options["local_config"],
+    )
+
+
+def _api(route, body=None):
+    if problems := config_problems():
+        raise ValueError(", ".join(problems))
+    return api_json(os.environ["E2B_API_URL"].rstrip("/") + route, os.environ["E2B_API_KEY"], body, timeout=120)
+
+
+def _existing(cases, ctx):
+    if ctx.options["e2b_api_version"] != "v2":
+        return list_e2b_templates()
+    existing = {}
+    for case in cases:
+        path = _marker(case, ctx)
+        if not path.exists():
+            continue
+        try:
+            marker = json.loads(path.read_text("utf8"))
+        except ValueError:
+            continue
+        if not isinstance(marker, dict) or not marker.get("template_id") or not marker.get("build_id"):
+            continue
+        if marker.get("endpoint") != os.environ.get("E2B_API_URL"):
+            continue
+        tid = marker["template_id"]
+        bid = marker["build_id"]
+        status = _api(f"/templates/{tid}/builds/{bid}/status")["status"].lower()
+        existing[case.template] = dict(
+            templateID=tid, buildID=bid, buildStatus=status, cpuCount=marker["cpu"], memoryMB=marker["memory"]
+        )
+    return existing
+
+
+def prepare(cases, ctx):
+    if "e2b" in ctx.phases:
+        ctx.provider_state = {"existing": {} if ctx.force else _existing(cases, ctx), "configs": _configs(cases, ctx)}
+    return []
+
+
+def runtime_spec(cfg):
+    envs = {}
+    for entry in safe_image_env(cfg["env"]):
+        key, sep, value = entry.partition("=")
+        if (
+            sep
+            and re.fullmatch("[A-Za-z_][A-Za-z_0-9]*", key)
+            and key not in ("HOSTNAME", "PWD", "HOME", "USER", "SHLVL", "_")
+        ):
+            envs[key] = value
+    return dict(
+        envs=envs,
+        workdir=cfg["workdir"],
+        user="root" if cfg["user"].split(":")[0] == "0" else cfg["user"].split(":")[0],
+    )
+
+
+def profile_env_cmd(envs):
+    script = "".join(f"export {key}={shlex.quote(value)}\n" for key, value in envs.items())
+    return "mkdir -p /etc/profile.d && printf %s " + shlex.quote(script) + " > /etc/profile.d/template-env.sh"
+
+
+def _e2b_state(case, info, spec, marker_path, image_ref, options, digest=None):
+    if not info:
+        return "missing"
+    status = info.get("buildStatus", "unknown")
+    if status != "ready":
+        return status
+    if info.get("cpuCount") != options["cpu"] or info.get("memoryMB") != options["memory"]:
+        return "spec-mismatch"
+    try:
+        marker = json.loads(marker_path.read_text("utf8"))
+    except (OSError, ValueError):
+        return "stale-config"
+    expected = dict(method=APPLY_METHOD, build_id=info.get("buildID"), spec=spec, image=image_ref)
+    if (
+        not info.get("buildID")
+        or not isinstance(marker, dict)
+        or any(marker.get(k) != v for k, v in expected.items())
+        or (digest and marker.get("image_digest") != digest)
+    ):
+        return "stale-config"
+    return "ready"
+
+
+def build_image_ref(case, ctx):
+    target = pull_ref(ctx.target(case), ctx.options)
+    return {"flat": target + "-flat", "e2bready": target + "-e2bready", "registry": target, "remote": case.remote}[
+        ctx.options["image_source"]
+    ]
+
+
+def _convert(case, ctx, bake):
+    target = ctx.target(case)
+    source = target + "-flat" if bake else case.remote
+    dest = target + ("-e2bready" if bake else "-flat")
+    plat = runner.platform_for(ctx.arch)
+    if not ctx.dry_run:
+        if not ctx.force and runner.registry_has(dest):
+            return 2
+        if not runner.arch_ok(source, ctx.arch):
+            raise ValueError("missing or wrong architecture: " + source)
+    log = ctx.log_path(case)
+    command = ["docker", "create", "--platform", plat]
+    env = {}
+    if bake:
+        net, env = docker_network(ctx.options, ctx.dry_run)
+        command.extend(net)
+        env["APT_MIRROR"] = ctx.options.get("apt_mirror") or ""
+        env["DEBIAN_FRONTEND"] = "noninteractive"
+        for name in env:
+            command.extend(["-e", name])
+        command.extend(["--entrypoint", "", "--user", "root", source, "bash", "-c", PREBAKE_SCRIPT])
+    else:
+        command.extend([source, "true"])
+    cid = ctx.runner.run(command, env=env, capture=True, check=True).stdout.strip() or "<cid>"
+    try:
+        if bake:
+            ctx.runner.run(["docker", "start", "-a", cid], check=True, log_path=log, timeout=3600)
+            code = ctx.runner.run(
+                ["docker", "inspect", "-f", "{{.State.ExitCode}}", cid], check=True, capture=True
+            ).stdout.strip()
+            if not ctx.dry_run and code != "0":
+                raise ValueError("prebake failed: " + code)
+        ctx.runner.pipe(["docker", "export", cid], ["docker", "import", "--platform", plat, "-", dest], log)
+    finally:
+        ctx.runner.run(["docker", "rm", "-f", cid], capture=True)
+    ctx.runner.run(["docker", "push", dest], check=True, log_path=log)
+    return 0
+
+
+def _marker(case, ctx):
+    return ctx.images_dir / "state" / "e2b" / ctx.arch / (case.template + ".json")
+
+
+def _build_v2(data):
+    """Older self-hosted E2B servers use API-key build status and lack /v3/templates."""
+    spec = data["spec"]
+    job = _api("/v2/templates", dict(alias=data["template"], cpuCount=data["cpu"], memoryMB=data["memory"]))
+    tid, bid = job["templateID"], job["buildID"]
+    route = f"/templates/{tid}/builds/{bid}"
+    print(f"template={tid} build={bid}", flush=True)
+    steps = [dict(type="ENV", args=[key, value]) for key, value in spec["envs"].items()]
+    if spec["envs"]:
+        steps.append(dict(type="RUN", args=[profile_env_cmd(spec["envs"]), "root"]))
+    steps.extend([dict(type="WORKDIR", args=[spec["workdir"]]), dict(type="USER", args=[spec["user"]])])
+    _api("/v2" + route, dict(fromImage=data["image"], steps=steps, force=data["skip_cache"]))
+    while True:
+        status = _api(route + "/status")["status"].lower()
+        if status == "ready":
+            return dict(template_id=tid, build_id=bid)
+        if status in ("error", "failed", "cancelled", "canceled"):
+            raise RuntimeError(f"E2B build {status}")
+        time.sleep(2)
+
+
+def _build_one(path):
+    data = json.loads(Path(path).read_text("utf8"))
+    if data.get("version") == "v2":
+        save_json(Path(path), _build_v2(data))
+        return 0
+    from e2b import Template
+
+    spec = data["spec"]
+    definition = Template().from_image(data["image"])
+    if spec["envs"]:
+        definition = definition.set_envs(spec["envs"]).run_cmd(profile_env_cmd(spec["envs"]), user="root")
+    definition = definition.set_workdir(spec["workdir"]).set_user(spec["user"])
+    result = Template.build(
+        definition,
+        alias=data["template"],
+        cpu_count=data["cpu"],
+        memory_mb=data["memory"],
+        skip_cache=data["skip_cache"],
+        on_build_logs=print,
+    )
+    save_json(
+        Path(path), {"template_id": getattr(result, "template_id", ""), "build_id": getattr(result, "build_id", "")}
+    )
+    return 0
+
+
+def build(case, ctx):
+    image = build_image_ref(case, ctx)
+    if ctx.dry_run:
+        logger.info("would build %s from %s; image config resolution skipped (dry-run)", case.template, image)
+        return 0
+    cfg = ctx.provider_state["configs"].get(f"{ctx.arch}|{case.remote}")
+    if not cfg:
+        return PhaseOutcome(1, "no image config")
+    spec = runtime_spec(cfg)
+    marker = _marker(case, ctx)
+    info = ctx.provider_state["existing"].get(case.template)
+    if not ctx.force and _e2b_state(case, info, spec, marker, image, ctx.options, cfg["digest"]) == "ready":
+        return 2
+    payload = ctx.logs_dir / (case.template + ".payload.json")
+    save_json(
+        payload,
+        dict(
+            version=ctx.options["e2b_api_version"],
+            template=case.template,
+            image=image,
+            spec=spec,
+            cpu=ctx.options["cpu"],
+            memory=ctx.options["memory"],
+            skip_cache=ctx.force or ctx.options["skip_cache"],
+        ),
+    )
+    try:
+        ctx.runner.run(
+            [sys.executable, "-m", "template_builder.providers.e2b", "--build-one", str(payload)],
+            log_path=ctx.log_path(case),
+            check=True,
+            timeout=ctx.options["timeout"],
+        )
+        result = json.loads(payload.read_text("utf8"))
+        build_id = result.get("build_id", "")
+    finally:
+        payload.unlink(missing_ok=True)
+    if not build_id:
+        try:
+            build_id = list_e2b_templates().get(case.template, {}).get("buildID", "")
+        except ValueError:
+            logger.warning("build ID unavailable for %s", case.template)
+    save_json(
+        marker,
+        dict(
+            template_id=result.get("template_id", ""),
+            endpoint=os.getenv("E2B_API_URL"),
+            cpu=ctx.options["cpu"],
+            memory=ctx.options["memory"],
+            method=APPLY_METHOD,
+            build_id=build_id,
+            image=image,
+            spec=spec,
+            image_digest=cfg["digest"],
+        ),
+    )
+    return PhaseOutcome(0, data={"build_id": build_id})
+
+
+def _report(cases, ctx, status):
+    existing = _existing(cases, ctx) if status else {}
+    configs = _configs(cases, ctx)
+    rc = 0
+    for case in cases:
+        cfg = configs.get(f"{ctx.arch}|{case.remote}")
+        if not cfg:
+            logger.error("%s: no image config", case.template)
+            rc = 1
+            continue
+        spec = runtime_spec(cfg)
+        if status:
+            info = existing.get(case.template, {})
+            state = _e2b_state(
+                case, info, spec, _marker(case, ctx), build_image_ref(case, ctx), ctx.options, cfg["digest"]
+            )
+            logger.info("%s %s %s", state, case.template, info.get("templateID", ""))
+            if state != "ready":
+                rc = 1
+        else:
+            logger.info(
+                "%s workdir=%s user=%s env=%s", case.template, spec["workdir"], spec["user"], sorted(spec["envs"])
+            )
+    return rc
+
+
+COMMANDS = (
+    TerminalCommand("status", "Check template readiness", lambda cases, ctx: _report(cases, ctx, True)),
+    TerminalCommand("inspect", "Inspect image configuration", lambda cases, ctx: _report(cases, ctx, False)),
+)
+HANDLERS = {
+    "flatten": lambda case, ctx: _convert(case, ctx, False),
+    "prebake": lambda case, ctx: _convert(case, ctx, True),
+    "e2b": build,
+}
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--build-one":
+        sys.exit(_build_one(sys.argv[2]))
+    sys.exit("usage: python -m template_builder.providers.e2b --build-one <payload.json>")

@@ -1,0 +1,255 @@
+from __future__ import annotations
+
+import logging
+import os
+import re
+import shlex
+import subprocess
+import threading
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
+from pathlib import Path
+from typing import Any
+
+from template_builder.contracts import BuildContext, PhaseOutcome, TemplateCase
+
+logger = logging.getLogger(__name__)
+
+ARCHES = {"arm64": ("linux/arm64", "arm64 linux"), "x86": ("linux/amd64", "amd64 linux")}
+
+
+def redact(message):
+    text = str(message)
+    for name in ("E2B_API_KEY", "CUBE_API_KEY", "AENV_API_KEY"):
+        if value := os.getenv(name):
+            text = text.replace(value, "[redacted]")
+    return re.sub(r"(?i)([a-z][a-z0-9+.-]*://)[^/\s]*@", r"\1[redacted]@", text)
+
+
+@contextmanager
+def _stream_log(path):
+    """Drain child output continuously, filtering credentials before writing."""
+    with path.open("a", encoding="utf8", buffering=1) as output:
+        reader, writer = os.pipe()
+        failures = []
+
+        def drain():
+            with os.fdopen(reader, encoding="utf8", errors="replace") as lines:
+                try:
+                    for line in lines:
+                        output.write(redact(line))
+                except OSError as error:
+                    failures.append(error)
+
+        thread = threading.Thread(target=drain)
+        thread.start()
+        try:
+            with os.fdopen(writer, "wb") as pipe:
+                yield pipe
+        finally:
+            thread.join()
+        if failures:
+            raise failures[0]
+
+
+class Runner:
+    """Echo + run external commands; dry-run only echoes."""
+
+    def __init__(self, *, dry_run: bool = False, echo: Callable[[str], None] | None = None):
+        self.dry_run = dry_run
+        self._echo = echo or (print if dry_run else logger.info)
+        self.cancelled = threading.Event()
+        self._procs: set[subprocess.Popen] = set()
+        self._lock = threading.Lock()
+
+    def run(
+        self,
+        args: Sequence[str],
+        *,
+        capture: bool = False,
+        env: Mapping[str, str] | None = None,
+        log_path: Path | None = None,
+        timeout: float | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        argv = [str(a) for a in args]
+        line = redact(f"$ {shlex.join(argv)}")
+        self._echo(line)
+        if log_path is not None and not self.dry_run:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with log_path.open("a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+        if self.dry_run:
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        # Stream long-running builds directly to disk so operators can follow
+        # progress and large Docker outputs never accumulate in the parent.
+        stream = log_path is not None and not capture
+        with _stream_log(log_path) if stream else nullcontext() as log:
+            with self._lock:
+                if self.cancelled.is_set() and argv[:2] != ["docker", "rm"]:
+                    raise InterruptedError("build cancelled")
+                proc = subprocess.Popen(
+                    argv,
+                    text=True,
+                    env={**os.environ, **env} if env is not None else None,
+                    errors="replace",
+                    stdout=subprocess.PIPE if capture else log,
+                    stderr=subprocess.PIPE if capture else log,
+                )
+                self._procs.add(proc)
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout)
+                result = subprocess.CompletedProcess(argv, proc.returncode, stdout or "", stderr or "")
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                stdout, stderr = proc.communicate()
+                result = subprocess.CompletedProcess(
+                    argv, 124, stdout or "", (stderr or "") + f"timeout after {timeout}s"
+                )
+            except KeyboardInterrupt:
+                proc.kill()
+                proc.wait()
+                raise
+            finally:
+                with self._lock:
+                    self._procs.discard(proc)
+        if log_path and (result.stdout or result.stderr):
+            with log_path.open("a", encoding="utf8") as handle:
+                handle.write(redact(result.stdout + result.stderr))
+        if check and result.returncode != 0:
+            raise subprocess.CalledProcessError(result.returncode, argv, result.stdout, result.stderr)
+        return result
+
+    def pipe(self, source, destination, log_path):
+        """Stream a binary Docker export without buffering the filesystem in memory."""
+        self._echo(redact(f"$ {shlex.join(source)} | {shlex.join(destination)}"))
+        if self.dry_run:
+            return
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with _stream_log(log_path) as log:
+            processes = []
+            try:
+                with self._lock:
+                    if self.cancelled.is_set():
+                        raise InterruptedError("build cancelled")
+                    producer = subprocess.Popen(source, stdout=subprocess.PIPE, stderr=log)
+                    processes.append(producer)
+                    self._procs.add(producer)
+                    try:
+                        consumer = subprocess.Popen(destination, stdin=producer.stdout, stdout=log, stderr=log)
+                    finally:
+                        producer.stdout.close()
+                    processes.append(consumer)
+                    self._procs.add(consumer)
+                for proc in reversed(processes):
+                    if proc.wait():
+                        raise subprocess.CalledProcessError(proc.returncode, proc.args)
+            finally:
+                for proc in processes:
+                    if proc.poll() is None:
+                        proc.kill()
+                    proc.wait()
+                with self._lock:
+                    self._procs.difference_update(processes)
+
+    def cancel_all(self) -> None:
+        self.cancelled.set()
+        with self._lock:
+            procs = list(self._procs)
+        for proc in procs:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
+    def default_target_ref(self, case: TemplateCase, options: Mapping[str, Any]) -> str:
+        return default_target_ref(case, options)
+
+
+def default_target_ref(case: TemplateCase, options: Mapping[str, Any]) -> str:
+    registry = options.get("registry")
+    if not registry:
+        raise ValueError("registry is required (use --registry or build.yaml)")
+    registry = str(registry).rstrip("/")
+    basename = case.remote.rsplit("/", 1)[-1]
+    return f"{registry}/{basename}"
+
+
+def platform_for(arch: str) -> str:
+    if arch not in ARCHES:
+        raise ValueError(f"Unsupported architecture: {arch}")
+    return ARCHES[arch][0]
+
+
+def expected_arch_os(arch: str) -> str:
+    if arch not in ARCHES:
+        raise ValueError(f"Unsupported architecture: {arch}")
+    return ARCHES[arch][1]
+
+
+def image_exists(ref: str) -> bool:
+    return (
+        subprocess.run(
+            ["docker", "image", "inspect", ref], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        ).returncode
+        == 0
+    )
+
+
+def arch_ok(ref: str, arch: str) -> bool:
+    result = subprocess.run(
+        ["docker", "image", "inspect", "--format", "{{.Architecture}} {{.Os}}", ref],
+        capture_output=True,
+        text=True,
+    )
+    return result.returncode == 0 and result.stdout.strip() == expected_arch_os(arch)
+
+
+def registry_has(ref: str) -> bool:
+    result = subprocess.run(
+        ["docker", "manifest", "inspect", "--insecure", ref],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=120,
+    )
+    return result.returncode == 0
+
+
+def pull_handler(case: TemplateCase, ctx: BuildContext) -> PhaseOutcome:
+    if not ctx.dry_run and not ctx.force and arch_ok(case.remote, ctx.arch):
+        return PhaseOutcome(2)
+    result = ctx.runner.run(
+        ["docker", "pull", "--platform", platform_for(ctx.arch), case.remote],
+        log_path=None if ctx.dry_run else ctx.log_path(case),
+    )
+    return PhaseOutcome(0 if result.returncode == 0 else 1, error=result.stderr[-400:] if result.returncode else "")
+
+
+def tag_handler(case: TemplateCase, ctx: BuildContext) -> PhaseOutcome:
+    target = ctx.target(case)
+    if not ctx.dry_run and not arch_ok(case.remote, ctx.arch):
+        return PhaseOutcome(1, error=f"{case.remote}: expected {expected_arch_os(ctx.arch)}; run the pull phase first")
+    if not ctx.dry_run and not ctx.force:
+        ids = ctx.runner.run(["docker", "image", "inspect", "--format", "{{.Id}}", case.remote, target], capture=True)
+        pair = ids.stdout.splitlines()
+        if ids.returncode == 0 and len(pair) == 2 and pair[0] == pair[1]:
+            return PhaseOutcome(2)
+    result = ctx.runner.run(
+        ["docker", "tag", case.remote, target],
+        log_path=None if ctx.dry_run else ctx.log_path(case),
+    )
+    return PhaseOutcome(0 if result.returncode == 0 else 1, error=result.stderr[-400:] if result.returncode else "")
+
+
+def push_handler(case: TemplateCase, ctx: BuildContext) -> PhaseOutcome:
+    if not ctx.dry_run and not arch_ok(ctx.target(case), ctx.arch):
+        return PhaseOutcome(1, error="missing target or architecture mismatch")
+    result = ctx.runner.run(
+        ["docker", "push", ctx.target(case)],
+        log_path=None if ctx.dry_run else ctx.log_path(case),
+    )
+    return PhaseOutcome(0 if result.returncode == 0 else 1, error=result.stderr[-400:] if result.returncode else "")
+
+
+def generic_handlers() -> dict[str, Callable[[TemplateCase, BuildContext], PhaseOutcome]]:
+    return {"pull": pull_handler, "tag": tag_handler, "push": push_handler}

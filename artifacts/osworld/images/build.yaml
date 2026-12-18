@@ -1,0 +1,13 @@
+# Provider defaults for template-builder (CLI flags override these).
+aenv:
+  registry: 127.0.0.1:5000
+  cpu: 2
+  memory: 4096
+  timeout: 1800
+# cubesandbox:
+#   registry: <registry-reachable-by-cubemaster>/osworld
+#   cube_url: http://<cubemaster>:8080
+#   envd_image: ghcr.io/tencentcloud/cubesandbox-base:2026.16
+# e2b:
+#   registry: <registry-reachable-by-both-sides>/osworld
+#   image_source: flat

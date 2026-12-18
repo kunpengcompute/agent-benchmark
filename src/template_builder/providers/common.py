@@ -1,0 +1,86 @@
+"""Shared validation and atomic state persistence."""
+
+import json
+import math
+import re
+import tempfile
+from pathlib import Path
+from urllib.parse import urlsplit
+
+
+def save_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+    try:
+        tmp.write_text(json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf8")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def valid_url(value):
+    try:
+        url = urlsplit(value)
+        return bool(
+            url.scheme in ("http", "https")
+            and url.hostname
+            and url.username is None
+            and not url.query
+            and not url.fragment
+            and url.path in ("", "/")
+            and url.port != 0
+            and not re.search(r"\s", value)
+        )
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def validate(options, defaults, nullable=()):
+    problems = []
+    for key, value in options.items():
+        if key not in defaults:
+            problems.append(f"unknown option {key!r}")
+        elif value is None and key in nullable:
+            continue
+        elif key == "pull_registry" and value is None:
+            continue
+        elif key in ("registry", "pull_registry"):
+            if not isinstance(value, str) or not re.fullmatch(
+                r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?(?:/[a-z0-9][a-z0-9_.-]*)*/?", value
+            ):
+                problems.append("registry must be an image prefix without a URL scheme")
+        elif isinstance(defaults[key], bool):
+            if not isinstance(value, bool):
+                problems.append(f"{key} must be boolean")
+        elif isinstance(defaults[key], (int, float)):
+            if (
+                type(value) not in (int, float)
+                or value <= 0
+                or (isinstance(defaults[key], int) and type(value) is not int)
+                or (type(value) is float and not math.isfinite(value))
+            ):
+                problems.append(f"{key} must be a positive {type(defaults[key]).__name__}")
+        elif isinstance(defaults[key], list):
+            if not isinstance(value, list) or not all(isinstance(x, str) and x for x in value):
+                problems.append(f"{key} must be a list of strings")
+        elif not isinstance(value, str) or not value.strip():
+            problems.append(f"{key} must be a non-empty string")
+    if "registry" not in options:
+        problems.append("registry is required")
+    return problems
+
+
+def api_json(url, key, body=None, timeout=30):
+    import urllib.request
+
+    request = urllib.request.Request(
+        url, data=json.dumps(body).encode() if body is not None else None, headers={"Content-Type": "application/json"}
+    )
+    if key:
+        request.add_unredirected_header("X-API-Key", key)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read() or b"{}")
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"API request failed ({getattr(exc, 'code', type(exc).__name__)})") from None

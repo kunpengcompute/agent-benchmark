@@ -31,11 +31,25 @@ traces/
 ## 3. Images and templates
 
 ```bash
-bash artifacts/osworld/images/download-images.sh   # pull the image for this host's arch
-python artifacts/osworld/images/build-template.py  # inspect -> tag -> push -> aenv pull --name osworld
+template-builder --scenario osworld --provider aenv --list
+template-builder --scenario osworld --provider aenv
 ```
 
-`build-template.py` defaults to `--registry 127.0.0.1:5000` (must be reachable by AENV), `--name osworld`, `--cpu 2`, `--memory 4096`, `--timeout 1800`. `--arch` selects the target architecture; `--list` and `--dry-run` only print. A template already `ready` is reused.
+Configure Docker, AENV and a writable registry first. Set `--arch` to the backend architecture. [Switch to CubeSandbox or E2B](../../docs/guide/e2e-bench.md)
+
+| Legacy script | Replacement |
+|---|---|
+| `build-template.py` | `template-builder --scenario osworld --provider aenv` |
+| `download-images.sh` | `template-builder --scenario osworld --provider aenv --phase pull --force` |
+
+Match the runtime host, trajectory pool and backend architectures. Use an absolute CubeSandbox mapping path.
+
+```yaml
+replay:
+  template_manifest: /opt/agent-benchmark/artifacts/osworld/images/template-manifests/cubesandbox-x86.json
+```
+
+`template-builder` defaults to `--registry 127.0.0.1:5000` (must be reachable by AENV), `--template osworld`, `--cpu 2`, `--memory 4096`, `--timeout 1800`. `--arch` selects the target architecture; `--list` and `--dry-run` only print. A template already `ready` is reused.
 
 ## 4. Config
 
@@ -45,7 +59,7 @@ The shared reuse profile, with the scenario on the command line:
 config/common/replay-ephemeral.yaml + --scenario osworld
 ```
 
-Do **not** set `replay.trajectory_dir` or `replay.template_manifest` in the config: an explicit pool bypasses the scenario, including its architecture selection.
+Only explicit `replay.trajectory_dir` bypasses scenario selection. You can set `replay.template_manifest` independently.
 
 ## 5. Run
 
@@ -70,7 +84,7 @@ The profile is `config/common/replay-ephemeral.yaml`; `--scenario osworld` selec
 
 For the sweep, copy `config/oversub/exec-ephemeral-1to3.yaml` and edit `scenario: osworld`, `ratios` (k values), `multiplier` (M; use 1 for a clean per-slot pass), `test_duration`, and `provider`. Leave `running_concurrency` unset: it defaults to the base profile's 384, and those 384 slots replay the 18-task pool repeatedly. The CLI equivalents are `--scenario osworld --ratios 1,2,3 --multiplier 1 --test-duration <sec>`.
 
-Do not set `replay.trajectory_dir` or `replay.template_manifest`: an explicit pool bypasses the scenario, including its architecture selection.
+Only explicit `replay.trajectory_dir` bypasses scenario selection. You can set `replay.template_manifest` independently.
 
 ## 6. Verification and gotchas
 

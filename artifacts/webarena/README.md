@@ -30,6 +30,7 @@ Actions record the sites as the placeholders `http://127.0.0.1:8023` and `http:/
 ## 3. Images and templates
 
 ```bash
+bash artifacts/webarena/images/pull-sites.sh
 # 1) Start the site pair (public registry images, pinned to the validated digest)
 docker run -d --name webarena-gitlab -p 8023:8023 -e SITE_HOST=<site-ip> \
   swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-gitlab@sha256:912abe82fa746e88e42bf36f0a23b5a9810db302ed8898f7d52c857744810a10
@@ -37,11 +38,20 @@ docker run -d --name webarena-verified-shopping -p 7770:80 -e SITE_HOST=<site-ip
   swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-verified-shopping@sha256:75b7e9b55d003e779e36804c0762031a454373f7e90cea4518eae22a24d94155
 
 # 2) Pull and build the browser template (dual-arch: x86_64 / arm64)
-bash artifacts/webarena/images/download-images.sh
-python artifacts/webarena/images/build-template.py
+template-builder --scenario webarena --provider aenv --list
+template-builder --scenario webarena --provider aenv
 ```
 
-`build-template.py` defaults to `--name browser-webarena`, `--cpu 2`, `--memory 4096`, `--timeout 1800`; override the image with `--image`. The image ships agent-browser 0.43.0 plus a hardening shim: CDP cold-start retry, SPA element retry, `ERR_ABORTED` retry, exit-code normalization (0.43.0 returns 2 on success), and `AGENT_BROWSER_PROFILE` session persistence. The site images are dual-arch manifest lists (arm64 + amd64) pinned by digest to the build validated by the replay smoke; re-validate before bumping the digests (`:latest` tracks upstream and may drift). For a split deployment point `REPLAY_TARGET_HOST` at the site machine.
+Configure Docker, AENV and a writable registry first. Set `--arch` to the backend architecture. [Switch to CubeSandbox or E2B](../../docs/guide/e2e-bench.md)
+
+| Legacy script | Replacement |
+|---|---|
+| `build-template.py` | `template-builder --scenario webarena --provider aenv` |
+| `download-images.sh` | `template-builder --scenario webarena --provider aenv --phase pull --force` |
+
+Pull sites separately with `pull-sites.sh`. Browser builds now push via `127.0.0.1:5000/webarena`. Replace `--name` with `--template`. Keep `--image`. Optionally run `agent-browser --version` inside the image.
+
+Defaults are `--template browser-webarena`, `--cpu 2`, `--memory 4096`, `--timeout 1800`; override the image with `--image`. The image ships agent-browser 0.43.0 plus a hardening shim: CDP cold-start retry, SPA element retry, `ERR_ABORTED` retry, exit-code normalization (0.43.0 returns 2 on success), and `AGENT_BROWSER_PROFILE` session persistence. The site images are dual-arch manifest lists (arm64 + amd64) pinned by digest to the build validated by the replay smoke; re-validate before bumping the digests (`:latest` tracks upstream and may drift). For a split deployment point `REPLAY_TARGET_HOST` at the site machine.
 
 ## 4. Config
 

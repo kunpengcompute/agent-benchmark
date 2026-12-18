@@ -1,0 +1,2 @@
+template,image_arm64,image_x86
+browser-webarena,swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-browser:arm64,swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-browser:x86_64
