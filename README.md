@@ -83,6 +83,16 @@ template-builder --scenario webarena
 bash artifacts/webarena/images/pull-sites.sh
 ```
 
+| 目标后端 | 构建示例 | 前置条件与回放映射 |
+| --- | --- | --- |
+| AgentENV | `template-builder --scenario osworld --provider aenv` | 已登录 AENV，后端能访问仓库。使用场景 image-map.json。 |
+| CubeSandbox | `template-builder --scenario webarena --provider cubesandbox --registry registry.internal/web` | 配置 CUBE_MASTER_URL，检查覆盖率，在独立回放配置中使用生成的 template_manifest 绝对路径。 |
+| E2B | `template-builder --scenario swe-bench --provider e2b --registry registry.internal/swe` | 配置 E2B_API_URL 和 E2B_API_KEY，逻辑模板名映射到后端别名。 |
+
+以上命令的场景可以互换。三个场景的旧构建入口改用 `template-builder --scenario <场景>`，旧下载入口追加 `--phase pull --force`，WebArena 另执行 `pull-sites.sh`。场景的 `traces/image-map.json` 决定逻辑模板名，后端配置中的 template 仅在没有映射时兜底。
+
+在受信任的隔离环境中，可用 `docker run -d -p 5000:5000 --name registry registry:2` 启动本地仓库。推送失败时检查权限、证书和代理直连规则。跨主机部署请配置后端能访问的拉取前缀。
+
 默认使用 AENV。切换后端、检查配置和恢复构建的步骤见[场景模板指南](docs/guide/e2e-bench-zh.md#场景模板构建template-builder)。
 
 WebArena 另外需要先起两个站点容器：

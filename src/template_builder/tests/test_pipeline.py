@@ -89,3 +89,47 @@ def test_validate_provider_contract():
             SimpleNamespace(PHASES=("pull", "b"), DEFAULT_PHASES=("pull",), BUILD_PHASE="b", HANDLERS={})
         )
     validate_provider_contract(_provider({"build": lambda c, ctx: 0}))
+
+
+def test_interrupt_cancels_active_child_and_waits_for_workers(tmp_path):
+    import sys
+    import time
+
+    ctx = _ctx(runner=Runner())
+    ready = tmp_path / "child-running"
+
+    def build(case, ctx):
+        if case.template == "t1":
+            ctx.runner.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import sys,time,pathlib; pathlib.Path(sys.argv[1]).touch(); time.sleep(30)",
+                    str(ready),
+                ],
+                timeout=12,
+            )
+            return 0
+        deadline = time.monotonic() + 5
+        while not ready.exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        raise KeyboardInterrupt
+
+    provider = _provider({"build": build})
+    with pytest.raises(KeyboardInterrupt):
+        run_pipeline(CASES, ctx, provider, ("build",), jobs=2)
+    assert ctx.runner.cancelled.is_set()
+    assert not ctx.runner._procs
+    with pytest.raises(InterruptedError):
+        ctx.runner.run([sys.executable, "-V"])
+
+
+def test_cli_interrupt_exit(monkeypatch):
+    from template_builder import cli
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "run_pipeline", interrupt)
+    assert cli.main(["--scenario", "osworld", "--dry-run"]) == 130

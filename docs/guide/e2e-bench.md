@@ -140,3 +140,78 @@ template-builder --scenario swe-bench --provider cubesandbox --dry-run \
 template-builder --scenario swe-bench --provider e2b --dry-run \
   --registry registry.example.org/swe --image-source flat
 ```
+
+### Five steps from manifest to replay
+
+1. Run `template-builder --list` to discover scenarios. New manifests use `template,image_arm64,image_x86`. SWE-bench retains its legacy four columns. Validation covers the entire scenario before applying `--template`. Runtime `load_pool` skips some invalid entries, so a successful replay launch alone does not validate the manifest.
+2. Configure the backend in `artifacts/<scenario>/images/build.yaml`. The example below preserves the SWE-bench AgentENV resource defaults. Replace the sample addresses and ensure the push and pull prefixes serve the same images. Supply API keys through environment variables only.
+3. Check the architecture, template count and images with `--list`, then use `--dry-run`. Try `template-builder --scenario swe-bench --provider cubesandbox --arch arm64 --check-config` to check dependencies. Dry runs skip live registry checks.
+4. Remove `--dry-run` to build. Updated counts successful cases when only auxiliary phases ran. Built counts new builds, Reused counts reused templates. Failed cases stop at the first failing phase while others proceed.
+5. Keep a separate copy of the replay configuration per backend. Select the mapping from the table, then smoke-test a supported workflow with `bench-core --provider <runtime> --config <path> --scenario <scenario> -n 1 --test-duration 600`. WebArena also requires running site containers and `REPLAY_TARGET_HOST`.
+
+```yaml
+aenv:
+  registry: registry.internal/swe
+  cpu: null
+  memory: null
+  timeout: 1800
+cubesandbox:
+  registry: registry.internal/swe
+  pull_registry: mirror.internal/swe
+  cube_url: http://cube.internal:8089
+  envd_image: registry.internal/tools/cubesandbox-base:2026.16
+  cpu: 2
+  memory: 4096
+  timeout: 1800
+  http_timeout: 30
+  poll_interval: 2
+  smoke_timeout: 30
+  writable_layer_size: 10G
+  image_suffix: cube-envd
+  cube_node: []
+  registry_http: false
+  build_proxy: true
+  build_network: default
+e2b:
+  registry: registry.internal/swe
+  cpu: 2
+  memory: 4096
+  timeout: 3600
+  image_source: flat
+  e2b_api_version: sdk
+  local_config: false
+  refresh_config: false
+  skip_cache: false
+  preconfigured_image: false
+  build_proxy: true
+  build_network: default
+```
+
+| Builder | Runtime | Template source |
+| --- | --- | --- |
+| aenv / aenv-go | aenv or aenv-go | Scenario `traces/image-map.json` |
+| e2b | e2b | Same file, with logical names as E2B aliases |
+| cubesandbox | cubesandbox | Check coverage and copy the absolute output path into `replay.template_manifest`. Remove this override when switching providers. |
+
+### Recovery and troubleshooting
+
+| Symptom | Action |
+| --- | --- |
+| Registry push or backend pull fails | Check credentials, certificates, proxy bypass rules and routes from both ends. For local testing on a trusted isolated host, run `docker run -d -p 5000:5000 --name registry registry:2`. Replace loopback addresses for remote builders. |
+| CubeSandbox mapping provenance mismatch | The companion `.meta.json` must match provider, scenario, architecture and CubeMaster URL. For missing or mismatched metadata, use a fresh `--mapping-out` and run `--phase cube` for the entire scenario. Keep IDs from unknown deployments separate. |
+| CubeSandbox interruption or configuration change | Keep `job.json` and repeat `--phase cube` with the original options. If job history expires, a saved READY template must pass a live identity and readiness check. Verify any changed request settings or published digest before using `--force` to submit a new job. Mapping repair alone needs no forced rebuild. |
+| E2B missing image or platform mismatch | `--image-source registry` requires tag and push, flat requires flatten, and e2bready requires flatten and prebake. Use `--phase pull,flatten,prebake,e2b --image-source e2bready` for a full prebake. Running only e2b requires an existing matching platform. For a changed tag use `--refresh-config --force` with the image generation phases. |
+| Self-hosted E2B v2 times out resuming additional layers | For an already provisioned image only, use `--e2b-api-version v2 --image-source remote --preconfigured-image --phase e2b`. The registry source is also supported. This opt-in mode skips ENV, profile, WORKDIR and USER steps. Verify that the image or replay configuration supplies the required environment. |
+| AENV reuses a name across architectures | Ready templates are reused by name. Verify the target platform and resolve conflicts in AENV. OSWorld selects the replay pool by controller architecture, so mismatched architectures can change coordinates. |
+
+### Legacy migration
+
+| Legacy usage | Current usage |
+| --- | --- |
+| Scenario build-template.py or build_template.py | `template-builder --scenario <scenario>`. Legacy `--name` filters manifest entries and cannot rename templates. Use `--image` to override one selected image. |
+| download-images.sh | `--provider aenv --phase pull --force`. WebArena also runs `pull-sites.sh`. See the scenario guide for the optional browser probe. |
+| --json-out / --template-timeout | Prefer `--mapping-out` / `--timeout`. Hidden aliases remain available. Supply one flag per pair. The old timeout alias applies only to CubeSandbox. |
+| --selftest / --build-one | Run `python -m pytest src/template_builder/tests`. E2B invokes the single-template child internally. |
+| --provider, --arch, --registry, --template, --jobs, --phase, --force, --list, --dry-run, --cpu, --memory, --timeout | Names unchanged. Use CPU cores, MiB and seconds. |
+| CubeSandbox --build-dir, --envd-image, --build-network, --build-proxy, --cube-url, --cube-node, --registry-http, --image-suffix, --writable-layer-size, --http-timeout, --poll-interval, --smoke-timeout | Names unchanged. Replace hyphens with underscores in YAML. |
+| E2B --image-source, --skip-cache, --log-dir, --refresh-config, --status, --inspect, --check-config | Names unchanged. Boolean options support explicit overrides such as `--no-skip-cache`. Logs, cache and state are scoped by scenario and architecture. A failed readiness check exits with 1. |

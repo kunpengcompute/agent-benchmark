@@ -87,7 +87,9 @@ def build_parser(registry: Mapping[str, ProviderSpec] | None = None):
         help="Logical template name(s); repeatable or comma-separated",
     )
     parser.add_argument("--image", default=argparse.SUPPRESS, help="Override source image (single template only)")
-    parser.add_argument("--mapping-out", default=argparse.SUPPRESS, help="Mapping output path (provider-assigned IDs)")
+    mapping = parser.add_mutually_exclusive_group()
+    mapping.add_argument("--json-out", dest="mapping_out", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    mapping.add_argument("--mapping-out", default=argparse.SUPPRESS, help="Mapping output path (provider-assigned IDs)")
     parser.add_argument("--jobs", type=_positive_int, default=1, help="Concurrent cases per phase (default: 1)")
     parser.add_argument("--force", action="store_true", help="Bypass local/template skip checks")
     parser.add_argument("--phase", default=argparse.SUPPRESS, help="Comma-separated phase subset")
@@ -220,6 +222,11 @@ def _main(argv, registry):
     if ownership_error:
         logger.error("ERROR: %s", ownership_error)
         return 2
+    if "template_timeout" in raw:
+        if "timeout" in raw:
+            logger.error("choose one of --template-timeout and --timeout")
+            return 2
+        raw["timeout"] = raw.pop("template_timeout")
     if args.list and args.dry_run:
         logger.error("ERROR: --list and --dry-run are mutually exclusive")
         return 2
@@ -419,6 +426,10 @@ def _main(argv, registry):
     )
     for tpl, failure in sorted(summary.failures.items()):
         logger.error("FAILED %s [%s]: %s", tpl, failure.phase, failure.error)
+        if failure.phase == "push":
+            logger.error(
+                "Check registry permissions, TLS, NO_PROXY and backend pull access. For isolated local testing: docker run -d -p 5000:5000 --name registry registry:2"
+            )
     if summary.failures:
         for i, phase in enumerate(phases):
             failed = ",".join(sorted(t for t, f in summary.failures.items() if f.phase == phase))

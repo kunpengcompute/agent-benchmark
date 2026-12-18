@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
 import shlex
 import subprocess
 import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
@@ -162,6 +164,13 @@ class Runner:
             except OSError:
                 pass
 
+        deadline = time.monotonic() + 2
+        for proc in procs:
+            try:
+                proc.wait(timeout=max(0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
     def default_target_ref(self, case: TemplateCase, options: Mapping[str, Any]) -> str:
         return default_target_ref(case, options)
 
@@ -205,14 +214,34 @@ def arch_ok(ref: str, arch: str) -> bool:
     return result.returncode == 0 and result.stdout.strip() == expected_arch_os(arch)
 
 
-def registry_has(ref: str) -> bool:
-    result = subprocess.run(
-        ["docker", "manifest", "inspect", "--insecure", ref],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+def registry_digest(ref: str, ctx: BuildContext) -> str | None:
+    """Return a matching manifest digest, never infer architecture from a tag."""
+    result = ctx.runner.run(
+        [
+            "docker",
+            "manifest",
+            "inspect",
+            "--verbose",
+            *(["--insecure"] if ctx.options.get("registry_http", True) else []),
+            ref,
+        ],
+        capture=True,
         timeout=120,
     )
-    return result.returncode == 0
+    if result.returncode:
+        if re.search(r"manifest unknown|no such manifest|manifest_unknown|404 not found", result.stderr, re.I):
+            return None
+        raise ValueError(f"cannot inspect {ref}: {result.stderr[-300:]}")
+    records = json.loads(result.stdout)
+    if not isinstance(records, list):
+        records = [records]
+    os_name, cpu = platform_for(ctx.arch).split("/")
+    for item in records:
+        descriptor = item.get("Descriptor", {})
+        platform = descriptor.get("platform") or {}
+        if platform.get("os") == os_name and platform.get("architecture") == cpu and descriptor.get("digest"):
+            return descriptor["digest"]
+    raise ValueError(f"{ref} has no verified {os_name}/{cpu} manifest; check --arch or rebuild with --force")
 
 
 def pull_handler(case: TemplateCase, ctx: BuildContext) -> PhaseOutcome:

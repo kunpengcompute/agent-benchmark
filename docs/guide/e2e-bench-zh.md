@@ -140,3 +140,78 @@ template-builder --scenario swe-bench --provider cubesandbox --dry-run \
 template-builder --scenario swe-bench --provider e2b --dry-run \
   --registry registry.example.org/swe --image-source flat
 ```
+
+### 从清单到回放的五个步骤
+
+1. 执行 `template-builder --list` 确认场景。新场景使用 `template,image_arm64,image_x86`，只有 SWE-bench 使用旧的四列清单。构建前会校验整个场景，再应用 `--template` 筛选。运行时 `load_pool` 会跳过部分非法映射条目，因此回放能启动并不能证明清单正确。
+2. 在 `artifacts/<scenario>/images/build.yaml` 中配置目标后端。以下示例保留 SWE-bench 的 AgentENV 资源默认行为。把示例域名替换为部署地址，确保推送与拉取前缀指向同一份镜像。API 密钥只通过环境变量传递。
+3. 用 `--list` 核对架构、模板数和镜像，再执行 `--dry-run`。例如 `template-builder --scenario swe-bench --provider cubesandbox --arch arm64 --check-config` 可检查所选后端的依赖。预演不会检查仓库实际内容。
+4. 从预演命令移除 `--dry-run` 开始构建。仅执行辅助阶段时，成功条目计作 Updated。构建阶段新建计作 Built，已就绪模板复用计作 Reused。失败模板停止后续阶段，其他模板继续。
+5. 复制对应的回放配置，每个后端单独保存一份。按下表设置映射，随后执行 `bench-core --provider <运行时后端> --config <配置路径> --scenario <场景> -n 1 --test-duration 600` 做冒烟验证。请选择支持目标工作流的运行时。WebArena 需另外拉取并启动站点，设置 `REPLAY_TARGET_HOST`。
+
+```yaml
+aenv:
+  registry: registry.internal/swe
+  cpu: null
+  memory: null
+  timeout: 1800
+cubesandbox:
+  registry: registry.internal/swe
+  pull_registry: mirror.internal/swe
+  cube_url: http://cube.internal:8089
+  envd_image: registry.internal/tools/cubesandbox-base:2026.16
+  cpu: 2
+  memory: 4096
+  timeout: 1800
+  http_timeout: 30
+  poll_interval: 2
+  smoke_timeout: 30
+  writable_layer_size: 10G
+  image_suffix: cube-envd
+  cube_node: []
+  registry_http: false
+  build_proxy: true
+  build_network: default
+e2b:
+  registry: registry.internal/swe
+  cpu: 2
+  memory: 4096
+  timeout: 3600
+  image_source: flat
+  e2b_api_version: sdk
+  local_config: false
+  refresh_config: false
+  skip_cache: false
+  preconfigured_image: false
+  build_proxy: true
+  build_network: default
+```
+
+| 构建后端 | 回放后端 | 模板来源 |
+| --- | --- | --- |
+| aenv / aenv-go | aenv 或 aenv-go | 场景的 `traces/image-map.json` |
+| e2b | e2b | 同上，逻辑名对应 E2B 别名 |
+| cubesandbox | cubesandbox | 检查覆盖数，复制构建输出的绝对路径至 `replay.template_manifest`。切回其他后端时移除此项 |
+
+### 续跑和异常排查
+
+| 现象 | 处理方式 |
+| --- | --- |
+| 推送失败或后端拉取失败 | 检查仓库登录、证书、直连列表和两端路由。单机调试可在受信任的隔离环境运行 `docker run -d -p 5000:5000 --name registry registry:2`。跨主机时把回环地址替换为实际可达地址。 |
+| CubeSandbox 报映射来源不匹配 | 旧映射的 `.meta.json` 必须匹配 provider、场景、架构和 CubeMaster 地址。缺元数据或来自其他环境时，指定全新 `--mapping-out`，对全场景执行 `--phase cube` 恢复映射。不得将未知来源的旧 ID 混入新文件。 |
+| CubeSandbox 中断或参数变更 | 保留 `job.json`，使用原参数重跑 `--phase cube`。若任务记录已过期，须通过已保存的 READY ID 再次核实模板。请求规格或已发布的镜像摘要变更时，核对后加 `--force` 提交新任务。仅修复映射时不需要强制重建。 |
+| E2B 找不到镜像或平台不匹配 | `--image-source registry` 需要先 tag 和 push，flat 需要 flatten，e2bready 需要 flatten 和 prebake。完整预装示例为 `--phase pull,flatten,prebake,e2b --image-source e2bready`。仅跑 e2b 时需已有匹配平台的镜像。更换同名标签后执行 `--refresh-config --force` 并包含生成镜像的阶段。 |
+| 自托管 E2B v2 在附加构建步骤恢复时超时 | 仅当镜像已包含完整运行环境时使用 `--e2b-api-version v2 --image-source remote --preconfigured-image --phase e2b`。也支持 registry。此选项省略 ENV、profile、WORKDIR 和 USER 步骤，须自行确认镜像或回放配置提供所需环境。默认关闭。 |
+| AENV 跨架构同名复用 | 已就绪模板按名称复用。确认目标架构并在 AENV 侧处理同名模板。OSWorld 按控制机架构选择轨迹池，跨架构可能导致坐标不一致。 |
+
+### 旧入口迁移
+
+| 旧用法 | 新用法 |
+| --- | --- |
+| 场景的 build-template.py 或 build_template.py | `template-builder --scenario <场景>`。旧 `--name` 只转换为清单筛选，不能重命名。单模板可用 `--image` 覆盖镜像。 |
+| download-images.sh | `--provider aenv --phase pull --force`。WebArena 另执行 `pull-sites.sh`，浏览器检查见场景指南。 |
+| --json-out / --template-timeout | 推荐改用 `--mapping-out` / `--timeout`。保留隐藏别名，同一对参数不能同时使用。旧超时别名限 CubeSandbox。 |
+| --selftest / --build-one | 运行 `python -m pytest src/template_builder/tests`。单模板子进程由 E2B 模块内部调用。 |
+| --provider、--arch、--registry、--template、--jobs、--phase、--force、--list、--dry-run、--cpu、--memory、--timeout | 保留同名参数，CPU 按核、内存按 MiB、超时按秒。 |
+| CubeSandbox 的 --build-dir、--envd-image、--build-network、--build-proxy、--cube-url、--cube-node、--registry-http、--image-suffix、--writable-layer-size、--http-timeout、--poll-interval、--smoke-timeout | 保留同名选项。写入 YAML 时把连字符换成下划线。 |
+| E2B 的 --image-source、--skip-cache、--log-dir、--refresh-config、--status、--inspect、--check-config | 保留同名选项。布尔选项可用 `--no-skip-cache` 等显式关闭。日志、缓存与状态按场景和架构分开，检查未就绪返回 1。 |

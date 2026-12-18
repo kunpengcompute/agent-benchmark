@@ -42,6 +42,8 @@ template-builder --scenario webarena --provider aenv --list
 template-builder --scenario webarena --provider aenv
 ```
 
+Scenario `traces/image-map.json` determines logical template names. The provider’s `template` is a fallback when no mapping is available. For testing on a trusted isolated host, start a registry with `docker run -d -p 5000:5000 --name registry registry:2`. If a push fails, check permissions, certificates and proxy bypass settings. Verify pull access from the backend.
+
 Configure Docker, AENV and a writable registry first. Set `--arch` to the backend architecture. [Switch to CubeSandbox or E2B](../../docs/guide/e2e-bench.md)
 
 | Legacy script | Replacement |

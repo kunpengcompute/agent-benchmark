@@ -1,0 +1,278 @@
+"""Offline regressions for cross-deployment and cross-architecture reuse."""
+
+import json
+import subprocess
+from types import SimpleNamespace
+from urllib.error import HTTPError
+
+import pytest
+
+from template_builder import cli, runner
+from template_builder.contracts import PhaseOutcome, TemplateCase
+from template_builder.providers import cubesandbox as cube
+from template_builder.providers import e2b
+from template_builder.providers.common import ApiError
+
+CASE = TemplateCase("demo", ("a.json",), "source/repo:v1", "arm64")
+REF = "registry.internal/repo@sha256:" + "a" * 64
+
+
+@pytest.fixture
+def ctx(tmp_path):
+    opts = dict(cube.DEFAULTS, cube_url="http://cube.invalid", registry="registry.internal")
+    context = SimpleNamespace(
+        arch="arm64",
+        scenario="test",
+        runner=runner.Runner(),
+        options=opts,
+        target=lambda case: cube.target_ref(case, opts),
+        dry_run=False,
+        force=False,
+        mapping_out=tmp_path / "map.json",
+        traces_dir=tmp_path,
+        build_dir=tmp_path,
+        images_dir=tmp_path,
+        logs_dir=tmp_path,
+        phases=("cube",),
+    )
+    (tmp_path / "image-map.json").write_text(json.dumps({"a.json": "demo", "b.json": "other"}))
+    return context
+
+
+@pytest.fixture
+def saved(ctx, monkeypatch):
+    path = ctx.build_dir / CASE.template / "job.json"
+    path.parent.mkdir()
+    request = dict(cube._cube_payload(CASE, ctx.options, REF), requestID="first-request")
+    state = dict(
+        job_id="job",
+        template_id="tpl-live",
+        status="READY",
+        cube_url=ctx.options["cube_url"],
+        target=ctx.target(CASE),
+        request=request,
+    )
+    path.write_text(json.dumps(state))
+    monkeypatch.setattr(cube, "_digest", lambda *_: REF)
+    return state
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("cpu", 8), ("memory", 8192), ("cube_node", ["other"]), ("writable_layer_size", "20Gi"), ("digest", REF + "1")],
+)
+def test_resume_refuses_changed_request(ctx, saved, field, value, monkeypatch):
+    if field == "digest":
+        monkeypatch.setattr(cube, "_digest", lambda *_: value)
+    else:
+        ctx.options[field] = value
+    monkeypatch.setattr(cube, "api_json", lambda *a: pytest.fail("stale job queried"))
+    with pytest.raises(ValueError, match="--force"):
+        cube.cube_template(CASE, ctx)
+
+
+@pytest.mark.parametrize("status", [404, 410, 403, 500])
+def test_resume_lost_job_requires_live_template(ctx, saved, status, monkeypatch):
+    def api(url, *args):
+        if "job_id=" in url:
+            raise ApiError(HTTPError(url, status, "error", {}, None))
+        assert "template_id=tpl-live" in url
+        return dict(template_id="tpl-live", status="READY", job_id="job")
+
+    monkeypatch.setattr(cube, "api_json", api)
+    if status in (403, 500):
+        with pytest.raises(ApiError):
+            cube.cube_template(CASE, ctx)
+        return
+    result = cube.cube_template(CASE, ctx)
+    assert result.code == 2
+    ctx.outcome = lambda *_: result
+    assert cube.post_run([CASE], ctx) == 0
+    assert json.loads(ctx.mapping_out.read_text()) == {"a.json": "tpl-live"}
+    meta = json.loads(ctx.mapping_out.with_suffix(".meta.json").read_text())
+    assert meta["provider"] == "cubesandbox" and meta["generated_at"].endswith("Z")
+
+
+def test_resume_does_not_use_wrong_template(ctx, saved, monkeypatch):
+    monkeypatch.setattr(
+        cube, "api_json", lambda url, *a: saved if "job_id=" in url else dict(status="READY", template_id="tpl-other")
+    )
+    with pytest.raises(ValueError, match="not READY"):
+        cube.cube_template(CASE, ctx)
+
+
+@pytest.mark.parametrize("bad", ["no-meta", "cube_url", "arch", "provider", "scenario", "id"])
+def test_preflight_rejects_untrusted_mapping(ctx, bad):
+    mapping = {"b.json": "invalid" if bad == "id" else "tpl-other"}
+    ctx.mapping_out.write_text(json.dumps(mapping))
+    if bad != "no-meta":
+        meta = cube._identity(ctx)
+        if bad != "id":
+            meta[bad] = "wrong"
+        ctx.mapping_out.with_suffix(".meta.json").write_text(json.dumps(meta))
+    assert any("mapping" in error for error in cube.preflight([CASE], ctx))
+    assert json.loads(ctx.mapping_out.read_text()) == mapping
+
+
+def test_partial_mapping_preserves_only_same_source(ctx):
+    ctx.mapping_out.write_text(json.dumps({"a.json": "tpl-old", "b.json": "tpl-other", "stale.json": "tpl-gone"}))
+    ctx.mapping_out.with_suffix(".meta.json").write_text(json.dumps(cube._identity(ctx)))
+    ctx.outcome = lambda *_: PhaseOutcome(1)
+    cube.post_run([CASE], ctx)
+    assert json.loads(ctx.mapping_out.read_text()) == {"a.json": "tpl-old", "b.json": "tpl-other"}
+
+
+def test_registry_platform(ctx, monkeypatch):
+    def descriptor(cpu):
+        return {"Descriptor": {"digest": "sha256:" + cpu, "platform": {"os": "linux", "architecture": cpu}}}
+
+    def respond(data):
+        monkeypatch.setattr(
+            ctx.runner, "run", lambda *a, **kw: subprocess.CompletedProcess([], 0, json.dumps(data), "")
+        )
+
+    respond(descriptor("amd64"))
+    with pytest.raises(ValueError, match="arm64"):
+        e2b._convert(CASE, ctx, False)
+    respond([descriptor("amd64"), descriptor("arm64")])
+    assert runner.registry_digest("host/img:v1", ctx) == "sha256:arm64"
+    assert e2b._convert(CASE, ctx, False) == 2
+
+
+@pytest.mark.parametrize(("source", "phase"), [("registry", "push"), ("e2bready", "prebake"), ("flat", "flatten")])
+def test_missing_image_stops_before_submission(ctx, monkeypatch, source, phase):
+    ctx.options = dict(e2b.DEFAULTS, registry="host", image_source=source)
+    ctx.provider_state = {
+        "configs": {"arm64|source/repo:v1": dict(env=[], user="root", workdir="/", digest="abc")},
+        "existing": {},
+    }
+    monkeypatch.setattr(runner, "registry_digest", lambda *a: None)
+    monkeypatch.setattr(ctx.runner, "run", lambda *a, **kw: pytest.fail("unexpected submission"))
+    with pytest.raises(ValueError, match=phase):
+        e2b.build(CASE, ctx)
+    assert not list(ctx.logs_dir.glob("*.payload.json"))
+
+
+def test_v2_preconfigured_uses_no_additional_layers(monkeypatch):
+    payloads = []
+
+    def api(route, body=None):
+        if route == "/v2/templates":
+            return dict(templateID="tid", buildID="bid")
+        if body:
+            payloads.append(body)
+        return {"status": "ready"}
+
+    monkeypatch.setattr(e2b, "_api", api)
+    data = dict(
+        spec=dict(envs={"PATH": "/bin"}, user="root", workdir="/testbed"),
+        template="demo",
+        cpu=2,
+        memory=4096,
+        image=REF,
+        skip_cache=True,
+        preconfigured_image=True,
+    )
+    assert e2b._build_v2(data)["build_id"] == "bid"
+    assert payloads == [dict(fromImage=REF, steps=[], force=True)]
+    opts = dict(e2b.DEFAULTS, registry="host", preconfigured_image=True)
+    assert e2b.validate_options(opts)
+    assert not e2b.validate_options(dict(opts, e2b_api_version="v2", image_source="remote"))
+
+
+def test_aliases_and_conflicts(tmp_path, caplog):
+    base = [
+        "--scenario",
+        "osworld",
+        "--provider",
+        "cubesandbox",
+        "--dry-run",
+        "--json-out",
+        str(tmp_path / "out.json"),
+        "--template-timeout",
+        "90",
+    ]
+    caplog.set_level("INFO")
+    assert cli.main(base) == 0
+    assert "timeout=90 (cli)" in caplog.text
+    assert cli.main([*base, "--mapping-out", "other.json"]) == 2
+    assert cli.main([*base, "--timeout", "91"]) == 2
+    assert not list(tmp_path.iterdir())
+
+
+def test_digest_queries_backend_alias_and_matches_pushed_digest(ctx, monkeypatch):
+    ctx.options.update(pull_registry="pull.internal/swe", registry_http=True)
+    digest = "sha256:" + "c" * 64
+    seen = []
+
+    def command(argv, **kwargs):
+        seen.append(argv)
+        if argv[1] == "image":
+            output = json.dumps(["registry.internal/repo@" + digest])
+        elif "--verbose" in argv:
+            output = json.dumps(
+                {"Descriptor": {"digest": digest, "platform": {"os": "linux", "architecture": "arm64"}}}
+            )
+        else:
+            output = "{}"
+        return subprocess.CompletedProcess(argv, 0, output, "")
+
+    monkeypatch.setattr(ctx.runner, "run", command)
+    assert cube._digest(CASE, ctx) == "http://pull.internal/swe/repo@" + digest
+    assert seen[1][-1] == "pull.internal/swe/repo:v1-cube-envd"
+    assert seen[2][-1] == "pull.internal/swe/repo@" + digest
+    monkeypatch.setattr(runner, "registry_digest", lambda *_: "sha256:" + "d" * 64)
+    with pytest.raises(ValueError, match="differs"):
+        cube._digest(CASE, ctx)
+
+
+def test_e2b_digest_or_mode_change_invalidates_marker(ctx):
+    options = dict(e2b.DEFAULTS, registry="host")
+    info = dict(buildStatus="ready", buildID="build", cpuCount=2, memoryMB=4096)
+    spec = dict(workdir="/repo")
+    marker = ctx.images_dir / "marker.json"
+    marker.write_text(
+        json.dumps(
+            dict(
+                method=e2b.APPLY_METHOD,
+                build_id="build",
+                spec=spec,
+                image="repo:v1",
+                image_digest="config",
+                manifest_digest="old",
+            )
+        )
+    )
+
+    def state(opts, digest):
+        return e2b._e2b_state(CASE, info, spec, marker, "repo:v1", opts, "config", digest)
+
+    assert state(options, "old") == "ready"
+    assert state(options, "new") == "stale-config"
+    assert state(dict(options, preconfigured_image=True), "old") == "stale-config"
+
+
+def test_e2b_remote_cache_must_match_published_config(ctx, monkeypatch):
+    ctx.options = dict(e2b.DEFAULTS, image_source="remote")
+    ctx.provider_state = {"configs": {"arm64|source/repo:v1": {"digest": "old"}}}
+    monkeypatch.setattr(e2b, "fetch_image_config", lambda *_: dict(digest="changed"))
+    with pytest.raises(ValueError, match="--refresh-config"):
+        e2b._verified_image(CASE, ctx)
+
+
+def test_registry_missing_is_distinct_from_unauthorized(ctx, monkeypatch):
+    def response(message):
+        monkeypatch.setattr(ctx.runner, "run", lambda *a, **kw: subprocess.CompletedProcess([], 1, "", message))
+
+    response("no such manifest: registry.internal/repo:v1")
+    assert runner.registry_digest("repo:v1", ctx) is None
+    response("unauthorized")
+    with pytest.raises(ValueError, match="unauthorized"):
+        runner.registry_digest("repo:v1", ctx)
+
+
+def test_dry_run_reports_missing_phase_without_live_check(monkeypatch, caplog):
+    caplog.set_level("INFO")
+    monkeypatch.setattr(runner, "registry_digest", lambda *_: pytest.fail("unexpected registry call"))
+    assert cli.main(["--scenario", "osworld", "--provider", "e2b", "--image-source", "e2bready", "--dry-run"]) == 0
+    assert "run prebake first" in caplog.text

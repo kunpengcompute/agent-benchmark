@@ -1,0 +1,5 @@
+# The legacy entry points must run directly under Linux after Windows checkout or export.
+artifacts/*/images/download-images.sh text eol=lf
+artifacts/webarena/images/pull-sites.sh text eol=lf
+artifacts/*/images/build-template.py text eol=lf
+artifacts/swe-bench/images/build_template.py text eol=lf

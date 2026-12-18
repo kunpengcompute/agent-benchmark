@@ -37,6 +37,7 @@ DEFAULTS = dict(
     image_source="flat",
     e2b_api_version="sdk",
     local_config=False,
+    preconfigured_image=False,
     skip_cache=False,
     log_dir=None,
     refresh_config=False,
@@ -58,6 +59,11 @@ def add_cli_options(parser):
     group.add_argument("--image-source", choices=SOURCES)
     group.add_argument("--log-dir")
     group.add_argument("--e2b-api-version", choices=("sdk", "v2"))
+    group.add_argument(
+        "--preconfigured-image",
+        action=argparse.BooleanOptionalAction,
+        help="Use an already provisioned v2 image as-is, without adding environment, profile, user or workdir steps",
+    )
     group.add_argument("--local-config", action=argparse.BooleanOptionalAction)
     for name in ("--skip-cache", "--refresh-config"):
         group.add_argument(name, action=argparse.BooleanOptionalAction)
@@ -65,6 +71,10 @@ def add_cli_options(parser):
 
 def validate_options(options):
     errors = validate(options, DEFAULTS, ("log_dir", "apt_mirror")) + validate_network(options)
+    if options.get("preconfigured_image") and (
+        options.get("e2b_api_version") != "v2" or options.get("image_source") not in ("remote", "registry")
+    ):
+        errors.append("--preconfigured-image requires --e2b-api-version v2 and --image-source remote or registry")
     if options.get("image_source") not in SOURCES:
         errors.append("invalid image_source")
     if options.get("e2b_api_version", "sdk") not in ("sdk", "v2"):
@@ -83,7 +93,9 @@ def config_problems():
 
 def preflight(cases, ctx):
     errors = config_problems()
-    if (set(ctx.phases) - {"e2b"} or ctx.options.get("local_config")) and not shutil.which("docker"):
+    if (
+        set(ctx.phases) - {"e2b"} or ctx.options.get("local_config") or ctx.options.get("image_source") != "remote"
+    ) and not shutil.which("docker"):
         errors.append("docker not found")
     if "e2b" in ctx.phases and ctx.options.get("e2b_api_version") != "v2" and importlib.util.find_spec("e2b") is None:
         errors.append("install e2b==2.46.0")
@@ -164,7 +176,7 @@ def fetch_image_config(remote, arch):
         manifest = get("manifests/" + digest)
     digest = manifest["config"]["digest"]
     blob = get("blobs/" + digest)
-    if blob.get("architecture", cpu) != cpu:
+    if blob.get("architecture") != cpu or blob.get("os") != "linux":
         raise ValueError("image architecture mismatch")
     cfg = blob["config"]
     return dict(
@@ -297,7 +309,11 @@ def profile_env_cmd(envs):
     return "mkdir -p /etc/profile.d && printf %s " + shlex.quote(script) + " > /etc/profile.d/template-env.sh"
 
 
-def _e2b_state(case, info, spec, marker_path, image_ref, options, digest=None):
+def _method(options):
+    return "preconfigured/v1" if options.get("preconfigured_image") else APPLY_METHOD
+
+
+def _e2b_state(case, info, spec, marker_path, image_ref, options, digest=None, manifest_digest=None):
     if not info:
         return "missing"
     status = info.get("buildStatus", "unknown")
@@ -309,11 +325,12 @@ def _e2b_state(case, info, spec, marker_path, image_ref, options, digest=None):
         marker = json.loads(marker_path.read_text("utf8"))
     except (OSError, ValueError):
         return "stale-config"
-    expected = dict(method=APPLY_METHOD, build_id=info.get("buildID"), spec=spec, image=image_ref)
+    expected = dict(method=_method(options), build_id=info.get("buildID"), spec=spec, image=image_ref)
     if (
         not info.get("buildID")
         or not isinstance(marker, dict)
         or any(marker.get(k) != v for k, v in expected.items())
+        or (manifest_digest and marker.get("manifest_digest") != manifest_digest)
         or (digest and marker.get("image_digest") != digest)
     ):
         return "stale-config"
@@ -333,8 +350,10 @@ def _convert(case, ctx, bake):
     dest = target + ("-e2bready" if bake else "-flat")
     plat = runner.platform_for(ctx.arch)
     if not ctx.dry_run:
-        if not ctx.force and runner.registry_has(dest):
+        if not ctx.force and runner.registry_digest(dest, ctx):
             return 2
+        if bake and not runner.arch_ok(source, ctx.arch) and runner.registry_digest(source, ctx):
+            ctx.runner.run(["docker", "pull", "--platform", plat, source], check=True, log_path=ctx.log_path(case))
         if not runner.arch_ok(source, ctx.arch):
             raise ValueError("missing or wrong architecture: " + source)
     log = ctx.log_path(case)
@@ -381,6 +400,8 @@ def _build_v2(data):
     if spec["envs"]:
         steps.append(dict(type="RUN", args=[profile_env_cmd(spec["envs"]), "root"]))
     steps.extend([dict(type="WORKDIR", args=[spec["workdir"]]), dict(type="USER", args=[spec["user"]])])
+    if data.get("preconfigured_image"):
+        steps = []
     _api("/v2" + route, dict(fromImage=data["image"], steps=steps, force=data["skip_cache"]))
     while True:
         status = _api(route + "/status")["status"].lower()
@@ -417,9 +438,29 @@ def _build_one(path):
     return 0
 
 
+def _verified_image(case, ctx):
+    """Check the exact registry reference the backend will consume."""
+    source = ctx.options["image_source"]
+    if source == "remote" and not ctx.options.get("local_config"):
+        current = fetch_image_config(case.remote, ctx.arch)["digest"]
+        cached = ctx.provider_state["configs"][f"{ctx.arch}|{case.remote}"]["digest"]
+        if cached != current:
+            raise ValueError("source tag changed; rerun with --refresh-config --force")
+        return current
+    phase = {"remote": "pull", "registry": "push", "flat": "flatten", "e2bready": "prebake"}[source]
+    ref = build_image_ref(case, ctx)
+    digest = runner.registry_digest(ref, ctx)
+    if not digest:
+        raise ValueError(f"missing {ref}; publish the source or run the {phase} phase first")
+    return digest
+
+
 def build(case, ctx):
     image = build_image_ref(case, ctx)
     if ctx.dry_run:
+        required = {"registry": "push", "flat": "flatten", "e2bready": "prebake"}.get(ctx.options["image_source"])
+        if required and required not in ctx.phases:
+            logger.warning("requires existing %s (%s); run %s first if absent", image, ctx.arch, required)
         logger.info("would build %s from %s; image config resolution skipped (dry-run)", case.template, image)
         return 0
     cfg = ctx.provider_state["configs"].get(f"{ctx.arch}|{case.remote}")
@@ -427,14 +468,19 @@ def build(case, ctx):
         return PhaseOutcome(1, "no image config")
     spec = runtime_spec(cfg)
     marker = _marker(case, ctx)
+    manifest_digest = _verified_image(case, ctx)
     info = ctx.provider_state["existing"].get(case.template)
-    if not ctx.force and _e2b_state(case, info, spec, marker, image, ctx.options, cfg["digest"]) == "ready":
+    if (
+        not ctx.force
+        and _e2b_state(case, info, spec, marker, image, ctx.options, cfg["digest"], manifest_digest) == "ready"
+    ):
         return 2
     payload = ctx.logs_dir / (case.template + ".payload.json")
     save_json(
         payload,
         dict(
             version=ctx.options["e2b_api_version"],
+            preconfigured_image=ctx.options.get("preconfigured_image", False),
             template=case.template,
             image=image,
             spec=spec,
@@ -466,11 +512,12 @@ def build(case, ctx):
             endpoint=os.getenv("E2B_API_URL"),
             cpu=ctx.options["cpu"],
             memory=ctx.options["memory"],
-            method=APPLY_METHOD,
+            method=_method(ctx.options),
             build_id=build_id,
             image=image,
             spec=spec,
             image_digest=cfg["digest"],
+            manifest_digest=manifest_digest,
         ),
     )
     return PhaseOutcome(0, data={"build_id": build_id})

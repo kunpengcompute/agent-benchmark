@@ -189,6 +189,7 @@ def test_cube_post_run_merges_mapping(tmp_path):
         runner=Runner(dry_run=True),
         mapping_out=mapping_out,
     )
+    mapping_out.with_suffix(".meta.json").write_text(json.dumps(cube._identity(ctx)))
     ctx.record_outcome("tpl", "cube", PhaseOutcome(0, data={"template_id": "tpl-new"}))
     assert cube.post_run(cases, ctx) == 0
     written = json.loads(mapping_out.read_text(encoding="utf-8"))

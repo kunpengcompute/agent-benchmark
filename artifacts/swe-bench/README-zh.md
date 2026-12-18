@@ -36,6 +36,8 @@ template-builder --scenario swe-bench --provider aenv --list
 template-builder --scenario swe-bench --provider aenv --jobs 4
 ```
 
+场景的 `traces/image-map.json` 决定逻辑模板名，后端的 `template` 仅在没有映射时兜底。受信任的单机隔离环境可用 `docker run -d -p 5000:5000 --name registry registry:2` 启动仓库。推送失败时检查仓库权限、证书和直连规则，并从后端确认拉取地址可达。
+
 构建前确认 Docker、AENV 和可写镜像仓库就绪。`--arch` 指定后端架构。[切换至 CubeSandbox 或 E2B](../../docs/guide/e2e-bench-zh.md)
 
 | 旧入口 | 替代命令 |

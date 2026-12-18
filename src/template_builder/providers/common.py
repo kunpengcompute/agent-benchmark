@@ -71,6 +71,12 @@ def validate(options, defaults, nullable=()):
     return problems
 
 
+class ApiError(ValueError):
+    def __init__(self, cause):
+        self.status = getattr(cause, "code", None)
+        super().__init__(f"API request failed ({self.status or type(cause).__name__})")
+
+
 def api_json(url, key, body=None, timeout=30):
     import urllib.request
 
@@ -83,4 +89,4 @@ def api_json(url, key, body=None, timeout=30):
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read() or b"{}")
     except (OSError, ValueError) as exc:
-        raise ValueError(f"API request failed ({getattr(exc, 'code', type(exc).__name__)})") from None
+        raise ApiError(exc) from None
