@@ -741,7 +741,7 @@ class BenchSandbox(SandboxInstance):
 
     @classmethod
     def from_instance(cls, inst: SandboxInstance, workflow_type: str) -> BenchSandbox:
-        """Promote a provider's lean :class:`SandboxInstance` to a engine state.
+        """Promote a provider's lean :class:`SandboxInstance` to the engine's working state.
 
         Copies every lifecycle + creation-metrics field generically (so a new
         ``SandboxInstance`` field is picked up automatically) and attaches fresh

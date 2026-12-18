@@ -106,7 +106,7 @@ def _capability_hint(protocol_cls: type) -> str:
 
 
 def _promote(instances: dict[int, SandboxInstance], workflow_type: str) -> dict[int, BenchSandbox]:
-    """Promote each provider :class:`SandboxInstance` to a engine state.
+    """Promote each provider :class:`SandboxInstance` to the engine's working state.
 
     The provider returns lean lifecycle instances; the engine attaches the
     workflow metrics + runtime counters it reads. ``from_instance`` copies the

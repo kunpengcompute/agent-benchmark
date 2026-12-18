@@ -119,7 +119,7 @@ def _auto_compare(output_root: Path) -> None:
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="oversub-bench",
-        description="Sweep the bench-core replay engine across oversubscription ratios.",
+        description="Sweep the bench-core engine in replay mode across oversubscription ratios.",
     )
     p.add_argument(
         "--sweep-config", default=None, help="sweep-config YAML (all knobs + base_config); CLI flags override it"

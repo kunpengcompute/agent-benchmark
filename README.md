@@ -4,7 +4,7 @@ Agent 负载压测套件：同一份压力配置通过 `--provider` 在 fake / d
 
 | 目录 | 内容 |
 | --- | --- |
-| `src/` | `bench-core`（压测引擎）+ `oversub-bench`（超分扫描驱动） |
+| `src/` | `bench-core`（基准引擎 benchmark engine）+ `oversub-bench`（超分扫描驱动） |
 | `artifacts/` | SWE-bench / WebArena / OSWorld 三套 E2E 负载：轨迹、镜像脚本、场景 runbook |
 | `docs/guide/` | 使用指南（中英文） |
 | `agent_replay/` | 早期回放实现，保留仅供参考，后续 deprecate |

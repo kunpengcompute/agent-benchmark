@@ -520,10 +520,10 @@ def write_merged_artifacts(
 ) -> Path:
     """Write ``merged/{prefix}_run_summary.json`` (+ index); return summary path.
 
-    The merged pair sits at a driver-owned fixed path (not a engine timestamped
+    The merged pair sits at a driver-owned fixed path (not an engine-timestamped
     run dir) so ``--reuse`` and ``run_summary_path`` consumers have one stable
     location; ``_trajectory_rows`` finds the index via the same parent-relative
-    ``trajectories/index.json`` convention as a engine run dir.
+    ``trajectories/index.json`` convention as an engine run dir.
     """
     merged_dir = trial_dir / "merged"
     merged_dir.mkdir(parents=True, exist_ok=True)

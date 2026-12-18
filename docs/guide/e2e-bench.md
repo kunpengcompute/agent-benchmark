@@ -31,7 +31,7 @@ artifacts/<scenario>/
 
 Selection precedence: `--scenario <name>` (CLI) > `replay.scenario` (YAML) > `swe-bench`.
 
-When the YAML does not set `replay.trajectory_dir`, the engine resolves:
+When the YAML does not set `replay.trajectory_dir`, the bench-core engine resolves:
 
 - `replay.trajectory_dir` → `artifacts/<scenario>/traces/replays` (or the architecture pool named by `dataset.yaml`);
 - `replay.template_manifest` → `artifacts/<scenario>/traces/image-map.json`;

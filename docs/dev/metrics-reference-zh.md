@@ -4,7 +4,7 @@
 
 本文描述 Agent VM Bench 两条**活跃测量路径**产出的全部指标：
 
-- **第一部分 —— `bench_core` 引擎**（`src/bench_core/`，`bench-core` CLI）：主机无关的压测引擎。沙箱**创建耗时** + **工作流任务指标**（browser / coding / document / replay）。
+- **第一部分 —— `bench_core` 引擎**（`src/bench_core/`，`bench-core` CLI）：主机无关的基准引擎（benchmark engine）。沙箱**创建耗时** + **工作流任务指标**（browser / coding / document / replay）。
 - **第二部分 —— `vm_monitor`**（`vm_monitor/`，`vm-monitor` CLI）：宿主机级 VMM 监控。实时 Excel 表 + 深色主题 SVG 时序曲线，覆盖主机 CPU/内存、磁盘 I/O、NUMA、swap、页缓存压力，以及启用时的外部硬件 profiler。
 
 冻结的 legacy OpenStack **批量汇总**（`batch_summary_*.xlsx`，由 `batch_test_scheduler.py` 产出）**不**在本文范围内——它做跨 run 聚合，仅为既有 OpenStack 用户保留。

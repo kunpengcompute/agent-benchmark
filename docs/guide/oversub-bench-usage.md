@@ -3,7 +3,7 @@
 > New here? Start with the repo [README](../../README.md) quick start, then §1.1 below — five
 > edits in two YAML files, one command.
 
-`oversub-bench` drives the replay engine across a set of memory/CPU oversubscription ratios and
+`oversub-bench` drives the bench-core engine in replay mode across a set of memory/CPU oversubscription ratios and
 produces per-trial + per-ratio degradation curves; `oversub-compare` compares **already-produced**
 sweep results. The base replay workflow (modes, ratio configuration, reading results) lives in
 [bench-core-usage.md](bench-core-usage.md) §8.1–8.4.
@@ -12,7 +12,7 @@ sweep results. The base replay workflow (modes, ratio configuration, reading res
 
 The driver (`src/bench_core/oversub_run.py` — CLI + trial loop, `oversub_shards.py` — process
 sharding, `oversub_merge.py` — shard merging, `oversub.py` — config/validity/summary maths) sweeps
-the replay engine across oversubscription ratios: `total_count = k×N` scales per trial; `running_concurrency` = `k×N` for lifecycle (full-scale
+the bench-core engine in replay mode across oversubscription ratios: `total_count = k×N` scales per trial; `running_concurrency` = `k×N` for lifecycle (full-scale
 pause/resume fleet) and stays `N` for exec modes.
 One `bench-core` invocation per trial (one per shard when process-sharded); the driver reads each
 trial's machine-readable `run_summary.json` and aggregates per-trial + per-ratio degradation curves.
@@ -102,7 +102,7 @@ baseline that `total_count = k×N` derives from; there is no admission gate).
 oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.yaml
 ```
 
-Run `--dry-run` once first: it prints every generated `trial.yaml` and engine command without
+Run `--dry-run` once first: it prints every generated `trial.yaml` and the engine subprocess command without
 starting anything, which catches a wrong path or a leftover placeholder in seconds rather than
 hours in. Progress and artifacts land under `<output_root>/`; the curve you read at the end is
 `ratio-summary.csv` (§6) — `stress_throughput_gain_vs_1_1_pct` against

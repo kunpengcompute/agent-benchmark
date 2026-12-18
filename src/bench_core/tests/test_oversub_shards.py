@@ -2,7 +2,7 @@
 
 Mechanism units (planning, per-shard config, merge algebra, group supervision)
 are pure/stdlib-only; the e2e test drives ``oversub.main`` with a stub
-bench-core (the established ``--bench-core-bin`` pattern) so no engine, SDK,
+bench-core (the established ``--bench-core-bin`` pattern) so no real engine process, SDK,
 or host is needed."""
 
 from __future__ import annotations

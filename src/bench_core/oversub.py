@@ -1,6 +1,6 @@
 """Oversubscription benchmark sweep driver.
 
-Runs the bench-core replay engine across a matrix of memory/CPU
+Runs the bench-core engine in replay mode across a matrix of memory/CPU
 oversubscription ratios: ``running_concurrency`` (N) is the ratio basis (from
 the base config), ``total_count = N * ratio (k)`` scales per trial. For
 ``lifecycle`` the running fleet is the FULL ``k*N`` (all sandboxes pause/resume
@@ -478,7 +478,7 @@ _TRAJECTORY_BREAKDOWN_COLUMNS = [
     "command_rate_pacing_wait_sec",
     "running_slot_held_sec",
     # Legacy-compat aliases for the old agent-benchmark CSV parser. Each maps
-    # EXACTLY onto a engine-measured segment (see
+    # EXACTLY onto an engine-measured segment (see
     # trajectory_export._BREAKDOWN_ALIASES): command_wait == exec_sec (the
     # pure command body), post_command_pause == pause_sec, command_start ==
     # command_rate_pacing_wait (the "command" QPS dispatch wait).

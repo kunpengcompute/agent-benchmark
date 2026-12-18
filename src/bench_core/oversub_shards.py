@@ -27,7 +27,7 @@ Layering contract:
   window (full-scale lifecycle has no per-shard running-slot cap to split --
   rc == total_count is a pass-through scheduler), and the lifecycle series + obs
   Concurrency-states reconstruction is a single-process engine artifact.
-  Sharding lifecycle needs a engine-side split of the pause/resume window --
+  Sharding lifecycle needs an engine-side split of the pause/resume window --
   deliberately out of scope here.
 
 Known simplifications (measured, not assumed away):

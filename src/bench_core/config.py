@@ -255,6 +255,6 @@ class KernelConfig:
         )
         if view is not None:
             # Cross-section checks (e.g. replay_running_concurrency <= total_count)
-            # run after the dataclass is built, so engine_config is available.
+            # run after the dataclass is built, so the config is available.
             view.validate(config)
         return config

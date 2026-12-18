@@ -3,14 +3,14 @@
 > 第一次用先看仓库 [README](../../README.md) 的「快速开始」,然后按本文 §1.1 五步上手:
 > 两个 YAML 文件、五处改动、一条命令。
 
-`oversub-bench` 驱动 replay 引擎扫过一组内存/CPU 超卖比,产出退化曲线;`oversub-compare` 对比
+`oversub-bench` 驱动基准引擎(benchmark engine)以 replay 模式扫过一组内存/CPU 超卖比,产出退化曲线;`oversub-compare` 对比
 **已经产出**的扫描结果。基础 replay 工作流(mode、ratio 配置、结果怎么看)在
 [bench-core-usage-zh.md](bench-core-usage-zh.md) §8.1–8.4。
 
 ## 是什么
 
 driver(`src/bench_core/oversub_run.py` 管 CLI + trial 循环,`oversub_shards.py` 管进程分片,
-`oversub_merge.py` 管分片合并,`oversub.py` 管配置/有效性/汇总计算)把 replay 引擎跑过一组超卖比:
+`oversub_merge.py` 管分片合并,`oversub.py` 管配置/有效性/汇总计算)让引擎在 replay 模式下跑过一组超卖比:
 `running_concurrency`(N)是 ratio 基准,`total_count = k×N` 每个 trial 缩放。lifecycle 时 running fleet 是**全部 k×N**(所有沙箱同时 pause/resume);admission-free 的 exec mode 本来就在 k×N 全并发。每个 trial 一次 `bench-core`
 调用(开启进程分片时每 shard 一次);driver 读每个 trial 的机器可读 `run_summary.json`,聚合
 per-trial + per-ratio 退化曲线。
@@ -93,7 +93,7 @@ sweep 文件改(exec_ephemeral 里它只是 `total_count = k×N` 的基线,没�
 oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.yaml
 ```
 
-先跑一次 `--dry-run`:它只打印每个生成的 `trial.yaml` 和引擎命令、不启动任何东西,几秒内就能发现
+先跑一次 `--dry-run`:它只打印每个生成的 `trial.yaml` 和引擎子进程命令、不启动任何东西,几秒内就能发现
 路径写错或占位符没改,而不是几小时后才发现。进度和产物落在 `<output_root>/` 下;最后要看的曲线是
 `ratio-summary.csv`(§6)——`stress_throughput_gain_vs_1_1_pct` 对 `time_degradation_vs_1_1_pct`
 就是结论。Ctrl-C 中断后用 `--reuse` 续跑(已 valid 的 trial 跳过)。
@@ -212,7 +212,7 @@ client-bound)。`shards` 把一个 trial 的 k×N slot 拆成 P 个 `bench-core`
   fleet 计数**(`monitor.api_state: true` → `raw_data/api_state_raw.csv`):shard 是引擎进程、
   持有 provider handle,而 driver 只 shell 出去、没有 handle,轮询不了 API,只能让 shard 0 在它
   的采集窗口里顺带打计数;其余 shard 强制不发计数,避免 P 个进程重复打控制面。
-- 每个 shard 是完整独立的引擎运行:`trial_dir/shard-{i:02d}/` 下有 `shard.yaml`(total_count/
+- 每个 shard 是一次完整、独立的引擎运行:`trial_dir/shard-{i:02d}/` 下有 `shard.yaml`(total_count/
   round_size = 份额、`report.output_dir` = 本 shard 目录、docker `container_prefix` 加 `-s{i}`
   后缀防容器重名、pacing 旋钮 `create_batch.interval_sec` /
   `task_batch.interval` ×P 保持全局创建/派发速率)+ `driver.log` + 引擎产物;`trial.yaml`
@@ -296,7 +296,7 @@ client-bound)。`shards` 把一个 trial 的 k×N slot 拆成 P 个 `bench-core`
 ```
 repeat-XX/
 ├── trial.yaml                     # 该 trial 的覆盖配置(逻辑来源)
-├── shard-00/                      # 单个子进程的引擎跑:shard.yaml、driver.log、
+├── shard-00/                      # 单个子进程的引擎运行产物:shard.yaml、driver.log、
 │                                  #   *_run_summary.json、*_obs.xlsx、*_lifecycle_series.jsonl、
 │                                  #   trajectories/index.json、文本报告
 ├── merged/                        # P=1 也合并成契约形状:*_run_summary.json、

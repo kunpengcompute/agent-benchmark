@@ -86,7 +86,7 @@ _BREAKDOWN_SHORT = {
 }
 
 # Legacy-compat aliases for the old agent-benchmark CSV parser. Each alias
-# resolves EXACTLY to a engine-measured fact (never an improvised value under
+# resolves EXACTLY to an engine-measured fact (never an improvised value under
 # a borrowed name): post_command_pause == pause_sec (the pause after each
 # command); command_wait == exec_sec (the pure command body wall, now that
 # the command-bucket QPS pacing is measured as its own segment);
