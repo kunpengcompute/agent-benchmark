@@ -163,7 +163,7 @@ MicroBench 三族(coding / document / browser)的链路与配置差异见
 
 ### 2.3 coding 配置为何这么薄
 
-三个 coding 配置都**省略了 `source_files`**——引擎 `EngineConfig.__post_init__` 会按
+三个 coding 配置都**省略了 `source_files`**——coding 配置视图的 `CodingConfig.__post_init__` 会按
 `language` 自动填入 canonical 替换对(各 6 对,取自真实 swe_bench_multilingual 实例):
 ts→vuejs/core、go→gohugoio/hugo、python→django/django。内容集中在
 `src/bench_core/coding_payload.py`,配置只声明 `language` + `verify_cmd` + `verify_repeat`。

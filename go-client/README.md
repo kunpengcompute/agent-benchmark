@@ -69,7 +69,7 @@ Go 二进制不提交到仓库；由 `pip install` 的构建钩子在目标机�
 
 ### 三种回放模式下的行为
 
-`aenv-go` 与 `aenv` 共用同一份配置和回放引擎，`--provider` 是唯一差异：
+`aenv-go` 与 `aenv` 共用同一份配置和基准引擎，`--provider` 是唯一差异：
 
 - **exec_only**：长寿命沙箱纯 exec，命令 start/wait 走 Go worker 的 Connect 流；
 - **lifecycle**：pause/resume 由 worker 的 snapshot/restore 调用执行；

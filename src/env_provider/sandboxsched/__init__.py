@@ -358,7 +358,7 @@ def _ensure_lifecycle_allowed(engine_config: EngineConfig) -> None:
 
 
 def from_config(engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> SandboxSchedProvider:
-    """Build a :class:`SandboxSchedProvider` from a EngineConfig + Config.
+    """Build a :class:`SandboxSchedProvider` from an EngineConfig + Config.
 
     The SandboxManager is constructed lazily on first use, so this is cheap and
     does not talk to the opensandbox SDK yet.

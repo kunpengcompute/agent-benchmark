@@ -742,10 +742,10 @@ class CodingConfig(WorkflowConfigBase):
 
     def __post_init__(self) -> None:
         # Fill source_files from the language default when omitted. Lives on the
-        # view (not EngineConfig.__post_init__) so both from_raw and direct
-        # construction (tests) resolve the default -- EngineConfig.__post_init__'s
-        # coding block is deleted in P2-2. A copy so the view never aliases the
-        # shared CODING_LANGUAGE_DEFAULT_SOURCE_FILES list.
+        # view so both from_raw and direct construction (tests) resolve the
+        # default (the core config's old coding __post_init__ block was removed
+        # in P2-2). A copy so the view never aliases the shared
+        # CODING_LANGUAGE_DEFAULT_SOURCE_FILES list.
         if self.coding_source_files is None:
             default = CODING_LANGUAGE_DEFAULT_SOURCE_FILES.get(self.coding_language, DEFAULT_CODING_SOURCE_FILES)
             self.coding_source_files = [dict(p) for p in default]

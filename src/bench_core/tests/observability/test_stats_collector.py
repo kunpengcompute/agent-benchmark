@@ -1,7 +1,7 @@
 """Tests for the host-agnostic stats collector.
 
 Ported from ``e2b_bench/tests/test_stats_collector.py``; the collector now reads
-:class:`bench_core.schemas.BenchSandbox` state and a :class:`EngineConfig`, with
+:class:`bench_core.schemas.BenchSandbox` state and an :class:`EngineConfig`, with
 the provider identity carried by the ``provider_label`` string instead of
 ``config.template``.
 """

@@ -160,7 +160,7 @@ class EngineConfig:
 
     @classmethod
     def from_raw(cls, raw: dict) -> EngineConfig:
-        """Build a ``EngineConfig`` from a raw YAML dict in the unified schema.
+        """Build an ``EngineConfig`` from a raw YAML dict in the unified schema.
 
         The single reader of the shared stress sections (``sandbox`` /
         ``create_batch`` / ``task_batch`` / ``browser`` / ``test`` / ``report``

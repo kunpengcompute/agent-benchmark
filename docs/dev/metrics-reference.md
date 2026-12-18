@@ -4,7 +4,7 @@
 
 This document describes every metric produced by the **two active instrumentation paths** in Agent VM Bench:
 
-- **Part I — `bench_core` engine** (`src/bench_core/`, `bench-core` CLI): the host-agnostic benchmark engine. Sandbox **creation timing** + **workflow task metrics** (browser / coding / document).
+- **Part I — `bench_core` engine** (`src/bench_core/`, `bench-core` CLI): the host-agnostic benchmark engine. Sandbox **creation timing** + **workflow task metrics** (browser / coding / document / replay).
 - **Part II — `vm_monitor`** (`vm_monitor/`, `vm-monitor` CLI): host-level VMM monitoring. Real-time Excel sheets + dark-themed SVG time-curve reports covering host CPU/memory, disk I/O, NUMA, swap, page-cache pressure, and (when enabled) external hardware profilers.
 
 The frozen legacy OpenStack **batch summary** (`batch_summary_*.xlsx`, produced by `batch_test_scheduler.py`) is intentionally **not** covered here — it aggregates cross-run and is retained only for existing OpenStack users.

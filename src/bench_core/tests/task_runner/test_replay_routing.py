@@ -30,7 +30,7 @@ def _sandbox(index: int, template: str | None) -> BenchSandbox:
 
 
 def _seed(tmp_path: Path, entries: list[tuple[str, str, str | None]]) -> EngineConfig:
-    """Write trajectory files + manifest under ``tmp_path`` and return a EngineConfig.
+    """Write trajectory files + manifest under ``tmp_path`` and return an EngineConfig.
 
     Each entry is ``(filename, instance_id, template)``. A None template writes
     no manifest entry (the trajectory will have ``template=None`` when loaded

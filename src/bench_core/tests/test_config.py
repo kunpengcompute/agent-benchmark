@@ -1,7 +1,7 @@
 """EngineConfig tests (host-agnostic core fields only)."""
 import pytest
 
-from bench_core.config import EngineConfig
+from bench_core.config import EngineConfig, KernelConfig
 from bench_core.task_runner.browser import BrowserConfig
 from bench_core.task_runner.replay import ReplayConfig
 
@@ -14,6 +14,11 @@ def test_defaults():
     assert c.benchmark_mode == "fixed"
     assert c.workflow_type == "browser"
     assert c.test_duration == 600
+    assert c.output_dir == "results/engine"
+
+
+def test_legacy_kernel_config_alias_points_to_engine_config():
+    assert KernelConfig is EngineConfig
 
 
 def test_benchmark_count():
@@ -125,6 +130,7 @@ def test_from_raw_missing_sections_use_defaults():
     assert c.test_duration == 600
     assert c.benchmark_mode == "fixed"
     assert c.workflow_type == "browser"
+    assert c.output_dir == "results/engine"
 
 
 def test_from_raw_partial_sections_fill_gaps():

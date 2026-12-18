@@ -3,7 +3,7 @@
 > 第一次用先看仓库 [README](../../README.md) 的「快速开始」,然后按本文 §1.1 五步上手:
 > 两个 YAML 文件、五处改动、一条命令。
 
-`oversub-bench` 驱动基准引擎(benchmark engine)以 replay 模式扫过一组内存/CPU 超卖比,产出退化曲线;`oversub-compare` 对比
+`oversub-bench` 驱动基准引擎(benchmark engine)在 replay 模式下扫过一组内存/CPU 超卖比,产出退化曲线;`oversub-compare` 对比
 **已经产出**的扫描结果。基础 replay 工作流(mode、ratio 配置、结果怎么看)在
 [bench-core-usage-zh.md](bench-core-usage-zh.md) §8.1–8.4。
 

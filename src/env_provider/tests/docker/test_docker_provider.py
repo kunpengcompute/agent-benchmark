@@ -410,7 +410,7 @@ class TestBuildProvider:
 
 
 def docker_bench_build_provider(raw_config: dict) -> DockerProvider:
-    """Helper: call build_provider with a EngineConfig built from the same raw."""
+    """Helper: call build_provider with an EngineConfig built from the same raw."""
     from env_provider.docker import build_provider
 
     # Mirror bench_core.bench.main: the engine builds EngineConfig from the raw

@@ -84,7 +84,7 @@ except ImportError:
 def build_provider(config: EngineConfig, raw_config: dict) -> AenvProvider:
     """Construct an AenvProvider from a raw YAML dict (engine smoke path).
 
-    Mirrors ``env_provider.e2b.build_provider``: the engine's EngineConfig is
+    Mirrors ``env_provider.e2b.build_provider``: the ``EngineConfig`` is
     already built; the e2b-style Config is rebuilt here from the ``aenv:``
     block (same shape as ``e2b:``, with ``E2B_API_URL`` pointing at the AENV
     server).

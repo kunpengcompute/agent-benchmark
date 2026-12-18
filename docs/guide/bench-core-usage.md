@@ -5,7 +5,7 @@
 > New here? The repo [README](../../README.md) has the one-command quick start (fake → docker →
 > aenv); this guide picks up from there.
 >
-> The host-agnostic stress-test engine. It drives e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / fake
+> The host-agnostic benchmark engine. It drives e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / fake
 > backends through the `EnvironmentProvider` abstraction. It coexists with — and shares no code
 > with — the frozen legacy `e2b_bench/` and `docker_bench/`. Adding a backend means one new
 > `env_provider` submodule; the engine and the contract stay untouched.
@@ -182,7 +182,7 @@ The MicroBench families (coding / document / browser) are described in
 
 ### 2.3 Why the coding configs are so thin
 
-All three coding configs **omit `source_files`** — `EngineConfig.__post_init__` auto-fills
+All three coding configs **omit `source_files`** — `CodingConfig.__post_init__` auto-fills
 the canonical replacement pairs from `CODING_LANGUAGE_DEFAULT_SOURCE_FILES[language]`
 (6 pairs per language, drawn from real SWE-bench instances): ts → vuejs/core, go →
 gohugoio/hugo, python → django/django. The pairs live in

@@ -469,7 +469,7 @@ class TestTemplatePassthrough:
 
 
 def e2b_build_provider(raw_config: dict) -> E2BProvider:
-    """Helper: call build_provider with a EngineConfig built from the same raw."""
+    """Helper: call build_provider with an EngineConfig built from the same raw."""
     from env_provider.e2b import build_provider
 
     # Mirror bench_core.bench.main: the engine builds EngineConfig from the raw

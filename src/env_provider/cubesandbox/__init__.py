@@ -373,7 +373,7 @@ class CubesandboxProvider(EnvironmentProvider):
 
 
 def from_config(engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> CubesandboxProvider:
-    """Build a :class:`CubesandboxProvider` from a EngineConfig + cube Config.
+    """Build a :class:`CubesandboxProvider` from an EngineConfig + cube Config.
 
     The CubesandboxManager is constructed lazily on first use, so this is cheap
     and does not talk to the cube SDK yet.

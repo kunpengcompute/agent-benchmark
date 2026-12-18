@@ -254,7 +254,7 @@ class DockerProvider(EnvironmentProvider):
 
 
 def from_config(engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> DockerProvider:
-    """Build a :class:`DockerProvider` from a EngineConfig + docker Config.
+    """Build a :class:`DockerProvider` from an EngineConfig + docker Config.
 
     The SandboxManager is constructed lazily on first use, so this is cheap
     and does not talk to the Docker daemon yet.

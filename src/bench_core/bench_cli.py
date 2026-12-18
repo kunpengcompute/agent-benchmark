@@ -29,7 +29,7 @@ def load_config(
     workflow_type_override: str | None = None,
     scenario: str | None = None,
 ) -> tuple[EngineConfig, dict[str, Any]]:
-    """Load a :class:`EngineConfig` from a YAML file (unified schema).
+    """Load an :class:`EngineConfig` from a YAML file (unified schema).
 
     Reads the shared stress sections via :meth:`EngineConfig.from_raw`, so the
     engine picks up ``create_batch`` / ``test`` / ``browser`` / ``sandbox``

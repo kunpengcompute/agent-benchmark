@@ -248,7 +248,7 @@ class E2BProvider(EnvironmentProvider):
 
 
 def from_config(engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> E2BProvider:
-    """Build an :class:`E2BProvider` from a EngineConfig + e2b Config.
+    """Build an :class:`E2BProvider` from an EngineConfig + e2b Config.
 
     The SandboxManager is constructed lazily on first use, so this is cheap and
     does not talk to the e2b SDK yet.
