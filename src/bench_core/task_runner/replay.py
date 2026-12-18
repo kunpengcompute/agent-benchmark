@@ -671,10 +671,19 @@ class ReplayBaseRunner(TaskRunner):
         else:
             command_rate_pacing_wait_sec = 0.0
         body_start = time.perf_counter()
+        # The workdir may be created by the trajectory itself: the first
+        # ``workdir_bootstrap_steps`` steps run with no imposed cwd so their
+        # bootstrap action (e.g. ``ln -sfn /<repo> /testbed``) can bring the
+        # target into existence before later steps cd into it. Imposing the
+        # workdir on the bootstrap step would `cd` into a missing path and
+        # short-circuit it, leaving every later step broken.
+        cwd = self.cfg.replay_workdir or None
+        if step.index < self.cfg.replay_workdir_bootstrap_steps:
+            cwd = None
         result = self.provider.exec(
             self.state,
             step.action,
-            cwd=self.cfg.replay_workdir or None,
+            cwd=cwd,
             env=self.cfg.replay_env or None,
             timeout=self.cfg.replay_action_timeout,
         )

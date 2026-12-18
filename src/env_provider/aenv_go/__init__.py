@@ -83,7 +83,7 @@ class _GoPaginator:
         return rows
 
 
-def _build_shim_cls(api: GoSandboxAPI) -> type:
+def _build_shim_cls(api: GoSandboxAPI, *, allow_internet_access: bool = True) -> type:
     """Build the ``sandbox_cls`` bound to THIS provider's worker API.
 
     The manager calls the class the way it calls the e2b SDK's module-level
@@ -99,8 +99,23 @@ def _build_shim_cls(api: GoSandboxAPI) -> type:
         """Routes the manager's create/list/connect seams to the Go worker."""
 
         @staticmethod
-        def create(template, timeout=86400, envs=None, metadata=None):  # noqa: ARG004
-            return api.create_sandbox(template=template, metadata=metadata, timeout=timeout)
+        def create(  # noqa: ARG004
+            template,
+            timeout=86400,
+            envs=None,
+            metadata=None,
+            # Default binds the outer config value at def time (not a freevar), so
+            # create's closure stays ``('api',)`` and tests that read __closure__[0]
+            # still find the provider API. Explicit kwargs from the manager win.
+            allow_internet_access=allow_internet_access,
+            **kwargs,
+        ):
+            return api.create_sandbox(
+                template=template,
+                metadata=metadata,
+                timeout=timeout,
+                allow_internet_access=allow_internet_access,
+            )
 
         @staticmethod
         def list():
@@ -166,7 +181,12 @@ class AenvGoProvider(AenvProvider):
             if self._go_api is None:
                 self._go_api = GoSandboxAPI(str(self.go_binary))
             return SandboxManager(
-                self._kernel_config, self._config, self._stop_event, sandbox_cls=_build_shim_cls(self._go_api)
+                self._kernel_config,
+                self._config,
+                self._stop_event,
+                sandbox_cls=_build_shim_cls(
+                    self._go_api, allow_internet_access=self._config.allow_internet_access
+                ),
             )
 
     # ------------------------------------------------------------ client metadata

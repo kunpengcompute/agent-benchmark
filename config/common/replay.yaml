@@ -39,6 +39,18 @@ e2b:
     E2B_API_URL: "http://localhost:3000"
     E2B_HTTP_SSL: "false"
 
+# sandboxsched:
+#   template: "python:3.11"            # E2B runtime: E2B template name; containerd runtime: image ref
+#   sandbox_ttl: 86400                 # server-side sandbox TTL seconds (Sandbox.create timeout=); NOT a create wait
+#   sandbox_group: "sg-1u1g"           # REQUIRED: extensions.sandboxGroup (server routes creates here; missing -> 400)
+#   sandbox_ids_file: "sandboxs_replay_sched.txt"
+  # --cleanup / --detect scope: only sandboxes bench-core created in THIS
+  # sandbox_group (stamped as metadata at create: managed_by + sandbox_group).
+  # optional: domain: "<host>:<port>" (wins over env.OPEN_SANDBOX_DOMAIN), protocol: http|https,
+  # ready_timeout: 300  # sec the SDK waits for endpoint publication (raise for big fleets),
+  # envd_port: 49983    # envd data-plane port inside the sandbox,
+  # resource: {cpu: "1", memory: "2Gi"}; api_key only if the server enables auth
+  # (env.OPEN_SANDBOX_API_KEY, or $OPEN_SANDBOX_API_KEY in the shell).
 
 docker:
   image: "ubuntu-openclaw-coding-python:24.04-arm64"
@@ -50,6 +62,10 @@ docker:
 aenv:
   template: "openclaw-coding-python-v1"  # AENV snapshot-capable image (same /testbed shape)
   create_timeout: 86400
+  # allow_internet_access: false  # offline network (replay_manual --offline); default true
+  # dns_fail_fast: true  # pair with allow_internet_access: false -- rewrites each new
+  #                      # sandbox's /etc/resolv.conf to 127.0.0.1 so DNS lookups fail
+  #                      # immediately instead of waiting out resolver timeouts; default false
   sandbox_ids_file: "sandboxs_replay_aenv.txt"
   # AENV server home path -- the primary source for the snapshot-scan base.
   # The persisted-sandboxes tree lives under <aenv_home_path>/persisted-
@@ -130,22 +146,35 @@ task_batch:
 
 # Replay configuration (host-agnostic; the sandbox runs the recorded commands).
 replay:
-  # Point these at your dataset (host-specific; do not commit real paths).
-  trajectory_dir: "artifacts/traces/replays"  # bundled 55-trajectory pool
-  trajectory_glob: "*.replay.json"
-  # Side manifest mapping trajectory file (path relative to trajectory_dir) ->
-  # concrete backend template, e.g. {"foo.replay.json": "swb-foo"}. Lives with
-  # the dataset (not the benchmark config). Omit -> single-template legacy
-  # (all trajectories use the provider block's default `template`).
-  template_manifest: "artifacts/traces/image-map.json"
-  workdir: "/"                            # exec cwd (no shell wrap); "/" = run at root
+  # Trajectory pool + template map are resolved from replay.scenario (or the
+  # --scenario CLI flag, which wins). Default swe-bench ->
+  # artifacts/swe-bench/traces/{replays,image-map.json,dataset.yaml}; a dataset
+  # is organized as one artifacts/<scenario>/traces/ dir (webArena / OSWorld
+  # each add their own, config untouched). Set replay.trajectory_dir explicitly
+  # to point at a custom pool instead (bypasses the scenario entirely).
+  scenario: swe-bench
+  # --- DIY alternative (legacy behavior, bypasses the scenario entirely):
+  # point the pool + template map at your own data instead of a scenario dir:
+  #   trajectory_dir: /srv/my-traces
+  #   template_manifest: /srv/my-traces/image-map.json
+  #   trajectory_glob: "*.json"            # omit -> *.replay.json
+  workdir: "/testbed"                     # swe-bench traces were recorded from /testbed
+  workdir_bootstrap_steps: 1              # step 0 is the `ln -sfn /<repo> /testbed` bootstrap --
+                                          # it creates /testbed, so run it with no cwd; the
+                                          # workdir applies from step 1 onward
+  testbed_real_dir: true                  # materialize /testbed as a real dir (cp -al hardlink
+                                          # copy of the repo) so `find /testbed` / `ls -la /testbed`
+                                          # resolve through it instead of hitting the symlink itself
   env: {}                                   # optional {PAGER: cat, ...} via exec env param
   action_timeout: 300                      # per-action exec timeout (lifecycle timeouts below)
   delay_scale: 1.0                          # 1.0=realtime; 0=no delay; 0.1=10x compressed
   stop_on_error: false                      # abort current trajectory, advance to next (not the sandbox)
 
-  # mode: omit -> provider default (exec_only for e2b/docker/fake; lifecycle for
-  # aenv, which requires a LifecycleCapable provider). Set explicitly to override.
+  # mode: lifecycle -- the shared replay.yaml ships as the explicit lifecycle 1:1
+  # baseline (aenv/aenv-go/cubesandbox are the lifecycle providers this config is tuned for); set
+  # explicitly so the same config is unambiguous on any provider. Providers
+  # without a validated lifecycle (sandboxsched) veto it at provider build -- override
+  # replay.mode for them.
   mode: lifecycle        # long-lived sandboxes: create -> pause once, then per step
                           # resume -> exec -> pause. Direct runs: 1:1 (all N resume);
                           # the oversub driver sets running_concurrency = k*N so the
@@ -227,6 +256,7 @@ monitor:
   #   - swap
   #   - host-mem-detail
   #   - pressure
+  #   - psi
   #   - numa-memory
   #   - vm-total
   #   - pss
@@ -258,7 +288,7 @@ monitor:
   # rotate one slot at a time in canonical order
   #   devkit (top-down + memory in parallel) -> ksys -> perf stat -> uprof
   # each slot holding its interval for the whole stress window. ub_watch /
-  # smap_bw / getfre keep their all-parallel behavior. Every turn writes a
+  # getfre keep their all-parallel behavior. Every turn writes a
   # timestamped log under <output_dir>/log_capture/{devkit/{topdown,memory},ksys,
   # perf,uprof}/; the uprof turn passes -O pointing at uprof/: the tool
   # auto-generates timestamped folders per turn (AMDuProfPcm-Timeseries_*/

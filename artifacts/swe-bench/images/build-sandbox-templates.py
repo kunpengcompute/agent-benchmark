@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """One-shot bootstrap for the agent-sandbox replay fleet on a fresh machine.
 
-Given the bundled trajectory mapping (artifacts/images/manifest.csv x
-artifacts/traces/image-map.json), this script drives EVERY step needed to
+Given the bundled trajectory mapping (artifacts/swe-bench/images/manifest.csv x
+artifacts/swe-bench/traces/image-map.json), this script drives EVERY step needed to
 replay the 55 bundled trajectories through the agentsandbox provider on a
 cluster node, idempotently (each phase skips what is already done):
 
@@ -21,6 +21,7 @@ any referencing resource just sits unused.
 Flags let you skip phases you do not need. Run it again any time -- completed
 work is detected and skipped.
 """
+
 import argparse
 import csv
 import json
@@ -29,7 +30,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 ARCHES = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x86", "amd64": "x86"}
 
 TEMPLATE_DOC = """apiVersion: extensions.agents.x-k8s.io/v1beta1
@@ -93,7 +94,9 @@ def import_image(node: str, img: str) -> bool:
     save = subprocess.Popen(["docker", "save", img], stdout=subprocess.PIPE)
     imp = subprocess.run(
         ["docker", "exec", "-i", node, "ctr", "--namespace=k8s.io", "images", "import", "-"],
-        stdin=save.stdout, capture_output=True, text=True,
+        stdin=save.stdout,
+        capture_output=True,
+        text=True,
     )
     save.wait()
     return imp.returncode == 0 and save.returncode == 0
@@ -103,13 +106,20 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--namespace", default="default", help="namespace for the SandboxTemplates")
     parser.add_argument("--node", default=None, help="kind node container name (default: autodetect)")
-    parser.add_argument("--kubeconfig", default=None,
-                        help="kubectl kubeconfig path (default: ambient KUBECONFIG / ~/.kube/config)")
-    parser.add_argument("--out", default=str(ROOT / "artifacts/images/swb-templates.yaml"),
-                        help="generated SandboxTemplate manifest path")
-    parser.add_argument("--registry-names", action="store_true",
-                        help="templates reference the original registry images and phases 1-3 are "
-                             "skipped (for clusters whose nodes can pull from the registry directly)")
+    parser.add_argument(
+        "--kubeconfig", default=None, help="kubectl kubeconfig path (default: ambient KUBECONFIG / ~/.kube/config)"
+    )
+    parser.add_argument(
+        "--out",
+        default=str(ROOT / "artifacts/swe-bench/images/swb-templates.yaml"),
+        help="generated SandboxTemplate manifest path",
+    )
+    parser.add_argument(
+        "--registry-names",
+        action="store_true",
+        help="templates reference the original registry images and phases 1-3 are "
+        "skipped (for clusters whose nodes can pull from the registry directly)",
+    )
     parser.add_argument("--skip-pull", action="store_true", help="skip the docker pull phase")
     parser.add_argument("--skip-import", action="store_true", help="skip the node import phase")
     parser.add_argument("--skip-apply", action="store_true", help="skip kubectl apply")
@@ -118,8 +128,8 @@ def main() -> None:
 
     arch = detect_arch()
     image_col = f"image_{arch}"
-    manifest = list(csv.DictReader(open(ROOT / "artifacts/images/manifest.csv", encoding="utf-8")))
-    mapping = json.load(open(ROOT / "artifacts/traces/image-map.json", encoding="utf-8"))
+    manifest = list(csv.DictReader(open(ROOT / "artifacts/swe-bench/images/manifest.csv", encoding="utf-8")))
+    mapping = json.load(open(ROOT / "artifacts/swe-bench/traces/image-map.json", encoding="utf-8"))
 
     plan = []  # (template_name, registry_ref, local_ref)
     for row in manifest:
@@ -167,14 +177,20 @@ def main() -> None:
             print(f"[import] ({i}/{len(todo)}) {ref}", flush=True)
             if not import_image(node, ref):
                 raise SystemExit(f"IMPORT FAILED {ref}")
-        print(f"[import] node now holds {sum(f'docker.io/library/{ref}' in present for ref in local)} of {len(local)} swb images")
+        print(
+            f"[import] node now holds {sum(f'docker.io/library/{ref}' in present for ref in local)} of {len(local)} swb images"
+        )
     elif not args.registry_names:
         print("[import] skipped")
 
     # ---- phase 4: generate + apply SandboxTemplates ----
-    image_for = (lambda _name, ref, local_ref: ref) if args.registry_names else (lambda name, _ref, local_ref: local_ref)
-    docs = [TEMPLATE_DOC.format(name=name, namespace=args.namespace, image=image_for(name, ref, local_ref))
-            for name, ref, local_ref in plan]
+    image_for = (
+        (lambda _name, ref, local_ref: ref) if args.registry_names else (lambda name, _ref, local_ref: local_ref)
+    )
+    docs = [
+        TEMPLATE_DOC.format(name=name, namespace=args.namespace, image=image_for(name, ref, local_ref))
+        for name, ref, local_ref in plan
+    ]
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(doc + "\n---\n" for doc in docs).rstrip("\n") + "\n", encoding="utf-8")

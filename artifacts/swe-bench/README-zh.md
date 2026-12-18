@@ -1,0 +1,82 @@
+# SWE-bench 场景（E2E Bench）
+
+[English](README.md)
+
+回放 55 条 SWE-bench 代码 Agent 任务的完整轨迹。属于 [E2E Bench](../../docs/guide/e2e-bench-zh.md)；本页是该场景的完整 runbook。
+
+## 1. 负载与规模
+
+| 项 | 值 |
+|---|---|
+| 轨迹 | 55 条（`traces/replays/*.replay.json`） |
+| 模板 | 每条轨迹一个：`swb-<repo>-<issue>` |
+| 镜像 | `images/manifest.csv`，每条轨迹一组 ARM64 / x86_64 |
+| 判定 | `exit_code == 0 and not timed_out` |
+| 思考时间 | 每步 `delay_time`；`delay_scale: 1.0` 按原速播放 |
+
+仓库自带的 55 条里，`delay_scale: 1.0` 下最短一条约 3.5 分钟，中位约 20 分钟。
+
+## 2. 数据集文件
+
+```text
+traces/
+├── dataset.yaml       # glob: *.replay.json
+├── image-map.json     # 轨迹文件 -> 模板名（运行集唯一来源）
+└── replays/           # 55 条 *.replay.json 轨迹
+```
+
+## 3. 镜像与模板
+
+在 AENV 主机上、仓库根目录执行；需要 Docker、已 `aenv auth` 的 `aenv` CLI，以及 AENV 能访问的可写 Registry：
+
+```bash
+bash artifacts/swe-bench/images/download-images.sh              # 按本机架构拉 55 个镜像
+python artifacts/swe-bench/images/build_template.py --dry-run   # 预览将执行的命令
+python artifacts/swe-bench/images/build_template.py             # 校验架构 -> tag -> push -> aenv pull，建 55 个模板
+```
+
+`build_template.py` 会校验本地镜像架构与 `manifest.csv` / `image-map.json` 一致。常用参数：`--template <name>`（可重复）、`--registry`（推送前缀，默认 `127.0.0.1:5000/swerebench`）、`--arch`、`--timeout`（默认 1800）、`--list`、`--dry-run`。已 ready 的模板会复用，不重建。
+
+## 4. 配置
+
+三个 profile 共用同一份数据（`scenario: swe-bench`，默认值）：
+
+| 配置 | `replay.mode` | 用途 |
+|---|---|---|
+| `config/common/replay-ephemeral.yaml` | `exec_ephemeral` | 每轮 create → exec → kill 的临时模型；日常吞吐 / 超分默认 |
+| `config/common/replay-exec-only.yaml` | `exec_only` | 长驻沙箱、只 exec；纯回放开销基线 |
+| `config/common/replay.yaml` | `lifecycle` | 长驻沙箱 + pause / resume；1:1 基线 |
+
+## 5. 跑法
+
+```bash
+# 1) 连通性 / 小规模：8 个槽位、10 分钟窗口
+bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8 --test-duration 600
+
+# 2) 逐条验证：replay.multiplier: 1，每条轨迹各跑一次
+bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 55
+
+# 3) 超分扫描
+oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.yaml
+```
+
+配置是 `config/common/replay-ephemeral.yaml`。常改的键：
+
+- `replay.delay_scale` —— 保持 `1.0`（出厂默认）。只有连通性快速检查可以临时改成 `0.02`（思考时间压缩 50 倍），出真实数字前必须还原。
+- `replay.multiplier` —— `1` 表示每个槽位只跑一条轨迹（逐条全覆盖），`2`（出厂默认）用于吞吐。
+- `test.duration` —— 时间窗，必须覆盖一条轨迹的录制时长（scale 1.0 下最短约 3.5 分钟、中位约 20 分钟）。
+- `sandbox.total_count` —— 优先用 `-n`：它在配置校验之后生效，所以出厂 384 也能 `-n 8`。如果直接改 YAML 的 `total_count`，要同时把 `replay.running_concurrency` 降到 ≤ 它（exec_ephemeral 不用它，但校验仍会检查）。
+
+标准的 1:1 超分基线是 **384 个沙箱**（1.5 TiB 主机 / 每沙箱 4 GiB），即 ratio k 时 `total_count = k × 384`。sweep 从 base profile 继承 N=384，不需要加 `--running-concurrency`。
+
+扫描配置复制 `config/oversub/exec-ephemeral-1to3.yaml`，改 `ratios`（k 值）、`multiplier`（M）、`test_duration`、`provider`。`running_concurrency`（N）默认取 base profile 的 384——不改基线就不用写。CLI 覆盖是 `--ratios 1,2,3 --multiplier 2 --test-duration 3600`（只有要改基线时才加 `--running-concurrency <N>`）。
+
+短跑必须加 `-n`：这些 profile 默认声明 384 个沙箱。默认 `multiplier: 2` 时每个槽位连跑两条轨迹，`-n 14` 的 distinct 覆盖约 14 条；逐条验证请用 `multiplier: 1`。窗口短于一条轨迹时会继续执行步骤，但 `success = 0`——是「没跑完」，不是「没跑起来」。
+
+## 6. 验证与注意事项
+
+- 预期：窗口覆盖轨迹录制时长后，每条轨迹都应 `success`。
+- 模板必须是 `image-map.json` 里的 55 个 `swb-*` 名字；manifest 是运行集唯一来源，不在其中的轨迹会被跳过。
+- 显式写 `replay.trajectory_dir` 会绕过场景。目录改为按场景分组后，写死的 `artifacts/traces/swe-bench/...` 是空池并会告警——删掉它，改用 `--scenario swe-bench`。
+- 每个镜像必须包含任务对应的 `/testbed` 工作区；仓库自带 manifest 已满足。
+- 只验连通性时，可临时把 `replay.delay_scale` 改成 `0.02`，出真实数字前还原 `1.0`。

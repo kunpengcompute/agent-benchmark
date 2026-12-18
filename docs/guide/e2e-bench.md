@@ -1,0 +1,81 @@
+# E2E Bench: full-trajectory replay of real agent workloads
+
+[中文版](e2e-bench-zh.md)
+
+> New here? The repo [README](../../README.md) covers install and the one-command smoke test.
+
+E2E Bench replays **real agent trajectories from public benchmarks** — SWE-bench, WebArena and OSWorld — step by step inside sandboxes. It keeps the workload as recorded instead of atomizing it: the real task mix, per-step think time (the LLM wait), long-tail I/O, network round trips, and the full sandbox lifecycle (create / kill, pause / resume, ephemeral).
+
+Use E2E Bench when the question is about the platform: how many sandboxes a host can sustain, what lifecycle overhead costs, and how throughput and latency degrade under memory oversubscription.
+
+The other track is [MicroBench](micro-bench.md): atomized core chains with the long tail removed.
+
+## What it measures
+
+- end-to-end throughput and success rate over a fixed trajectory pool;
+- create / readiness and kill time, plus pause / resume snapshot cost (lifecycle mode);
+- per-step exec latency and think-time wait;
+- host CPU / memory / NUMA pressure via `vm-monitor`;
+- oversubscription degradation curves via `oversub-bench`.
+
+## Scenario mechanism
+
+`artifacts/` is organized one directory per scenario:
+
+```text
+artifacts/<scenario>/
+├── traces/                    # dataset.yaml, image-map.json, replays/, ...
+├── images/                    # image manifest + download / build scripts
+└── README.md / README-zh.md   # that scenario's runbook
+```
+
+Selection precedence: `--scenario <name>` (CLI) > `replay.scenario` (YAML) > `swe-bench`.
+
+When the YAML does not set `replay.trajectory_dir`, the kernel resolves:
+
+- `replay.trajectory_dir` → `artifacts/<scenario>/traces/replays` (or the architecture pool named by `dataset.yaml`);
+- `replay.template_manifest` → `artifacts/<scenario>/traces/image-map.json`;
+- `replay.trajectory_glob` → the `glob` in `dataset.yaml`.
+
+An explicit `replay.trajectory_dir` bypasses the scenario entirely (custom-pool escape hatch).
+
+`dataset.yaml` carries `glob` plus an optional `trajectory_dirs` map (architecture → pool directory; OSWorld ships `replays-arm` / `replays-x86`). `image-map.json` maps trajectory filename → template name and is the **authoritative run set**: a trajectory absent from it (or mapped to a non-string) is skipped, never defaulted to the provider template. Omit the manifest to fall back to the legacy single-template path.
+
+AENV needs a template per create: SWE-bench ships one per trajectory, WebArena and OSWorld one shared template. `fake` and `docker` need no templates.
+
+Success is `exit_code == 0 and not timed_out`. Replay is real execution, not a score of agent quality.
+
+## The three scenarios
+
+| Scenario | Workload | Size | Template(s) | Config | Runbook |
+|---|---|---|---|---|---|
+| `swe-bench` | coding agent tasks | 55 trajectories | 55 `swb-*` | `config/common/replay-ephemeral.yaml` | [swe-bench](../../artifacts/swe-bench/README.md) |
+| `webarena` | browser tasks on GitLab + Magento | 28 trajectories, 410 steps | `browser-webarena` | `config/common/webarena-replay.yaml` | [webarena](../../artifacts/webarena/README.md) |
+| `osworld` | desktop GUI tasks | 18 trajectories, 342 steps each | `osworld` | `replay-ephemeral.yaml` + `--scenario osworld` | [osworld](../../artifacts/osworld/README.md) |
+
+One command per scenario:
+
+```bash
+# SWE-bench
+bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8
+
+# WebArena (sites must be reachable; see the runbook)
+REPLAY_TARGET_HOST=<site-ip> bench-core --provider aenv --config config/common/webarena-replay.yaml -n 8
+
+# OSWorld
+bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario osworld -n 18
+```
+
+## Custom data
+
+Two paths:
+
+1. add `artifacts/<name>/traces/{dataset.yaml, image-map.json, replays/}` and use `--scenario <name>`;
+2. set `replay.trajectory_dir` (and optionally `replay.template_manifest`) explicitly.
+
+The loader expects each trajectory JSON to be `{instance_id, environment, trajectory: [{action, delay_time}, ...]}`, truncated at the first `submit` / `finish` / `done`. Convert other formats (for example a raw sweagent trace) to `.replay.json` first.
+
+## Next
+
+- replay modes, ratio configuration, trajectory format, observability sheets: [bench-core usage §8](bench-core-usage.md#8-replay-workflow)
+- oversubscription sweeps: [oversub-bench usage](oversub-bench-usage.md)

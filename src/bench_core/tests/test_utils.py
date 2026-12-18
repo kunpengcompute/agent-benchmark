@@ -1,4 +1,5 @@
 """Tests for the host-agnostic percentile / formatting helpers."""
+
 from __future__ import annotations
 
 import logging
@@ -80,17 +81,21 @@ class TestFormatLatencyDistribution:
 
 
 class TestSetupLogging:
-    def test_httpx_loggers_capped_to_warning(self):
-        # The E2B SDK's httpx transport logs every 2xx request at INFO, which
-        # floods replay lifecycle runs (3+ lines/step/sandbox). setup_logging
-        # must cap httpx/httpcore at WARNING so retries/failures still surface
-        # but the steady 2xx stream does not.
+    def test_sdk_http_loggers_capped_to_warning(self):
+        # The HTTP stack logs every 2xx request at INFO: httpx/httpcore
+        # ("HTTP Request: ...") and, in some E2B SDK releases, the SDK's own
+        # "e2b.api" / "e2b.sandbox_sync.main" loggers. setup_logging must cap
+        # them at WARNING so retries/failures still surface but the steady 2xx
+        # stream does not.
+        import e2b  # noqa: F401  -- ensure the loggers exist
         import httpx  # noqa: F401  -- ensure the loggers exist
 
-        for name in ("httpx", "httpcore"):
+        for name in ("httpx", "httpcore", "e2b"):
             logging.getLogger(name).setLevel(logging.INFO)
 
         setup_logging()
 
-        for name in ("httpx", "httpcore"):
+        # e2b's request loggers are children of "e2b" and carry no level of
+        # their own, so capping the parent caps them too.
+        for name in ("httpx", "httpcore", "e2b", "e2b.api", "e2b.sandbox_sync.main"):
             assert logging.getLogger(name).getEffectiveLevel() == logging.WARNING

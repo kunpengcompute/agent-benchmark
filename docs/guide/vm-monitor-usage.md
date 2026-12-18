@@ -1,6 +1,6 @@
 # vm_monitor Usage Guide
 
-`vm_monitor` is the host-level resource monitoring tool for agent-benchmark. It samples VM/VMM processes plus host `/proc` & `/sys` counters, and optionally drives external performance-collection tools (devkit, ksys, ub_watch, smap_bw, getfre) in parallel. Output: always-on `raw_data/` CSV snapshots, dark-themed SVG time-curves, an aggregated `resource_report.xlsx`, and the per-sample-timeline `host_resources.xlsx` derived from the raw CSVs.
+`vm_monitor` is the host-level resource monitoring tool for agent-benchmark. It samples VM/VMM processes plus host `/proc` & `/sys` counters, and optionally drives external performance-collection tools (devkit, ksys, ub_watch, getfre) in parallel. Output: always-on `raw_data/` CSV snapshots, dark-themed SVG time-curves, an aggregated `resource_report.xlsx`, and the per-sample-timeline `host_resources.xlsx` derived from the raw CSVs.
 
 - Entry point: `vm-monitor` (`vm_monitor.cli:main`), registered by `pip install -e .`
 - Direct module form: `python3 -m vm_monitor.cli`
@@ -13,7 +13,7 @@
 sudo -i
 
 # install (registers the vm-monitor console script + pulls core deps)
-python -m pip install -e .
+pip install -e .
 ```
 
 `vm_monitor` itself needs `psutil`, `pandas`, `openpyxl`, `PyYAML`, `python-dotenv` (declared in `pyproject.toml`). The external collection tools (devkit, ksys, …) are **not** pip packages — they are vendor/kernel tools you install separately and point at via `.env`.
@@ -54,7 +54,7 @@ sudo vm-monitor -t 60 -i 2 --vmm qemu
 
 ### Mode 3 — Timer + parallel log collection (`--enable-capture`)
 
-Runs devkit/ksys/ub_watch/smap_bw/getfre as parallel subprocesses alongside the monitor:
+Runs devkit/ksys/ub_watch/getfre as parallel subprocesses alongside the monitor:
 
 ```bash
 sudo vm-monitor -t 300 -i 2 --vmm firecracker --enable-capture --auto-skip \
@@ -77,7 +77,7 @@ sudo vm-monitor -t 300 -i 2 --vmm firecracker --enable-capture --auto-skip \
 | `--numa` | `all` | NUMA nodes to focus: `all` or comma-separated `0,1` |
 | `--remote-numa` | `5` | Designated cross-socket "remote borrowing" node for free-mem watching; negative disables |
 | `--disks` | `all` | Block devices for I/O: `all` (auto-discover physical) or `sda,nvme0n1` |
-| `--enable-capture` | off | Run devkit/ksys/ub_watch/smap_bw/getfre in parallel |
+| `--enable-capture` | off | Run devkit/ksys/ub_watch/getfre in parallel |
 | `--auto-skip` | off | Silently disable missing capture tools (non-interactive) |
 | `--ksys-parse-timeout` | `600` | ksys parse-phase timeout (seconds) |
 | `--no-svg` | off | Skip SVG time-curve reports |
@@ -114,9 +114,6 @@ KSYS_CONFIG_PATH=/path/to/ksys_config.yaml
 # ub_watch
 UB_WATCH_PATH=/path/to/ub_watch
 
-# smap_bw (run via sudo for dmesg access)
-SMAP_BW_PATH=/path/to/smap_bw.py
-
 # AMD uProf binary (log-rotation slot; unset/invalid path warns and skips the slot.
 # Metrics: --rotation-uprof-metrics / monitor.log_rotation.uprof_metrics, default memory,pipeline_util;
 # -O points at the per-turn uprof/<stamp>/ dir that also holds the stdout log (the tool auto-generates AMDuProfPcm-Timeseries_* subdirs inside it) -- raw artifacts, not parsed into sheets; per-turn dirs accumulate for the run (remove between runs if disk-constrained))
@@ -138,7 +135,6 @@ DEVKIT_CPU_RANGE=96-191
 | `DEVKIT_CPU_RANGE` | `devkit_top_down` | top-down CPU scope | optional; auto from `--numa` |
 | `KSYS_PATH` + `KSYS_CONFIG_PATH` | `ksys` | KSys sheet | **both required** |
 | `UB_WATCH_PATH` | `ub_watch` | UBWatch sheets | optional |
-| `SMAP_BW_PATH` | `smap_bw` | SMAPBW sheets | optional; sudo |
 | `UPROF_PATH` | `uprof` (rotation mode) | `log_capture/uprof/<stamp>/` (log + tool output) | optional; `--log-rotation` only; unset/invalid warns + skips the slot (never prompts) |
 | `GETFRE_PATH` + `GETFRE_CONFIG_PATH` | `getfre` | Getfre sheets | optional; config auto-fills from host topology |
 
@@ -171,7 +167,6 @@ numa_nodes: [0, 1]              # omit to auto-discover
 | **devkit_mem** | `$DEVKIT_PATH tuner memory -d <t> -i 3` | `devkit_mem.log` | DevKit_Memory, NUMA_Bandwidth |
 | **ksys** | `$KSYS_PATH collect -d <t> -i 3 -c $KSYS_CONFIG_PATH` | `ksys.log` | KSys (11 metrics) |
 | **ub_watch** | `$UB_WATCH_PATH -t <t> -i 3` | `ub_watch.log` | UBWatch_Latency, UBWatch_Bandwidth |
-| **smap_bw** | `sudo python3 $SMAP_BW_PATH --clear --duration <t> --timeout <t+10>` | `smap_bw.log` | SMAPBW_Summary, SMAPBW_Cycles |
 | **getfre** | threaded per-NUMA: `$GETFRE_PATH <total_cores> <core_id>` per core | `getfre_NUMA{N}.log` | Getfre_Summary, Getfre_NUMA{N} |
 | **uprof** (rotation only) | `$UPROF_PATH -m <metrics> -a -A system,package -O <per-turn uprof/<stamp> dir> -d <interval>` | `log_capture/uprof/<stamp>/` (log + tool output) | — (raw timeseries CSVs) |
 
@@ -208,6 +203,7 @@ All collectors default **ON**. Disabling one leaves its history empty, so its sh
 | `--no-swap` | swap usage + swap-in/out | `Host resources` swap columns + `Swap usage` / `Swap cache` / `Swap in/out` charts |
 | `--no-host-mem-detail` | cached/dirty/writeback | `Host resources` Buffers/dirty/writeback + Anon/file-cache columns |
 | `--no-pressure` | page-cache pressure + iowait | `Host resources` pressure columns / `Page-cache pressure` / `Alloc stalls` charts |
+| `--no-psi` | host PSI (`/proc/pressure/{cpu,memory}`) | `host_psi_raw.csv` (one warning + skip on hosts without CONFIG_PSI) |
 | `--no-numa-memory` | per-NUMA meminfo | `NUMA` sheet memory columns / `numa_mem_raw.csv` |
 | `--no-vm-total` | aggregated VM memory | `Host resources` `vm_mem_gb` + `VM memory vs FC PSS` chart |
 | `--no-disk` | per-device disk I/O (1s sub-sample) | `Disk IO` sheet |
@@ -236,6 +232,7 @@ logs_<timestamp>/
 │   ├── host_mem_raw.csv  host_vmstat_raw.csv  host_cpu_raw.csv
 │   ├── host_percpu_raw.csv  numa_cpu_map.csv  numa_mem_raw.csv
 │   ├── vm_cpu_raw.csv  disk_io_raw.csv  ublk_cpu_raw.csv
+│   ├── host_psi_raw.csv    # only on CONFIG_PSI hosts (absent otherwise)
 │   └── hostproc_cpu_raw.csv  api_state_raw.csv
 ├── disk_io.svg              # dark-themed SVG time-curves
 ├── host_resources.svg
@@ -246,14 +243,13 @@ logs_<timestamp>/
 ├── devkit_mem.log
 ├── ksys.log
 ├── ub_watch.log
-├── smap_bw.log
 └── getfre_NUMA{N}.log
 ```
 
 `resource_report.xlsx` sheets (summary only): `Summary`, `NUMA_Overview`, `VM_Stats`, plus the
 profiler sheets written when their tool log exists — `DevKit_TopDown`, `DevKit_Memory`,
-`NUMA_Bandwidth`, `KSys`, `UBWatch_Latency`, `UBWatch_Bandwidth`, `SMAPBW_Summary`,
-`SMAPBW_Cycles`, `Getfre_Summary`, `Getfre_NUMA{N}`.
+`NUMA_Bandwidth`, `KSys`, `UBWatch_Latency`, `UBWatch_Bandwidth`,
+`Getfre_Summary`, `Getfre_NUMA{N}`.
 
 `host_resources.xlsx` sheets (per-sample timelines, derived from `raw_data/`): `Host resources`,
 `NUMA`, `Per-VM`, `Disk IO`, and `HostProc` (only with `--host-proc`). Column-level definitions:
@@ -265,7 +261,7 @@ exports in ~370 MB, an 8 h one in ~690 MB).
 
 > The xlsx is written **last** deliberately — `bench-core`'s `MonitorController` polls for `resource_report.xlsx` as the "all artifacts written" signal and reaps the subprocess the moment it appears. SVG runs before xlsx so it isn't dropped by that reap.
 
-> `raw_data/` CSVs are pre-converted, **not raw kernel units**: `host_mem_raw.csv` is MB (not kB), `vm_cpu_raw.csv` is jiffies, `disk_io_raw.csv` is 512-byte sectors. Rate derivation formulas: [metrics-reference §2.7](../dev/metrics-reference.md#27-collection-sources-calculation-formulas).
+> `raw_data/` CSVs are pre-converted, **not raw kernel units**: `host_mem_raw.csv` is MB (not kB), `vm_cpu_raw.csv` is jiffies, `disk_io_raw.csv` is 512-byte sectors. Rate derivation formulas: [metrics-reference §2.7](../dev/metrics-reference.md#27-collection-sources--calculation-formulas).
 
 ## Reading the outputs (5 minutes)
 

@@ -55,6 +55,38 @@ def test_slice_exec_verbatim_with_cwd_and_env():
     assert result.requested_delay_sec == 1.0
 
 
+def test_bootstrap_steps_skip_cwd_then_apply_workdir():
+    """workdir_bootstrap_steps: the first N steps (which create the workdir
+    target, e.g. ``ln -sfn /<repo> /testbed``) run with cwd=None; from step N
+    on, the workdir is imposed. Otherwise the bootstrap would ``cd`` into a
+    path that doesn't exist yet and short-circuit, breaking every later step.
+    """
+    captured: list[dict] = []
+
+    class _SpyProvider(FakeProvider):
+        def exec(self, inst, command, *, timeout=None, cwd=None, env=None):
+            captured.append({"command": command, "cwd": cwd})
+            return CommandResult(exit_code=0, stdout="", stderr="")
+
+    spy = _SpyProvider(count=1)
+    config = KernelConfig(
+        workflow_type="replay",
+        workflow_config=ReplayConfig(
+            replay_workdir="/testbed",
+            replay_workdir_bootstrap_steps=1,
+        ),
+    )
+    runner = ReplayBaseRunner(
+        RunContext(state=_make_state(), config=config, stop_event=threading.Event(), provider=spy)
+    )
+
+    runner._run_slice(ReplayStep(index=0, action="ln -sfn /tfsec /testbed", delay_time_sec=0.0, action_type="shell"))
+    runner._run_slice(ReplayStep(index=1, action="find src -name x", delay_time_sec=0.0, action_type="shell"))
+
+    assert captured[0]["cwd"] is None, "bootstrap step must run with no imposed cwd"
+    assert captured[1]["cwd"] == "/testbed", "post-bootstrap steps impose the workdir"
+
+
 def test_warmup_loads_pool_and_probes_exec():
     from bench_core.payload.replay_payload import reset_pool_cache
     from bench_core.task_runner.replay import ReplayWarmupRunner

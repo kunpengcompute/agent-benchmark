@@ -28,17 +28,19 @@ sweep 文件里只有**扫描**旋钮。凭据、后端地址、镜像都在它�
 (`base_config: config/common/replay-ephemeral.yaml`)里,先改那个文件。跳过这一步就是"扫描起来了
 但每个 trial 都 invalid"的常见原因。
 
-**前置:轨迹池。** base profile 已默认指向仓库自带的 55 条 ——
-`replay.trajectory_dir: artifacts/traces/replays` 与
-`replay.template_manifest: artifacts/traces/image-map.json`。换成自己的轨迹包时改这两个键;
-没有轨迹池时每个 trial 都回放 **0 个 step**、全部判 invalid(exec_ephemeral 还会先把机队建起来再空跑)。
+**前置:轨迹池。** base profile 已默认指向仓库自带的 55 条 —— `replay.scenario: swe-bench`
+(默认)解析到 `artifacts/swe-bench/traces/{replays,image-map.json}`。换成自己的轨迹包时改
+`replay.scenario` / sweep 的 `scenario:`,或显式写 `replay.trajectory_dir` /
+`replay.template_manifest`;场景机制见 [E2E Bench 指南](e2e-bench-zh.md)。WebArena 有现成的
+`config/oversub/webarena-exec-ephemeral-1to3.yaml`。没有轨迹池时每个 trial 都回放 **0 个 step**、
+全部判 invalid(exec_ephemeral 还会先把机队建起来再空跑)。
 文件格式见 [bench-core-usage-zh.md §8.3](bench-core-usage-zh.md#83-轨迹格式与-template_manifest)。
 
 **1 —— 安装**(aenv 走的 `e2b` 是核心依赖,没有独立的 aenv 包,`pip install -e .` 就够了):
 
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-python -m pip install -e .
+python3 -m venv venv && source venv/bin/activate
+pip install -e .
 ```
 
 **2 —— 让 base profile 指向你的 AENV 服务。** `config/common/replay-ephemeral.yaml` 的 `aenv:` 块:
@@ -125,6 +127,19 @@ oversub-bench --config config/common/replay.yaml --provider aenv --ratios 1,2,3 
 `--output-root`、`--reuse`、`--stop-on-failure`、`--dry-run`、`--no-vm-monitor`、`--auto-compare`、
 `--bench-core-bin`)。
 
+### 1.4 默认 provider 迁移(aenv → aenv-go)
+
+从本版本起内置默认 `provider` 是 `aenv-go`,随仓库分发的 `config/oversub/*.yaml` 也改为
+`aenv-go`。这是一次行为变更,需要留意:
+
+- **preflight**:驱动在第一个 trial 之前解析 Go worker(`aenv_go.go_client_bin` →
+  `AGENT_BENCHMARK_GO_BIN` → wheel 包内目录 → 仓库 `go-client/bin/`),缺失或不可执行时
+  **直接退出**并给出修复指引,不会把失败摊到每个 trial 的 create 上。
+- **构建**:`pip install -e .` 会自动构建 worker(见 [go-client README](../../go-client/README.md));
+  仅用 Docker/E2B 或离线 CI 可用 `AGENT_BENCHMARK_SKIP_GO_BUILD=1` 跳过构建。
+- **保持旧行为**:显式传 `--provider aenv`,或在 sweep-config 里写 `provider: aenv`。
+- `--dry-run` 只打印命令,不做二进制 preflight,可离线预览。
+
 ## 2. 写一个 sweep-config
 
 `config/oversub/template.yaml` 是带注释模板;`lifecycle-1to3.yaml` / `exec-ephemeral-1to3.yaml` /
@@ -134,7 +149,7 @@ oversub-bench --config config/common/replay.yaml --provider aenv --ratios 1,2,3 
 | 键 | 默认 | 含义 |
 |-----|------|------|
 | `base_config` | —(必填) | base replay 压力 profile;每 trial 深拷贝 |
-| `provider` | `aenv` | `{aenv, e2b, docker, cubesandbox, agentsandbox, fake}` |
+| `provider` | `aenv-go` | `{aenv-go, aenv, e2b, docker, sandboxsched, cubesandbox, agentsandbox, fake}`;需先构建 Go worker(见 [go-client README](../../go-client/README.md)),缺二进制时明确报错不回退 |
 | `running_concurrency` | base `replay.running_concurrency` | 基线 N;lifecycle 时每 trial 放大到 k×N(全量并发),exec mode 保持 N(ratio 基准) |
 | `ratios` | `1,2,3` | k 值(list 或 `"1,2,3"`);`total_count = k×N` |
 | `modes` | `exec_ephemeral,lifecycle` | 要扫的 replay mode(每条曲线;默认 exec_ephemeral 纯 COW 在前,lifecycle 其次);driver 自动套用默认时 WARNING |
@@ -152,6 +167,11 @@ oversub-bench --config config/common/replay.yaml --provider aenv --ratios 1,2,3 
 | `no_vm_monitor` | `false` | 透传 `--no-vm-monitor` 给 bench-core |
 | `bench_core_bin` | `[bench-core]` | kernel 子进程命令(测试指向 stub) |
 | `auto_compare` | `true` | sweep 结束后自动对本 sweep 目录跑单 series 的 `oversub-compare`,产物在 `<output_root>/comparison/`(分位数退化 + 同轨迹跨 ratio 表);`--no-auto-compare` 关闭 |
+
+> **`sandboxsched` 暂不支持 `lifecycle` 模式。** provider 会在内核启动时否决显式的
+> `replay.mode=lifecycle`(pause/resume 尚未在真实 OpenSandbox 服务上验证通过),
+> 所以 `--provider sandboxsched` 的 lifecycle trial 会快速失败——请用
+> `--modes exec_only,exec_ephemeral` 扫描。
 
 ### 每 trial 的 config 覆盖
 

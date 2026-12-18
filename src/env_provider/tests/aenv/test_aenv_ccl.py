@@ -63,7 +63,9 @@ class _FakeSandboxCls:
     def __init__(self):
         self.created = []
 
-    def create(self, template, timeout=86400, envs=None, metadata=None):  # noqa: ARG002
+    def create(  # noqa: ARG002
+        self, template, timeout=86400, envs=None, metadata=None, allow_internet_access=True, **kwargs
+    ):
         sid = f"sbx-{len(self.created) + 1}"
         sbx = _FakeSbx(sid)
         self.created.append((template, timeout, envs, metadata, sbx))

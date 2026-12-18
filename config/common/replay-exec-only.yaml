@@ -1,6 +1,7 @@
 # exec_only replay baseline — identical stress shape to replay.yaml (lifecycle)
 # but WITHOUT pause/resume. Same total_count / round_size / round_count /
-# action_timeout / trajectory pool / template_manifest; only mode differs.
+# action_timeout; only mode differs (trajectory pool + template map resolve from
+# --scenario, same as the other replay profiles).
 #
 # Purpose: the no-lifecycle baseline against which replay.yaml's lifecycle
 # pause/resume overhead is compared. Sandboxes are long-lived (created once,
@@ -35,6 +36,18 @@ e2b:
     E2B_API_URL: "http://localhost:3000"
     E2B_HTTP_SSL: "false"
 
+sandboxsched:
+  template: "python:3.11"            # E2B runtime: E2B template name; containerd runtime: image ref
+  sandbox_ttl: 86400                 # server-side sandbox TTL seconds (Sandbox.create timeout=); NOT a create wait
+  sandbox_group: "sg-1u1g"           # REQUIRED: extensions.sandboxGroup (server routes creates here; missing -> 400)
+  sandbox_ids_file: "sandboxs_replay_sched.txt"
+  # --cleanup / --detect scope: only sandboxes bench-core created in THIS
+  # sandbox_group (stamped as metadata at create: managed_by + sandbox_group).
+  # optional: domain: "<host>:<port>" (wins over env.OPEN_SANDBOX_DOMAIN), protocol: http|https,
+  # ready_timeout: 300  # sec the SDK waits for endpoint publication (raise for big fleets),
+  # envd_port: 49983    # envd data-plane port inside the sandbox,
+  # resource: {cpu: "1", memory: "2Gi"}; api_key only if the server enables auth
+  # (env.OPEN_SANDBOX_API_KEY, or $OPEN_SANDBOX_API_KEY in the shell).
 agentsandbox:
   template: "python:3.11"              # container image for the Sandbox pod (per-slot templates override)
   container_prefix: "agentsbx-replay"  # Sandbox CR names: f"{prefix}-{index}"
@@ -61,6 +74,10 @@ docker:
 aenv:
   template: "openclaw-coding-python-v1"  # AENV snapshot-capable image (same /testbed shape)
   create_timeout: 86400
+  # allow_internet_access: false  # offline network (no guest outbound internet); default true
+  # dns_fail_fast: true  # pair with allow_internet_access: false -- rewrites each new
+  #                      # sandbox's /etc/resolv.conf to 127.0.0.1 so DNS lookups fail
+  #                      # immediately instead of waiting out resolver timeouts; default false
   sandbox_ids_file: "sandboxs_replay_aenv.txt"
   # AENV server home path -- primary source for the snapshot-scan base. Irrelevant
   # in exec_only (no pause/snapshot), kept for config parity with replay.yaml.
@@ -117,9 +134,17 @@ task_batch:
 
 # Replay configuration (host-agnostic; the sandbox runs the recorded commands).
 replay:
-  # Point these at your dataset (host-specific; do not commit real paths).
-  trajectory_dir: "artifacts/traces/replays"  # bundled 55-trajectory pool
-  trajectory_glob: "*.replay.json"
+  # Trajectory pool + template map are resolved from replay.scenario (or the
+  # --scenario CLI flag, which wins). Default swe-bench ->
+  # artifacts/swe-bench/traces/{replays,image-map.json,dataset.yaml}; a dataset
+  # is organized as one artifacts/<scenario>/traces/ dir. Set
+  # replay.trajectory_dir explicitly to point at a custom pool instead.
+  scenario: swe-bench
+  # --- DIY alternative (legacy behavior, bypasses the scenario entirely):
+  # point the pool + template map at your own data instead of a scenario dir:
+  #   trajectory_dir: /srv/my-traces
+  #   template_manifest: /srv/my-traces/image-map.json
+  #   trajectory_glob: "*.json"            # omit -> *.replay.json
   # Cap the pool to the first N trajectories PER TEMPLATE (natural sort within
   # each template). Set by the oversub driver to running_concurrency (N) so each
   # template's issue set stays fixed across ratios (per-issue execution count
@@ -131,12 +156,13 @@ replay:
   # ratio until k>=T). Per-template (not a global first-N) keeps every template
   # covered in a multi-template manifest. Omit / null = use the whole pool.
   # trajectory_limit: 20
-  # Side manifest mapping trajectory file (path relative to trajectory_dir) ->
-  # concrete backend template. Lives with the dataset (not the benchmark config).
-  # Omit -> single-template legacy (all trajectories use the provider block's
-  # default `template`).
-  template_manifest: "artifacts/traces/image-map.json"
-  workdir: "/"                            # exec cwd (no shell wrap); "/" = run at root
+  workdir: "/testbed"                     # swe-bench traces were recorded from /testbed
+  workdir_bootstrap_steps: 1              # step 0 is the `ln -sfn /<repo> /testbed` bootstrap --
+                                          # it creates /testbed, so run it with no cwd; the
+                                          # workdir applies from step 1 onward
+  testbed_real_dir: true                  # materialize /testbed as a real dir (cp -al hardlink
+                                          # copy of the repo) so `find /testbed` / `ls -la /testbed`
+                                          # resolve through it instead of hitting the symlink itself
   env: {}                                   # optional {PAGER: cat, ...} via exec env param
   action_timeout: 300                       # per-action exec timeout (same as lifecycle)
   delay_scale: 1.0                          # 1.0=realtime; 0=no delay; 0.1=10x compressed
@@ -214,6 +240,7 @@ monitor:
   #   - swap
   #   - host-mem-detail
   #   - pressure
+  #   - psi
   #   - numa-memory
   #   - vm-total
   #   - pss
