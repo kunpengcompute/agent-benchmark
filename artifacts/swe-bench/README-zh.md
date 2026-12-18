@@ -2,7 +2,9 @@
 
 [English](README.md)
 
-AgentENV、E2B 和 CubeSandbox 已完成一条 AfterShip 解析器轨迹的 ARM64 实机验证，覆盖范围为该样本。
+ARM64 实机验证覆盖 AgentENV、E2B 和 CubeSandbox 各 55 个模板，每端回放 55 条轨迹、4,543 个执行步骤。逐步比对退出码，保留原轨迹中的 319 个非零退出，另有 55 个终止提交事件不计入执行步骤。
+
+验证使用预备镜像、独立的回放运行时修复及模板环境配置。E2B 使用自托管 v2 和预配置镜像，其中 Go 竞态检测样本使用 48 位客户机内核。复现时请确认这些前置条件。构建工具不安装回放补丁，也不切换内核。
 
 回放 55 条 SWE-bench 代码 Agent 任务的完整轨迹。属于 [E2E Bench](../../docs/guide/e2e-bench-zh.md)；本页是该场景的完整 runbook。
 

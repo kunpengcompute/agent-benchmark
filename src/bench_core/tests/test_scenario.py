@@ -67,3 +67,11 @@ def test_dataset_defaults_respect_runtime_overrides(tmp_path, monkeypatch):
     assert raw["replay"]["workdir"] == "/override"
     assert raw["replay"]["testbed_real_dir"] is False
     assert raw["replay"]["trajectory_dir"] == (traces / "replays").as_posix()
+
+
+def test_skip_empty_ci_artifacts(tmp_path, monkeypatch):
+    monkeypatch.delenv(scenario.ARTIFACTS_ROOT_ENV, raising=False)
+    (tmp_path / "artifacts" / "example" / "traces").mkdir(parents=True)
+    (tmp_path / "ci" / "artifacts").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path / "ci")
+    assert scenario.artifacts_root() == tmp_path / "artifacts"

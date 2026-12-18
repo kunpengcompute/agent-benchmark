@@ -8,6 +8,9 @@ aenv:
 #   registry: <registry-reachable-by-cubemaster>/swerebench
 #   cube_url: http://<cubemaster>:8080
 #   envd_image: ghcr.io/tencentcloud/cubesandbox-base:2026.16
+#   apt_mirror: http://mirror.internal/ubuntu
+#   apt_base_only: false
 # e2b:
 #   registry: <registry-reachable-by-both-sides>/swerebench
 #   image_source: flat
+# For --phase e2b with image_source: remote, omit registry.

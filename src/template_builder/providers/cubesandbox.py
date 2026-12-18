@@ -29,6 +29,7 @@ DEFAULTS = dict(
     build_network="default",
     build_proxy=True,
     apt_mirror=None,
+    apt_base_only=False,
     pull_registry=None,
     writable_layer_size="10G",
     image_suffix="cube-envd",
@@ -48,6 +49,7 @@ FROM ${SOURCE_IMAGE}
 USER root
 COPY --from=base /usr/bin/envd /usr/bin/envd
 ARG APT_MIRROR
+ARG APT_BASE_ONLY
 RUN id user || useradd -m -s /bin/bash user
 RUN """
     + json.dumps(["/bin/sh", "-ec", "command -v curl >/dev/null && exit 0\n" + APT + "curl"])
@@ -94,7 +96,7 @@ def validate_options(options):
 
 def preflight(cases, ctx):
     problems = [] if shutil.which("docker") else ["docker not found"]
-    if BUILD_PHASE in ctx.phases and not ctx.dry_run:
+    if BUILD_PHASE in ctx.phases and not ctx.dry_run and ctx.scenario:
         try:
             _read_mapping(ctx)
         except (OSError, ValueError) as exc:
@@ -120,6 +122,8 @@ def cube_build(case, ctx):
         "build",
         "--platform",
         runner.platform_for(ctx.arch),
+        "--build-arg",
+        "APT_BASE_ONLY=" + str(int(opts.get("apt_base_only", False))),
         "--build-arg",
         "APT_MIRROR=" + (opts.get("apt_mirror") or ""),
         "--build-arg",
@@ -214,7 +218,7 @@ def _digest(case, ctx):
     insecure = ctx.options["registry_http"]
     prefix = ctx.options.get("cube_registry") or ctx.options.get("pull_registry")
     remote = prefix.rstrip("/") + "/" + target.rsplit("/", 1)[-1] if prefix else target
-    sha = runner.registry_digest(remote, ctx)
+    sha = runner.published_digest(target, remote, ctx)
     if not sha:
         raise ValueError(f"no published image for {target}; run the push phase first")
     digest = repository + "@" + sha
@@ -222,12 +226,9 @@ def _digest(case, ctx):
         refs = json.loads(inspected.stdout) or []
         if digest not in refs:
             raise ValueError(f"published digest differs from local {target}; verify tag or push again")
-    elif not (ctx.build_dir / case.template / "job.json").is_file() or ctx.force:
+    elif tuple(ctx.phases) != (BUILD_PHASE,) and not (ctx.build_dir / case.template / "job.json").is_file():
         raise ValueError(f"missing local {target}; build and push the image first")
     digest = remote.rsplit(":", 1)[0] + "@" + sha
-    ctx.runner.run(
-        ["docker", "manifest", "inspect", *(["--insecure"] if insecure else []), digest], capture=True, check=True
-    )
     return ("http://" if insecure else "") + digest
 
 
@@ -270,7 +271,7 @@ def cube_template(case, ctx):
         try:
             result = request(endpoint + "?" + urlencode({"job_id": state["job_id"]}))
         except ApiError as exc:
-            if exc.status not in (404, 410) or state.get("status") != "READY":
+            if exc.status not in (404, 410) or str(state.get("status")).upper() != "READY":
                 raise
             # Expired job history is recoverable only after verifying the live template.
             result = state
@@ -282,6 +283,11 @@ def cube_template(case, ctx):
             raise InterruptedError("build cancelled")
         result = request(endpoint, payload)
         state = {"target": ctx.target(case), "cube_url": url, "request": payload, "job_id": result["job_id"]}
+        if not state["job_id"]:
+            raise ValueError("invalid CubeMaster job ID")
+        save_json(path, state)
+        if not result.get("status"):
+            result = request(endpoint + "?" + urlencode({"job_id": state["job_id"]}))
     deadline = time.monotonic() + ctx.options["timeout"]
     while True:
         if not result.get("status") or result.get("job_id", state["job_id"]) != state["job_id"]:

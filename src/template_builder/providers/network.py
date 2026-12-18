@@ -38,14 +38,14 @@ def docker_network(options, dry_run=False):
         except ValueError:
             if host == "localhost":
                 mode = "host"
-            elif not dry_run:
+            elif not dry_run and host not in hosts:
                 try:
                     ip = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)[0][4][0]
                 except OSError:
                     continue
                 if ipaddress.ip_address(ip).is_loopback:
                     mode = "host"
-                hosts[host] = ip
+                hosts[host] = f"[{ip}]" if ":" in ip else ip
         else:
             if address.is_loopback:
                 mode = "host"
@@ -58,6 +58,8 @@ def docker_network(options, dry_run=False):
 def validate_network(options):
     errors = []
     mirror = options.get("apt_mirror")
+    if options.get("apt_base_only") and not mirror:
+        errors.append("apt_base_only requires apt_mirror")
     if mirror and (
         not isinstance(mirror, str) or not re.fullmatch(r"https?://[a-zA-Z0-9.-]+(?::\d+)?(?:/[\w/.-]*)?", mirror)
     ):
@@ -79,20 +81,41 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/parts"
 : > "$tmp/base.list"
-if [ -n "${APT_MIRROR:-}" ]; then
-    case "$ID" in
-        ubuntu) printf 'deb %s %s main universe\n' "$APT_MIRROR" "$VERSION_CODENAME" > "$tmp/base.list" ;;
-        debian) printf 'deb %s %s main\n' "$APT_MIRROR" "$VERSION_CODENAME" > "$tmp/base.list" ;;
-        *) echo 'unsupported apt distribution' >&2; exit 1 ;;
-    esac
+case "$ID" in ubuntu|debian) ;; *) echo 'unsupported apt distribution' >&2; exit 1 ;; esac
+if [ "${APT_BASE_ONLY:-0}" = 1 ]; then
+    components=main
+    if [ "$ID" = ubuntu ]; then components="main universe"; fi
+    printf 'deb %s %s %s\n' "$APT_MIRROR" "$VERSION_CODENAME" "$components" > "$tmp/base.list"
 else
-    case "$ID" in ubuntu|debian) ;; *) echo 'unsupported apt distribution' >&2; exit 1 ;; esac
-    if [ -f /etc/apt/sources.list ]; then
-        grep -E '^[[:space:]]*deb[[:space:]]+(\[[^]]+\][[:space:]]+)?https?://([a-zA-Z0-9-]+\.)*(ubuntu\.com|debian\.org)/' /etc/apt/sources.list > "$tmp/base.list" || :
-    fi
-    if [ -f "/etc/apt/sources.list.d/$ID.sources" ]; then
-        cp "/etc/apt/sources.list.d/$ID.sources" "$tmp/parts/"
-    fi
+    for file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+        [ -f "$file" ] || continue
+        case "$file" in
+            *.sources) out="$tmp/parts/$ID.sources" ;;
+            *) out="$tmp/base.list" ;;
+        esac
+        awk -v mirror="${APT_MIRROR:-}" '
+        function official(uri) {
+            return uri ~ /^https?:\/\/([a-zA-Z0-9-]+\.)*(ubuntu\.com|debian\.org)\//
+        }
+        BEGIN { multi = ARGV[1] ~ /\.sources$/; if (multi) { RS=""; FS="\n" } }
+        !multi && $1=="deb" {
+            i=2
+            if ($2 ~ /^\[/) { while (i<=NF && $i !~ /\]$/) i++; i++ }
+            if (i<=NF && official($i)) { if (mirror!="") $i=mirror; print }
+        }
+        multi {
+            found=0
+            for (i=1;i<=NF;i++) {
+                if ($i !~ /^URIs:/) continue
+                n=split($i, words, /[ \t]+/)
+                uris=""
+                for (j=2;j<=n;j++) if (official(words[j])) uris=uris " " words[j]
+                if (uris!="") { found=1; $i="URIs:" (mirror!="" ? " " mirror : uris) }
+                while (i<NF && $(i+1) ~ /^[ \t]/) { i++; $i="" }
+            }
+            if (found) { for (i=1;i<=NF;i++) if ($i!="") print $i; print "" }
+        }' "$file" >> "$out"
+    done
 fi
 set -- -o Dir::Etc::sourcelist="$tmp/base.list" -o Dir::Etc::sourceparts="$tmp/parts" -o Acquire::Retries=2 -o APT::Update::Error-Mode=any
 apt-get "$@" update

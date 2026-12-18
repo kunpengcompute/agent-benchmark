@@ -22,7 +22,9 @@ _SCENARIO_REPLAY_KEYS = frozenset({"workdir", "workdir_bootstrap_steps", "workdi
 def _default_artifacts_root() -> Path:
     cwd = Path.cwd().resolve()
     for candidate in (cwd, *cwd.parents):
-        if (candidate / "artifacts").is_dir():
+        if any(
+            SCENARIO_NAME.fullmatch(p.parent.name) and p.is_dir() for p in (candidate / "artifacts").glob("*/traces")
+        ):
             return candidate / "artifacts"
     return SCENARIOS_ROOT
 

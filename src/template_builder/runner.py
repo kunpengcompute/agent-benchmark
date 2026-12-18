@@ -29,7 +29,7 @@ def redact(message):
 
 
 @contextmanager
-def _stream_log(path):
+def _stream_log(path, tail=None):
     """Drain child output continuously, filtering credentials before writing."""
     with path.open("a", encoding="utf8", buffering=1) as output:
         reader, writer = os.pipe()
@@ -39,7 +39,10 @@ def _stream_log(path):
             with os.fdopen(reader, encoding="utf8", errors="replace") as lines:
                 try:
                     for line in lines:
-                        output.write(redact(line))
+                        clean = redact(line)
+                        output.write(clean)
+                        if tail is not None:
+                            tail[0] = (tail[0] + clean)[-1024:]
                 except OSError as error:
                     failures.append(error)
 
@@ -86,7 +89,8 @@ class Runner:
         # Stream long-running builds directly to disk so operators can follow
         # progress and large Docker outputs never accumulate in the parent.
         stream = log_path is not None and not capture
-        with _stream_log(log_path) if stream else nullcontext() as log:
+        tail = [""]
+        with _stream_log(log_path, tail) if stream else nullcontext() as log:
             with self._lock:
                 if self.cancelled.is_set() and argv[:2] != ["docker", "rm"]:
                     raise InterruptedError("build cancelled")
@@ -118,6 +122,8 @@ class Runner:
         if log_path and (result.stdout or result.stderr):
             with log_path.open("a", encoding="utf8") as handle:
                 handle.write(redact(result.stdout + result.stderr))
+        if stream and result.returncode:
+            result.stderr = (tail[0] + result.stderr).strip() or f"{argv[0]} exited {result.returncode}, see {log_path}"
         if check and result.returncode != 0:
             raise subprocess.CalledProcessError(result.returncode, argv, result.stdout, result.stderr)
         return result
@@ -214,6 +220,26 @@ def arch_ok(ref: str, arch: str) -> bool:
     return result.returncode == 0 and result.stdout.strip() == expected_arch_os(arch)
 
 
+class RegistryUnreachable(ValueError):
+    """A registry alias may be routable only from the backend."""
+
+
+def published_digest(publisher, backend, ctx):
+    if publisher == backend:
+        return registry_digest(backend, ctx)
+    verified = {}
+    for ref in (backend, publisher):
+        try:
+            verified[ref] = registry_digest(ref, ctx)
+        except RegistryUnreachable:
+            logger.warning("Cannot reach %s from builder, checking alternate registry address", ref)
+    if not verified:
+        raise RegistryUnreachable("neither registry address is reachable")
+    if len(set(verified.values())) != 1:
+        raise ValueError(f"registry digest mismatch between {publisher} and {backend}")
+    return next(iter(verified.values()))
+
+
 def registry_digest(ref: str, ctx: BuildContext) -> str | None:
     """Return a matching manifest digest, never infer architecture from a tag."""
     result = ctx.runner.run(
@@ -231,6 +257,12 @@ def registry_digest(ref: str, ctx: BuildContext) -> str | None:
     if result.returncode:
         if re.search(r"manifest unknown|no such manifest|manifest_unknown|404 not found", result.stderr, re.I):
             return None
+        if re.search(
+            r"connection refused|no such host|network is unreachable|no route to host|i/o timeout|dial tcp.*timeout",
+            result.stderr,
+            re.I,
+        ):
+            raise RegistryUnreachable(f"cannot reach {ref}")
         raise ValueError(f"cannot inspect {ref}: {result.stderr[-300:]}")
     records = json.loads(result.stdout)
     if not isinstance(records, list):

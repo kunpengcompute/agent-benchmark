@@ -7,6 +7,7 @@ import logging
 import shutil
 from typing import Any
 
+from template_builder.runner import generic_handlers
 from template_builder.providers.network import pull_ref
 from template_builder.contracts import BuildContext, PhaseOutcome, TemplateCase
 
@@ -61,9 +62,7 @@ def _parse_template_states(record_stdout: str) -> dict[str, str]:
         ):
             raise ValueError("AENV template records require names and buildStatus")
         for name in names:
-            if name in states:
-                raise ValueError(f"Ambiguous existing template name: {name}")
-            states[name] = status
+            states[name] = "ambiguous" if name in states else status
     return states
 
 
@@ -127,5 +126,16 @@ def aenv_build(case: TemplateCase, ctx: BuildContext) -> PhaseOutcome:
     return PhaseOutcome(0)
 
 
-HANDLERS = {"aenv": aenv_build}
+def _unless_ready(handler):
+    def run(case, ctx):
+        states = (ctx.provider_state or {}).get("states", {})
+        if BUILD_PHASE in ctx.phases and not ctx.force and states.get(case.template) == "ready":
+            return PhaseOutcome(2)
+        return handler(case, ctx)
+
+    return run
+
+
+HANDLERS = {name: _unless_ready(handler) for name, handler in generic_handlers().items()}
+HANDLERS["aenv"] = aenv_build
 COMMANDS = ()

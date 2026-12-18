@@ -19,7 +19,7 @@ def save_json(path, data):
         tmp.unlink(missing_ok=True)
 
 
-def valid_url(value):
+def valid_url(value, *, allow_path=False):
     try:
         url = urlsplit(value)
         return bool(
@@ -28,7 +28,7 @@ def valid_url(value):
             and url.username is None
             and not url.query
             and not url.fragment
-            and url.path in ("", "/")
+            and (allow_path or url.path in ("", "/"))
             and url.port != 0
             and not re.search(r"\s", value)
         )
@@ -66,7 +66,7 @@ def validate(options, defaults, nullable=()):
                 problems.append(f"{key} must be a list of strings")
         elif not isinstance(value, str) or not value.strip():
             problems.append(f"{key} must be a non-empty string")
-    if "registry" not in options:
+    if "registry" not in options and "registry" not in nullable:
         problems.append("registry is required")
     return problems
 
@@ -85,8 +85,14 @@ def api_json(url, key, body=None, timeout=30):
     )
     if key:
         request.add_unredirected_header("X-API-Key", key)
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read() or b"{}")
-    except (OSError, ValueError) as exc:
-        raise ApiError(exc) from None
+    import time
+
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read() or b"{}")
+        except (OSError, ValueError) as exc:
+            error = ApiError(exc)
+            if body is not None or attempt == 2 or error.status not in (429, 500, 502, 503, 504):
+                raise error from None
+            time.sleep(0.5 * 2**attempt)

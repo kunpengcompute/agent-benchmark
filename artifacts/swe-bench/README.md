@@ -2,7 +2,9 @@
 
 [中文版](README-zh.md)
 
-One ARM64 trajectory has been verified on AgentENV, E2B and CubeSandbox. This check covers the AfterShip parser case only.
+ARM64 validation covered 55 templates on each of AgentENV, E2B and CubeSandbox. Each backend replayed 55 trajectories with 4,543 executable steps. Step exit codes matched the reference, including 319 nonzero exits. The counts exclude 55 terminal submit events per backend.
+
+The run used prepared images, separate runtime fixes and per-template environment settings. Self-hosted E2B v2 used preconfigured images and a 48-bit guest kernel for the Go race detector case. Check those prerequisites before reproducing the run. The builder does not install replay patches or change kernels.
 
 Full-trajectory replay of 55 SWE-bench coding-agent tasks. Part of [E2E Bench](../../docs/guide/e2e-bench.md); this page is the concrete runbook.
 

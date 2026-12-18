@@ -111,7 +111,13 @@ Set `E2B_API_URL` and `E2B_API_KEY`. Use `--check-config` for connectivity, `--i
 
 To add a scenario under `artifacts/<scenario>/`, supply `traces/dataset.yaml`, the replay pool, `traces/image-map.json` mapping filenames to template names, and `images/manifest.csv` with columns `template,image_arm64,image_x86`. SWE-bench retains `instance_id,replay_file,image_arm64,image_x86`. Run `--list` for both architectures to find missing files and mismatched template sets. Filter with `--template`. Renaming via `--name` is unsupported. To add a backend, implement handlers and validation in `src/template_builder/providers/`, register it in REGISTRY and test dry runs and failures.
 
-Exit codes are 0 for success, 1 for configuration or execution failures, 2 for usage errors and 130 for interruption. See `images/logs/<provider>/<arch>/failures.json` and keep backend and registry options when retrying failed phases.
+Exit codes are 0 for success, 1 for configuration or execution failures, 2 for usage errors and 130 for interruption. See `images/logs/<provider>/<arch>/failures.json` and keep backend and registry options when retrying failed phases. Successful retries clear resolved entries while keeping other templates and unselected phases. Check the redacted subprocess output at the end of the failure log.
+
+#### Incremental builds and recovery
+
+- AgentENV checks selected names when the aenv phase runs. Ready templates skip pull, tag and push. Explicit image-only phases still run. With `--force`, image phases run again and ready templates are still reused.
+- CubeSandbox accepts `--check-config` without a scenario for local tool and configuration checks. It saves the job ID on submission. After interruption, repeat `--phase cube` with the same settings. The builder verifies the digest, request settings and live status before restoring the mapping. Use a fresh `--mapping-out` to regenerate a missing map. Use `--force` only to submit a new job. The cube phase alone can use a published image with a verified platform and digest after local cleanup.
+- To use the original image directly, run `template-builder --scenario swe-bench --provider e2b --phase e2b --image-source remote` without a push prefix. Derived images, tag and push require a registry. E2B v2 treats 404 and 410 as a missing build for that template. Authentication failures stop the query. Service errors and identity mismatches fail the affected template without resubmitting. Restore the service or the saved record before retrying. New marker checksums detect accidental edits and cannot authenticate the records.
 
 ### Building on restricted networks
 
@@ -127,7 +133,7 @@ Preinstall build requirements and stage offline wheels. Supply a prebuilt worker
 
 Configure the CLI, Docker daemon and build containers separately. Keep API keys and proxy credentials in the environment. CubeSandbox image builds and local E2B prebake forward upper- and lowercase proxy variables by default. Loopback proxies enable host networking. Proxy names resolve on the host. Use `--no-build-proxy` to skip forwarding or `--build-network none` to disable networking during build steps. Check Docker client proxy defaults and remote builder settings separately.
 
-Use `--apt-mirror http://mirror.internal/ubuntu` for an HTTP(S) mirror matching the distribution and architecture. Temporary apt lists select official Ubuntu or Debian legacy sources and the corresponding distribution .sources file, skipping separate third-party lists. Use `--registry` for pushes and `--pull-registry` for backend access to the same images. Choose only one of `--pull-registry` and `--cube-registry`.
+Use `--apt-mirror http://mirror.internal/ubuntu` for an HTTP(S) mirror matching the distribution and architecture. Temporary apt lists select official Ubuntu or Debian legacy sources and the corresponding distribution .sources file, skipping separate third-party lists. Use `--registry` for pushes and `--pull-registry` for backend access to the same images. Choose only one of `--pull-registry` and `--cube-registry`. Temporary lists preserve the enabled official suites and components, including updates and security. The mirror must serve those suites. For a base-only mirror, explicitly add `--apt-base-only` and check installed library versions first. When both registry addresses are reachable the digests must match. If only one is routable, CubeSandbox and E2B pin the backend reference to the verified digest. Access denial, missing images and mismatches fail validation.
 
 ### Plan builds for each backend
 

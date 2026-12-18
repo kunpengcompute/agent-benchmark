@@ -135,3 +135,127 @@ def test_pipe_streams_binary_and_checks_both_exit_codes(tmp_path):
         runner.pipe(
             [sys.executable, "-c", "raise SystemExit(3)"], [sys.executable, "-c", "pass"], tmp_path / "pipe.log"
         )
+
+
+def test_e2b_remote_no_registry(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli.sm, "load_cases", lambda *a, **kw: [CASE])
+    monkeypatch.setenv("AGENT_BENCH_ARTIFACTS_ROOT", str(tmp_path))
+    monkeypatch.setattr(e2b, "preflight", lambda *_: [])
+    monkeypatch.setattr(e2b, "prepare", lambda *_: [])
+    monkeypatch.setitem(
+        e2b.HANDLERS, "e2b", lambda case, ctx: 0 if e2b.build_image_ref(case, ctx) == case.remote else 1
+    )
+    opts = dict(e2b.DEFAULTS, image_source="remote")
+    assert not e2b.validate_phases(opts, ("pull", "e2b"))
+    for stage in ("tag", "push", "flatten", "prebake"):
+        assert e2b.validate_phases(opts, (stage,))
+    assert cli.main(["--provider", "e2b", "--scenario", "osworld", "--image-source", "remote", "--phase", "e2b"]) == 0
+
+
+def test_check_cube_without_scenario(monkeypatch):
+    monkeypatch.setattr(cube.shutil, "which", lambda command: command)
+    assert (
+        cli.main(
+            [
+                "--provider",
+                "cubesandbox",
+                "--registry",
+                "example.internal",
+                "--cube-url",
+                "http://cube.internal",
+                "--check-config",
+            ]
+        )
+        == 0
+    )
+
+
+def test_e2b_api_prefix(monkeypatch):
+    monkeypatch.setenv("E2B_API_URL", "https://example.invalid/gateway/")
+    monkeypatch.setenv("E2B_API_KEY", "value")
+    monkeypatch.setattr(e2b, "api_json", lambda url, *args, **kw: url)
+    assert e2b._api("/sandboxes") == "https://example.invalid/gateway/sandboxes"
+
+
+def test_missing_arch_and_null_config(monkeypatch):
+    import io
+
+    data = iter(
+        [
+            {"manifests": [{"platform": None}]},
+            {"config": {"digest": "digest"}},
+            {"config": None, "os": "linux", "architecture": "arm64"},
+        ]
+    )
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **kw: io.StringIO(json.dumps(next(data))))
+    with pytest.raises(ValueError, match="linux/arm64"):
+        e2b.fetch_image_config(CASE.remote, "arm64")
+    assert e2b.fetch_image_config(CASE.remote, "arm64")["env"] == []
+
+
+def test_aenv_selected_duplicates_and_skip(monkeypatch):
+    from template_builder.providers import aenv
+
+    states = aenv._parse_template_states(
+        json.dumps([dict(names=["demo", "other"], buildStatus="ready"), dict(names=["other"], buildStatus="ready")])
+    )
+    monkeypatch.setattr(aenv, "list_templates", lambda ctx: states)
+    ctx = SimpleNamespace(force=False, phases=aenv.DEFAULT_PHASES)
+    assert not aenv.prepare([CASE], ctx)
+    for handler in aenv.HANDLERS.values():
+        assert handler(CASE, ctx).code == 2
+    assert aenv.prepare([SimpleNamespace(template="other")], ctx)
+    handler = aenv._unless_ready(lambda *_: "called")
+    ctx.force = True
+    assert handler(CASE, ctx) == "called"
+    ctx.force = False
+    ctx.phases = ("push",)
+    assert handler(CASE, ctx) == "called"
+
+
+@pytest.mark.parametrize(("code", "body", "attempts"), [(503, None, 3), (429, None, 3), (401, None, 1), (503, {}, 1)])
+def test_bounded_read_retry(monkeypatch, code, body, attempts):
+    import time
+    from urllib.error import HTTPError
+    from template_builder.providers.common import ApiError, api_json
+
+    calls = []
+
+    def request(req, **kwargs):
+        calls.append(req.get_method())
+        raise HTTPError(req.full_url, code, "failed", {}, None)
+
+    monkeypatch.setattr(urllib.request, "urlopen", request)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    with pytest.raises(ApiError):
+        api_json("https://example.invalid", None, body)
+    assert len(calls) == attempts
+
+
+@pytest.mark.parametrize(
+    "response", [None, {}, {"status": "ready", "templateID": "other"}, {"status": "ready", "buildID": "other"}]
+)
+def test_e2b_rejects_wrong_identity(monkeypatch, response):
+    monkeypatch.setattr(e2b, "_api", lambda *_: response)
+    with pytest.raises(ValueError, match="E2B"):
+        e2b._build_status("id", "build")
+
+
+def test_e2b_echoed_marker_mismatch(monkeypatch, tmp_path):
+    ctx = SimpleNamespace(images_dir=tmp_path, arch="arm64", options=dict(e2b.DEFAULTS, e2b_api_version="v2"))
+    marker = e2b._marker(CASE, ctx)
+    endpoint = "http://example.internal"
+    monkeypatch.setenv("E2B_API_URL", endpoint)
+    monkeypatch.setattr(e2b, "_api", lambda *_: dict(templateID="wrong", buildID="b", status="ready"))
+    e2b.save_json(
+        marker,
+        dict(
+            endpoint=endpoint,
+            template_id="wrong",
+            build_id="b",
+            cpu=2,
+            memory=4096,
+            identity_checksum=e2b._identity_checksum(CASE.template, "id", "b"),
+        ),
+    )
+    assert e2b._existing([CASE], ctx)[CASE.template]["buildStatus"] == "query-error"

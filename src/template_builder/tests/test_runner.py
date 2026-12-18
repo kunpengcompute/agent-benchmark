@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 from template_builder import runner as rtools
@@ -27,9 +28,9 @@ def test_runner_dry_run_prints_and_does_not_execute(capsys):
 
 
 def test_runner_success_and_failure():
-    ok = rtools.Runner().run(["python", "-c", "print('hi')"], capture=True)
+    ok = rtools.Runner().run([sys.executable, "-c", "print('hi')"], capture=True)
     assert ok.returncode == 0 and ok.stdout.strip() == "hi"
-    bad = rtools.Runner().run(["python", "-c", "raise SystemExit(3)"], capture=True)
+    bad = rtools.Runner().run([sys.executable, "-c", "raise SystemExit(3)"], capture=True)
     assert bad.returncode == 3
 
 

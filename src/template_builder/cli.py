@@ -101,12 +101,13 @@ def build_parser(registry: Mapping[str, ProviderSpec] | None = None):
     common.add_argument("--pull-registry", default=argparse.SUPPRESS, help="Prefix seen by the backend")
     for name in ("apt-mirror", "build-network"):
         common.add_argument("--" + name, default=argparse.SUPPRESS)
+    common.add_argument("--apt-base-only", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
     common.add_argument("--build-proxy", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
     common.add_argument("--cpu", help="CPU cores", type=_positive_int, default=argparse.SUPPRESS)
     common.add_argument("--memory", help="Memory in MiB", type=_positive_int, default=argparse.SUPPRESS)
     common.add_argument("--timeout", help="Build timeout in seconds", type=_positive_int, default=argparse.SUPPRESS)
     owners: dict[str, set[str]] = {dest: set(registry) for dest in ("registry", "cpu", "memory", "timeout")}
-    for key in ("build_proxy", "build_network", "apt_mirror", "pull_registry"):
+    for key in ("apt_base_only", "build_proxy", "build_network", "apt_mirror", "pull_registry"):
         owners[key] = {n for n, s in registry.items() if key in getattr(s.load(), "DEFAULTS", {})}
     commands: dict[str, CommandInfo] = {}
     _add_provider_groups(parser, registry, owners, commands)
@@ -198,6 +199,20 @@ def main(argv: Sequence[str] | None = None, registry: Mapping[str, ProviderSpec]
     except (ValueError, OSError, KeyError, TypeError) as exc:
         logger.error("ERROR: %s", redact(exc))
         return 1
+
+
+def _update_failures(path, cases, phases, failures):
+    from template_builder.providers.common import save_json
+
+    previous = json.loads(path.read_text("utf8")) if path.exists() else {}
+    for case in cases:
+        if previous.get(case.template, {}).get("phase") in phases:
+            previous.pop(case.template)
+    previous.update({name: vars(failure) for name, failure in failures.items()})
+    if previous:
+        save_json(path, previous)
+    else:
+        path.unlink(missing_ok=True)
 
 
 def _main(argv, registry):
@@ -306,7 +321,11 @@ def _main(argv, registry):
                 merged[key], sources[key] = value, "preview only"
     if args.dry_run:
         logger.info("network/credential preflight skipped")
-    option_problems = module.validate_options(merged) if hasattr(module, "validate_options") else []
+    option_problems = []
+    if hasattr(module, "validate_phases"):
+        option_problems = module.validate_phases(merged, () if terminal_name else phases)
+    elif hasattr(module, "validate_options"):
+        option_problems = module.validate_options(merged)
     if option_problems:
         for problem in option_problems:
             logger.error("ERROR: %s", redact(problem))
@@ -365,7 +384,11 @@ def _main(argv, registry):
         logger.info("scenario=%s provider=%s arch=%s phases=%s", scenario, provider, arch, phases)
         for case in cases:
             logger.info(
-                "%s replays=%d remote=%s target=%s", case.template, len(case.replays), case.remote, ctx.target(case)
+                "%s replays=%d remote=%s target=%s",
+                case.template,
+                len(case.replays),
+                case.remote,
+                (module.build_image_ref(case, ctx) if hasattr(module, "build_image_ref") else ctx.target(case)),
             )
         return 0
     if command is not None:
@@ -410,13 +433,8 @@ def _main(argv, registry):
         logger.info("Planned: %d", len(cases))
         return int(bool(summary.failures))
     counts = collections.Counter(summary.statuses.values())
-    if summary.failures and ctx.logs_dir is not None:
-        ctx.logs_dir.mkdir(parents=True, exist_ok=True)
-        (ctx.logs_dir / "failures.json").write_text(
-            json.dumps({tpl: vars(fail) for tpl, fail in summary.failures.items()}, indent=2, ensure_ascii=False)
-            + "\n",
-            encoding="utf-8",
-        )
+    if ctx.logs_dir is not None:
+        _update_failures(ctx.logs_dir / "failures.json", cases, phases, summary.failures)
     logger.info(
         "Built: %d; Reused: %d; Updated: %d; Failed: %d",
         counts.get("Built", 0),

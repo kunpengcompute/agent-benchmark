@@ -220,7 +220,8 @@ def test_digest_queries_backend_alias_and_matches_pushed_digest(ctx, monkeypatch
     monkeypatch.setattr(ctx.runner, "run", command)
     assert cube._digest(CASE, ctx) == "http://pull.internal/swe/repo@" + digest
     assert seen[1][-1] == "pull.internal/swe/repo:v1-cube-envd"
-    assert seen[2][-1] == "pull.internal/swe/repo@" + digest
+    assert seen[2][-1] == ctx.target(CASE)
+    assert len(seen) == 3
     monkeypatch.setattr(runner, "registry_digest", lambda *_: "sha256:" + "d" * 64)
     with pytest.raises(ValueError, match="differs"):
         cube._digest(CASE, ctx)
@@ -276,3 +277,110 @@ def test_dry_run_reports_missing_phase_without_live_check(monkeypatch, caplog):
     monkeypatch.setattr(runner, "registry_digest", lambda *_: pytest.fail("unexpected registry call"))
     assert cli.main(["--scenario", "osworld", "--provider", "e2b", "--image-source", "e2bready", "--dry-run"]) == 0
     assert "run prebake first" in caplog.text
+
+
+@pytest.mark.parametrize("status", [404, 410, 401, 403, 503])
+def test_v2_missing_build_is_local_to_marker(ctx, monkeypatch, status):
+    ctx.options = dict(e2b.DEFAULTS, e2b_api_version="v2")
+    other = TemplateCase("other", ("b.json",), "source/other:v1", "arm64")
+    monkeypatch.setenv("E2B_API_URL", "https://example.invalid/api")
+    for case in (CASE, other):
+        path = e2b._marker(case, ctx)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                dict(
+                    template_id=case.template, build_id="b", endpoint="https://example.invalid/api", cpu=2, memory=4096
+                )
+            )
+        )
+
+    def api(route):
+        if "/demo/" in route:
+            raise ApiError(HTTPError(route, status, "error", {}, None))
+        return {"status": "READY"}
+
+    monkeypatch.setattr(e2b, "_api", api)
+    if status in (404, 410):
+        assert set(e2b._existing([CASE, other], ctx)) == {"other"}
+    elif status == 503:
+        existing = e2b._existing([CASE, other], ctx)
+        assert existing["other"]["buildStatus"] == "ready"
+        ctx.provider_state = {"existing": existing}
+        assert e2b.build(CASE, ctx).code == 1
+    else:
+        with pytest.raises(ApiError):
+            e2b._existing([CASE, other], ctx)
+
+
+def test_cube_job_saved_before_first_poll(ctx, monkeypatch):
+    monkeypatch.setattr(cube, "_digest", lambda *_: REF)
+    path = ctx.build_dir / CASE.template / "job.json"
+
+    def api(url, key, body, timeout):
+        if body:
+            return dict(job_id="job")
+        assert json.loads(path.read_text())["job_id"] == "job"
+        raise TimeoutError
+
+    monkeypatch.setattr(cube, "api_json", api)
+    with pytest.raises(TimeoutError):
+        cube.cube_template(CASE, ctx)
+    monkeypatch.setattr(
+        cube,
+        "api_json",
+        lambda url, key, body, timeout: (
+            dict(job_id="job", template_id="tpl-live", status="ready") if not body else pytest.fail("resubmitted")
+        ),
+    )
+    assert cube.cube_template(CASE, ctx).code == 2
+
+
+def test_cube_recover_lowercase_ready(ctx, saved, monkeypatch):
+    path = ctx.build_dir / CASE.template / "job.json"
+    path.write_text(json.dumps(dict(saved, status="ready")))
+
+    def api(url, *args):
+        if "job_id=" in url:
+            raise ApiError(HTTPError(url, 410, "expired", {}, None))
+        return dict(template_id="tpl-live", status="READY")
+
+    monkeypatch.setattr(cube, "api_json", api)
+    assert cube.cube_template(CASE, ctx).code == 2
+
+
+def test_cube_force_after_local_cleanup(ctx, monkeypatch):
+    ctx.force = True
+    monkeypatch.setattr(ctx.runner, "run", lambda *a, **kw: subprocess.CompletedProcess([], 1, "", "missing"))
+    monkeypatch.setattr(runner, "registry_digest", lambda *_: "sha256:" + "a" * 64)
+    assert cube._digest(CASE, ctx) == REF
+
+
+@pytest.mark.parametrize("offline", ["backend", "publisher"])
+def test_registry_alias_unreachable(ctx, monkeypatch, offline):
+    def lookup(ref, ctx):
+        if ref == offline:
+            raise runner.RegistryUnreachable(ref)
+        return "digest"
+
+    monkeypatch.setattr(runner, "registry_digest", lookup)
+    assert runner.published_digest("publisher", "backend", ctx) == "digest"
+
+
+@pytest.mark.parametrize("other", [None, "mismatch"])
+def test_registry_alias_mismatch(ctx, monkeypatch, other):
+    monkeypatch.setattr(runner, "registry_digest", lambda ref, ctx: "digest" if ref == "publisher" else other)
+    with pytest.raises(ValueError, match="digest mismatch"):
+        runner.published_digest("publisher", "backend", ctx)
+
+
+def test_failure_history_tracks_selected_phases(tmp_path):
+    path = tmp_path / "failures.json"
+    previous = dict(demo=dict(phase="push"), other=dict(phase="tag"))
+    path.write_text(json.dumps(previous))
+    cli._update_failures(path, [CASE], ["pull"], {})
+    assert json.loads(path.read_text()) == previous
+    cli._update_failures(path, [CASE], ["push"], {})
+    assert json.loads(path.read_text()) == {"other": previous["other"]}
+    cli._update_failures(path, [SimpleNamespace(template="other")], ["tag"], {})
+    assert not path.exists()

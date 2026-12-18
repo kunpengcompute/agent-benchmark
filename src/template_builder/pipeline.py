@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
+import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
 
@@ -55,6 +56,9 @@ def _invoke(handler, case: TemplateCase, ctx: BuildContext) -> PhaseOutcome:
     start = time.monotonic()
     try:
         return _normalize(handler(case, ctx))
+    except subprocess.CalledProcessError as exc:
+        detail = redact(exc.stderr or "")[-400:] or f"see {ctx.log_path(case)}"
+        return PhaseOutcome(1, error=f"{exc.cmd[0]} exited {exc.returncode}: {detail}")
     except Exception as exc:  # noqa: BLE001 - per-case fail-soft
         return PhaseOutcome(1, error=f"{type(exc).__name__}: {exc}")
 

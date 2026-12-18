@@ -65,3 +65,68 @@ def test_image_env():
     assert list(safe_image_env(["PATH=/bin", "http_proxy=x", "API_KEY=secret", "URL=https://me:pass@host"])) == [
         "PATH=/bin"
     ]
+
+
+@pytest.mark.parametrize(("ip", "expected"), [("127.0.0.2", "127.0.0.2"), ("::1", "[::1]")])
+def test_named_loopback(monkeypatch, ip, expected):
+    for key in ("HTTP_PROXY", "https_proxy"):
+        monkeypatch.setenv(key, "http://machine.internal:8080")
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [(None, None, None, None, (ip, 0))])
+    assert network.docker_network({})[0] == ["--network", "host", "--add-host", "machine.internal:" + expected]
+
+
+def test_streamed_failure_tail(tmp_path, monkeypatch):
+    log = tmp_path / "log"
+    monkeypatch.setenv("E2B_API_KEY", "sensitive")
+    result = Runner().run(
+        [sys.executable, "-c", "import os;print('x'*5000);print('failed:',os.environ['E2B_API_KEY']);exit(1)"],
+        log_path=log,
+    )
+    assert result.returncode and len(result.stderr) <= 1024
+    assert "failed: [redacted]" in result.stderr
+    assert "sensitive" not in log.read_text()
+    assert log.read_text().count("failed: [redacted]") == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="exercise the Linux /bin/sh apt script")
+@pytest.mark.parametrize("base_only", [False, True])
+def test_disposable_mirror_lists(tmp_path, base_only):
+    import subprocess
+
+    parts = tmp_path / "sources.list.d"
+    parts.mkdir()
+    legacy = tmp_path / "sources.list"
+    original = "deb [arch=arm64 signed-by=/key] http://ports.ubuntu.com/ubuntu-ports jammy-updates main universe\n"
+    legacy.write_text(original + "deb https://third.example/foo jammy third\n")
+    (parts / "ubuntu.sources").write_text(
+        "Types: deb\nURIs: https://security.ubuntu.com/ubuntu\nSuites: jammy jammy-security\nComponents: main restricted\nSigned-By: /key\n\n"
+        "Types: deb\nURIs: https://third.example\nSuites: other\nComponents: third\n"
+    )
+    probe = (
+        network.APT.split("set -- -o")[0]
+        .replace(". /etc/os-release", "ID=ubuntu; VERSION_CODENAME=jammy")
+        .replace("/etc/apt/", str(tmp_path) + "/")
+    )
+    result = subprocess.run(
+        [
+            "/bin/sh",
+            "-ec",
+            probe + 'cat "$tmp/base.list"; for f in "$tmp/parts"/*; do if [ -f "$f" ]; then cat "$f";fi;done',
+        ],
+        env={"APT_MIRROR": "http://mirror.internal/ubuntu", "APT_BASE_ONLY": str(int(base_only))},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "third" not in result.stdout and "ubuntu.com" not in result.stdout
+    if base_only:
+        assert result.stdout.strip() == "deb http://mirror.internal/ubuntu jammy main universe"
+    else:
+        assert (
+            "deb [arch=arm64 signed-by=/key] http://mirror.internal/ubuntu jammy-updates main universe" in result.stdout
+        )
+        assert (
+            "URIs: http://mirror.internal/ubuntu\nSuites: jammy jammy-security\nComponents: main restricted\nSigned-By: /key"
+            in result.stdout
+        )
+    assert legacy.read_text().startswith(original)
