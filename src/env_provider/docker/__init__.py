@@ -28,7 +28,7 @@ import threading
 from collections.abc import Mapping
 from typing import Any
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider import (
     CommandResult,
     CreationMetrics,
@@ -84,7 +84,7 @@ class DockerProvider(EnvironmentProvider):
 
     name = "docker"
 
-    def __init__(self, engine_config: KernelConfig, config: Config, stop_event: threading.Event) -> None:
+    def __init__(self, engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> None:
         self._engine_config = engine_config
         self._config = config
         self._stop_event = stop_event
@@ -253,8 +253,8 @@ class DockerProvider(EnvironmentProvider):
         return box["result"]
 
 
-def from_config(engine_config: KernelConfig, config: Config, stop_event: threading.Event) -> DockerProvider:
-    """Build a :class:`DockerProvider` from a KernelConfig + docker Config.
+def from_config(engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> DockerProvider:
+    """Build a :class:`DockerProvider` from a EngineConfig + docker Config.
 
     The SandboxManager is constructed lazily on first use, so this is cheap
     and does not talk to the Docker daemon yet.
@@ -262,11 +262,11 @@ def from_config(engine_config: KernelConfig, config: Config, stop_event: threadi
     return DockerProvider(engine_config, config, stop_event)
 
 
-def build_provider(config: KernelConfig, raw_config: dict) -> DockerProvider:
+def build_provider(config: EngineConfig, raw_config: dict) -> DockerProvider:
     """Construct a :class:`DockerProvider` from a raw YAML dict (engine smoke path).
 
-    ``config`` is the already-built :class:`KernelConfig` (shared stress params
-    from :meth:`KernelConfig.from_raw`); the docker backend Config is rebuilt
+    ``config`` is the already-built :class:`EngineConfig` (shared stress params
+    from :meth:`EngineConfig.from_raw`); the docker backend Config is rebuilt
     here from the ``docker:`` block of the same raw dict. Both are passed to the
     provider: the engine drives ``config``, the manager reads backend knobs from
     the docker Config.

@@ -125,7 +125,7 @@ cubesandbox:
     CUBE_API_KEY: "your_cube_api_key_here"     # optional (placeholder -> no X-API-Key header)
     CUBE_SANDBOX_DOMAIN: "cube.app"           # sandbox data-plane domain (get_host)
 
-# === shared stress sections (all -> KernelConfig) ===
+# === shared stress sections (all -> EngineConfig) ===
 sandbox:
   total_count: 384          # ratio 1:1 baseline = 1.5TiB/4GiB.  ratio 1:k -> k*384.
   detect_existing: false

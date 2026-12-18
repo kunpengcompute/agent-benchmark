@@ -137,7 +137,7 @@ entries are `bench-core = "bench_core.bench_cli:main"`,
 │  run_benchmark spine    │◀──│  EnvironmentProvider ABC       │
 │  stats / round_robin    │   │  SandboxInstance / Metrics    │
 │  task_manager / runners │   │  CommandResult / SandboxStatus │
-│  KernelConfig.from_raw  │   │  (SDK-free)                    │
+│  EngineConfig.from_raw  │   │  (SDK-free)                    │
 └────────────────────────┘   └──────────────────────────────┘
                                           │
                 ┌───────────────┬────────┴──────────┬────────────┐
@@ -159,7 +159,7 @@ contract + engine untouched.
 **`bench_core` engine** (`src/bench_core/`):
 - `bench.py` — `run_benchmark(config, provider)` spine: `prepare_env → create/detect → (create-only | warmup-only | cleanup-only | benchmark) → stop → report`. `_build_provider` lazy-imports the selected provider submodule. `_promote` lifts provider `SandboxInstance` → engine `BenchSandbox` (attaches workflow metrics).
 - `bench_cli.py` — argparse entry; `__main__.py` wraps it.
-- `config.py` — `KernelConfig`. `KernelConfig.from_raw(raw)` is the **single reader** of the shared stress sections (`sandbox` / `create_batch` / `task_batch` / `browser` / `coding` / `document` / `test` / `report` / `workflow_type`).
+- `config.py` — `EngineConfig`. `EngineConfig.from_raw(raw)` is the **single reader** of the shared stress sections (`sandbox` / `create_batch` / `task_batch` / `browser` / `coding` / `document` / `test` / `report` / `workflow_type`).
 - `task_manager/{fixed,round_robin}.py` — the workflow dispatchers.
 - `task_runner/{browser,coding,document,replay}.py` — the four workflows. Browser rides HTTP on top of a backend the provider starts; coding/document are pure `exec`; replay consumes the trajectory pool.
 - `observability/` — `run_summary.py`, `obs_xlsx.py` (8-sheet observability workbook), `monitor.py` (host-level `vm-monitor` orchestration around the stress phase), `trajectory_export.py`, `lifecycle_reconstruct.py`.

@@ -2,8 +2,8 @@
 
 Host-agnostic stress params (total_count, create_batch, task_batch,
 benchmark_*, browser, test, warmup, coding, document, report, workflow_type)
-live on :class:`bench_core.config.KernelConfig`, read from the shared sections
-of the unified YAML by :meth:`KernelConfig.from_raw`. This Config holds only
+live on :class:`bench_core.config.EngineConfig`, read from the shared sections
+of the unified YAML by :meth:`EngineConfig.from_raw`. This Config holds only
 the sandboxsched-specific knobs -- the OpenSandbox server address / API key,
 the mandatory ``sandbox_group`` (``extensions.sandboxGroup``), the image /
 template, the sandbox TTL, the envd port, and the sandbox IDs file -- read

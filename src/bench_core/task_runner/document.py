@@ -29,7 +29,7 @@ from dataclasses import dataclass
 
 import statistics
 
-from bench_core.config import KernelConfig, document_scene_layout
+from bench_core.config import EngineConfig, document_scene_layout
 from bench_core.observability.report_helpers import DOCUMENT_ERROR_DISPLAY, TableFormatter
 from bench_core.schemas import (
     DOCUMENT_XLSX_STEP_ORDER,
@@ -143,7 +143,7 @@ def load_scene_recipe(expected_case_kind: str, recipe_path: Path | None = None) 
     return recipe
 
 
-def preflight_document(config: KernelConfig) -> dict[str, Any]:
+def preflight_document(config: EngineConfig) -> dict[str, Any]:
     """Validate Document config and its fixed recipe before any sandbox access."""
     config.validate()
     if config.workflow_type != "document":
@@ -454,7 +454,7 @@ class DocumentConfig(WorkflowConfigBase):
         """In-sandbox workspace dir for the active document case kind."""
         return document_scene_layout(self.document_case_kind)["workspace_dir"]
 
-    def validate(self, engine_config: KernelConfig) -> None:
+    def validate(self, engine_config: EngineConfig) -> None:
         """No cross-section checks today (document knobs are self-contained)."""
         return None
 

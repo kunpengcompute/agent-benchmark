@@ -486,13 +486,13 @@ def render_merged_obs(
     reporting step must never fail a trial that already ran.
     """
     try:
-        from bench_core.config import KernelConfig
+        from bench_core.config import EngineConfig
         from bench_core.observability.lifecycle_reconstruct import replay_states_from_events
         from bench_core.observability.lifecycle_series import iter_events
         from bench_core.observability.obs_xlsx import XlsxReportRenderer
         from bench_core.observability.replay_obs import ReplayObservability
 
-        config = KernelConfig.from_raw(trial_cfg)
+        config = EngineConfig.from_raw(trial_cfg)
         if config.report_format not in ("xlsx", "both"):
             return None
         # Stream the series: the rebuild never holds the event dicts, only the

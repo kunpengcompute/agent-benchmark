@@ -29,7 +29,7 @@ import threading
 from typing import Any
 from collections.abc import Mapping
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider import (
     CommandResult,
     CreationMetrics,
@@ -83,7 +83,7 @@ _STATUS_MAP: dict[str, SandboxStatus] = {
 class CubesandboxProvider(EnvironmentProvider):
     """EnvironmentProvider backed by a :class:`CubesandboxManager`.
 
-    The adapter holds the engine's :class:`KernelConfig` (shared stress params)
+    The adapter holds the engine's :class:`EngineConfig` (shared stress params)
     plus the cube :class:`Config` (for env-var setup, the IDs-file path, idle
     TTL) plus the stop event. The :class:`CubesandboxManager` is constructed
     lazily on first use -- so the engine can run host-side preflight and fail
@@ -103,7 +103,7 @@ class CubesandboxProvider(EnvironmentProvider):
     # ``--provider cubesandbox`` (MonitorController reads this hint).
     vmm_type = "cubesandbox"
 
-    def __init__(self, engine_config: KernelConfig, config: Config, stop_event: threading.Event) -> None:
+    def __init__(self, engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> None:
         self._engine_config = engine_config
         self._config = config
         self._stop_event = stop_event
@@ -372,8 +372,8 @@ class CubesandboxProvider(EnvironmentProvider):
         )
 
 
-def from_config(engine_config: KernelConfig, config: Config, stop_event: threading.Event) -> CubesandboxProvider:
-    """Build a :class:`CubesandboxProvider` from a KernelConfig + cube Config.
+def from_config(engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> CubesandboxProvider:
+    """Build a :class:`CubesandboxProvider` from a EngineConfig + cube Config.
 
     The CubesandboxManager is constructed lazily on first use, so this is cheap
     and does not talk to the cube SDK yet.
@@ -381,11 +381,11 @@ def from_config(engine_config: KernelConfig, config: Config, stop_event: threadi
     return CubesandboxProvider(engine_config, config, stop_event)
 
 
-def build_provider(config: KernelConfig, raw_config: dict) -> CubesandboxProvider:
+def build_provider(config: EngineConfig, raw_config: dict) -> CubesandboxProvider:
     """Construct a :class:`CubesandboxProvider` from a raw YAML dict (engine smoke path).
 
-    ``config`` is the already-built :class:`KernelConfig` (shared stress params
-    from :meth:`KernelConfig.from_raw`); the cube backend Config is rebuilt here
+    ``config`` is the already-built :class:`EngineConfig` (shared stress params
+    from :meth:`EngineConfig.from_raw`); the cube backend Config is rebuilt here
     from the ``cubesandbox:`` block of the same raw dict. Both are passed to the
     provider: the engine drives ``config``, the manager reads backend knobs
     from the cube Config.

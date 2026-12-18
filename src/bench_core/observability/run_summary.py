@@ -20,14 +20,14 @@ from bench_core.task_runner.replay import ReplayConfig
 from bench_core.utils import _atomic_write_text, iso_local_timestamp
 
 if TYPE_CHECKING:
-    from bench_core.config import KernelConfig
+    from bench_core.config import EngineConfig
     from bench_core.observability.stats_collector import StatsCollector
 
 SCHEMA_VERSION = 2
 
 
 def write_run_summary(
-    config: KernelConfig,
+    config: EngineConfig,
     stats_collector: StatsCollector,
     *,
     series_path: Path | None,

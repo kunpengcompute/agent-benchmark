@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from bench_core.bench import _PROVIDERS, run_benchmark
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.task_runner.replay import ReplayConfig
 from bench_core.utils import setup_logging
 from env_provider import EnvironmentProvider
@@ -28,10 +28,10 @@ def load_config(
     *,
     workflow_type_override: str | None = None,
     scenario: str | None = None,
-) -> tuple[KernelConfig, dict[str, Any]]:
-    """Load a :class:`KernelConfig` from a YAML file (unified schema).
+) -> tuple[EngineConfig, dict[str, Any]]:
+    """Load a :class:`EngineConfig` from a YAML file (unified schema).
 
-    Reads the shared stress sections via :meth:`KernelConfig.from_raw`, so the
+    Reads the shared stress sections via :meth:`EngineConfig.from_raw`, so the
     engine picks up ``create_batch`` / ``test`` / ``browser`` / ``sandbox``
     instead of running on defaults. Returns the config plus the raw YAML dict;
     backend blocks (``e2b:`` / ``docker:``) are passed through for the provider
@@ -62,7 +62,7 @@ def load_config(
     if raw.get("workflow_type") == "replay":
         resolved, explicit = _resolve_scenario(raw, scenario)
         _apply_scenario_override(raw, resolved, explicit=explicit)
-    return KernelConfig.from_raw(raw), raw
+    return EngineConfig.from_raw(raw), raw
 
 
 def _resolve_scenario(raw: dict[str, Any], cli_scenario: str | None) -> tuple[str, bool]:
@@ -305,7 +305,7 @@ def _apply_scenario_override(raw: dict[str, Any], scenario: str, *, explicit: bo
     replay["scenario"] = scenario
 
 
-def _apply_monitor_override(config: KernelConfig, args) -> None:
+def _apply_monitor_override(config: EngineConfig, args) -> None:
     """Apply --vm-monitor / --no-vm-monitor CLI overrides to config.monitor.enabled."""
     if getattr(args, "no_vm_monitor", False):
         config.monitor.enabled = "false"
@@ -413,7 +413,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _build_provider(name: str, config: KernelConfig, raw_config: dict[str, Any]) -> EnvironmentProvider:
+def _build_provider(name: str, config: EngineConfig, raw_config: dict[str, Any]) -> EnvironmentProvider:
     """Construct a provider by name.
 
     All providers live as submodules of ``env_provider`` (``e2b``, ``docker``,
@@ -456,7 +456,7 @@ def main() -> None:
             args.config, workflow_type_override=args.workflow_type or None, scenario=args.scenario
         )
     else:
-        config, raw = KernelConfig(), {}
+        config, raw = EngineConfig(), {}
         if args.workflow_type:
             # No --config path skips from_raw, so the typed view is not built; apply
             # the override directly (degenerate -- a real run uses --config).

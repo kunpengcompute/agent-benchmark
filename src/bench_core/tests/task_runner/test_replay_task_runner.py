@@ -9,7 +9,7 @@ from __future__ import annotations
 import threading
 import time
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.payload.replay_payload import ReplayStep
 from bench_core.schemas import BenchSandbox
 from bench_core.task_runner.replay import ReplayBaseRunner, ReplayConfig
@@ -32,7 +32,7 @@ def test_slice_exec_verbatim_with_cwd_and_env():
             return CommandResult(exit_code=0, stdout="ok\n", stderr="")
 
     spy = _SpyProvider(count=1)
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(replay_workdir="/testbed", replay_env={"PAGER": "cat"}),
     )
@@ -69,7 +69,7 @@ def test_bootstrap_steps_skip_cwd_then_apply_workdir():
             return CommandResult(exit_code=0, stdout="", stderr="")
 
     spy = _SpyProvider(count=1)
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(
             replay_workdir="/testbed",
@@ -92,7 +92,7 @@ def test_warmup_loads_pool_and_probes_exec():
     from bench_core.task_runner.replay import ReplayWarmupRunner
 
     reset_pool_cache()
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(
             replay_trajectory_dir=str(__import__("pathlib").Path(__file__).parent.parent / "fixtures" / "replay"),
@@ -112,7 +112,7 @@ def test_fixed_runner_replays_pool_and_advances_cursor():
     from bench_core.task_runner.replay import ReplayTaskRunner
 
     reset_pool_cache()
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(
             replay_trajectory_dir=str(__import__("pathlib").Path(__file__).parent.parent / "fixtures" / "replay"),
@@ -152,7 +152,7 @@ def test_fixed_runner_stop_on_error_advances_to_next_trajectory():
         def exec(self, inst, command, *, timeout=None, cwd=None, env=None):
             return CommandResult(exit_code=1, stdout="", stderr="boom")
 
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(
             replay_trajectory_dir=str(__import__("pathlib").Path(__file__).parent.parent / "fixtures" / "replay"),
@@ -185,7 +185,7 @@ def test_round_runner_replays_one_trajectory_per_round():
     from bench_core.task_runner.replay import ReplayRoundRunner
 
     reset_pool_cache()
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(
             replay_trajectory_dir=str(__import__("pathlib").Path(__file__).parent.parent / "fixtures" / "replay"),
@@ -209,7 +209,7 @@ def test_round_runner_index_rotation_picks_different_trajectory():
     from bench_core.task_runner.replay import ReplayRoundRunner
 
     reset_pool_cache()
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(
             replay_trajectory_dir=str(__import__("pathlib").Path(__file__).parent.parent / "fixtures" / "replay"),
@@ -231,7 +231,7 @@ def test_round_runner_index_rotation_picks_different_trajectory():
 def test_run_slice_p1_noop_hooks_measure_near_zero():
     """P1 baseline: no-op _resume/_pause add no lifecycle overhead; slice ~= exec."""
 
-    config = KernelConfig(workflow_type="replay", workflow_config=ReplayConfig())
+    config = EngineConfig(workflow_type="replay", workflow_config=ReplayConfig())
     state = _make_state()
     stop_event = threading.Event()
     provider = FakeProvider(count=1)
@@ -264,7 +264,7 @@ def test_run_slice_p2_override_flows_timing_through_hooks():
             time.sleep(self.PAUSE_DUR)
             return 0.0, 0.0, time.perf_counter() - t
 
-    config = KernelConfig(workflow_type="replay", workflow_config=ReplayConfig())
+    config = EngineConfig(workflow_type="replay", workflow_config=ReplayConfig())
     state = _make_state()
     stop_event = threading.Event()
     provider = FakeProvider(count=1)
@@ -298,7 +298,7 @@ def test_fixed_exec_ephemeral_multiplier_runs_exactly_m():
     from bench_core.task_runner.replay import ReplayTaskRunner
 
     reset_pool_cache()
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(
             replay_trajectory_dir=str(Path(__file__).parent.parent / "fixtures" / "replay"),
@@ -341,7 +341,7 @@ def test_fixed_exec_ephemeral_passes_stay_distinct_run_rows():
     from bench_core.task_runner.replay import ReplayTaskRunner
 
     reset_pool_cache()
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(
             replay_trajectory_dir=str(Path(__file__).parent.parent / "fixtures" / "replay"),
@@ -420,7 +420,7 @@ def test_exec_ephemeral_shared_queue_keeps_fleet_work_total():
     from bench_core.task_runner.replay_queue import TrajectoryQueue
 
     reset_pool_cache()
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         total_count=2,
         workflow_config=ReplayConfig(
@@ -464,7 +464,7 @@ def test_exec_ephemeral_kill_retry_recovers():
 
     from bench_core.task_runner.replay import ReplayTaskRunner
 
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         total_count=1,
         workflow_config=ReplayConfig(
@@ -506,7 +506,7 @@ def test_exec_ephemeral_unconfirmed_kill_retires_slot():
 
     from bench_core.task_runner.replay import ReplayTaskRunner
 
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         total_count=1,
         workflow_config=ReplayConfig(
@@ -549,7 +549,7 @@ def test_exec_ephemeral_unconfirmed_create_retires_slot():
         def create_one(self, index, **kwargs):
             raise SandboxCreateUnconfirmed("create outcome unconfirmed")
 
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         total_count=1,
         workflow_config=ReplayConfig(

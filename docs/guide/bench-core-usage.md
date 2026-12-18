@@ -19,7 +19,7 @@ result. Swapping a backend is therefore just `--provider` — **the same stress 
 same load curve on any backend**.
 
 - `src/bench_core/` — the engine: `run_benchmark` spine, stats / round-robin / task
-  runners, `KernelConfig`. It never statically imports a backend SDK.
+  runners, `EngineConfig`. It never statically imports a backend SDK.
 - `src/env_provider/` — the contract (`EnvironmentProvider` ABC + `SandboxInstance`) and
   the e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / fake provider impls (opt-in submodules; the contract
   itself stays SDK-free).
@@ -147,7 +147,7 @@ docker:                       # --provider docker reads this block
   cpu_limit: 2.0
   memory_limit: "2g"
 
-# === shared stress sections (every backend reads -> KernelConfig) ===
+# === shared stress sections (every backend reads -> EngineConfig) ===
 sandbox:      { total_count: 100, ... }
 create_batch: { size: 20, interval_sec: 0.15 }   # max in-flight creates / global launch spacing (s)
 task_batch:   { size: 10, interval: 5 }
@@ -156,7 +156,7 @@ test:         { duration: 160, benchmark_mode: "round_robin", ... }
 report:       { output_dir: "results/browser", filename_prefix: "browser_bench" }
 ```
 
-`KernelConfig.from_raw` is the **single reader** of the shared sections
+`EngineConfig.from_raw` is the **single reader** of the shared sections
 (`workflow_type` + `sandbox` / `create_batch` / `task_batch` / `browser` / `coding` /
 `document` / `replay` / `test` / `report` / `monitor`); each backend's own `Config.from_raw`
 reads only its block. `--provider` picks the block, so **the same stress profile runs on
@@ -182,7 +182,7 @@ The MicroBench families (coding / document / browser) are described in
 
 ### 2.3 Why the coding configs are so thin
 
-All three coding configs **omit `source_files`** — `KernelConfig.__post_init__` auto-fills
+All three coding configs **omit `source_files`** — `EngineConfig.__post_init__` auto-fills
 the canonical replacement pairs from `CODING_LANGUAGE_DEFAULT_SOURCE_FILES[language]`
 (6 pairs per language, drawn from real SWE-bench instances): ts → vuejs/core, go →
 gohugoio/hugo, python → django/django. The pairs live in
@@ -346,10 +346,10 @@ phase.
 
 ```python
 from bench_core.bench import run_benchmark, load_config
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider.fake import FakeProvider
 
-# 1) load from YAML (KernelConfig reads shared sections; raw is passed through to the backend)
+# 1) load from YAML (EngineConfig reads shared sections; raw is passed through to the backend)
 config, raw = load_config("config/common/browser.yaml")
 
 # 2) build a provider (e2b/docker/aenv build_provider also take (config, raw))
@@ -363,8 +363,8 @@ print(result["admission_snapshot"])  # replay admission snapshot (None outside l
 ```
 
 Signatures:
-- `load_config(path) -> tuple[KernelConfig, dict]` — opens the YAML, calls
-  `KernelConfig.from_raw(raw)`, returns `(config, raw_dict)`.
+- `load_config(path) -> tuple[EngineConfig, dict]` — opens the YAML, calls
+  `EngineConfig.from_raw(raw)`, returns `(config, raw_dict)`.
 - `run_benchmark(config, provider) -> dict` — returns `{"report", "filepath",
   "admission_snapshot"}` on the full path; early-exit paths (`--create-only`,
   `--warmup-only`, `--cleanup`) return only `{"report", "filepath"}`; returns `{}` if no

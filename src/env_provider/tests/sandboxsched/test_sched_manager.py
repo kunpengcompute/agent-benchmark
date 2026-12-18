@@ -26,11 +26,11 @@ from threading import Event
 
 import pytest
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.workflow_registry import ensure_workflow_registered
 
 # The workflow registry self-registers at task_runner module import; trigger
-# the browser workflow's registration so KernelConfig.validate() passes when
+# the browser workflow's registration so EngineConfig.validate() passes when
 # these tests run in isolation (mirrors the e2b manager test's implicit import
 # chain when the full suite runs).
 ensure_workflow_registered("coding")
@@ -194,7 +194,7 @@ class _FakeManagerCls:
 # -------------------------------------------------------------------- fixtures
 @pytest.fixture
 def engine_config():
-    cfg = KernelConfig()
+    cfg = EngineConfig()
     cfg.total_count = 3
     cfg.create_batch_size = None
     # coding/replay probe = uname -a until non-empty stdout; the fake commands

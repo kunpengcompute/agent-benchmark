@@ -1,15 +1,15 @@
 """Golden config-compatibility test (RFC 0002 Phase 0).
 
-Loads every shipped ``config/common/*.yaml``, builds ``KernelConfig.from_raw``, and
+Loads every shipped ``config/common/*.yaml``, builds ``EngineConfig.from_raw``, and
 asserts the resolved per-workflow field values are bit-for-bit what they are today.
 This pins current behavior so Phase 2's per-workflow config-field moves onto typed
 ``WorkflowConfigBase`` views cannot silently shift a resolved value: same YAML in,
 identical resolved config out.
 
-P2-2 moved the per-workflow fields off ``KernelConfig`` onto the typed views, so the
+P2-2 moved the per-workflow fields off ``EngineConfig`` onto the typed views, so the
 golden dict splits each entry into ``shared`` (read off ``cfg``) and ``view`` (read
 off ``cfg.workflow_config``). ``test_moved_fields_are_gone_from_engine_config`` pins
-that the moved names no longer surface on ``KernelConfig`` (zombie-field guard).
+that the moved names no longer surface on ``EngineConfig`` (zombie-field guard).
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.task_runner.browser import BrowserConfig
 from bench_core.task_runner.coding import CodingConfig
 from bench_core.task_runner.document import DocumentConfig
@@ -29,9 +29,9 @@ from bench_core.workflow_registry import WorkflowConfigError
 CONFIG_DIR = Path(__file__).resolve().parents[3] / "config" / "common"
 
 
-def _load(name: str) -> KernelConfig:
+def _load(name: str) -> EngineConfig:
     raw = yaml.safe_load((CONFIG_DIR / name).read_text(encoding="utf-8"))
-    return KernelConfig.from_raw(raw)
+    return EngineConfig.from_raw(raw)
 
 
 # Each entry: ``shared`` = resolved engine fields (read off ``cfg``); ``view`` =
@@ -222,7 +222,7 @@ def test_coding_source_files_resolved_by_post_init(name: str):
     assert len(cfg.workflow_config.coding_source_files) > 0
 
 
-# P2-2: the per-workflow fields moved off KernelConfig onto the typed views. A
+# P2-2: the per-workflow fields moved off EngineConfig onto the typed views. A
 # forgotten flat def (zombie) surfaces here as a leftover attribute on cfg.
 _MOVED_FLAT_FIELDS = (
     "browser_urls",
@@ -270,20 +270,20 @@ _MOVED_FLAT_FIELDS = (
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))
 def test_moved_fields_are_gone_from_engine_config(name: str):
-    """P2-2: the per-workflow fields moved off KernelConfig onto the views.
+    """P2-2: the per-workflow fields moved off EngineConfig onto the views.
 
     A zombie flat def (forgotten deletion) surfaces here as a leftover attribute.
     ``warmup_only`` stays shared (D3), so it is the one name asserted present.
     """
     cfg = _load(name)
     for field_name in _MOVED_FLAT_FIELDS:
-        assert not hasattr(cfg, field_name), f"{name}: KernelConfig still carries {field_name}"
+        assert not hasattr(cfg, field_name), f"{name}: EngineConfig still carries {field_name}"
     assert hasattr(cfg, "warmup_only")
 
 
 def test_document_config_from_inline_dict():
     """D4: no shipped document.yaml, so DocumentConfig is covered by an inline dict."""
-    cfg = KernelConfig.from_raw(
+    cfg = EngineConfig.from_raw(
         {
             "workflow_type": "document",
             "document": {"case_kind": "pdf", "operation_timeout": 1200, "recalc_timeout": 700},
@@ -300,7 +300,7 @@ def test_illegal_workflow_type_raises():
     """Unknown workflow_type -> friendly WorkflowConfigError (from_raw registry miss)."""
     raw = {"workflow_type": "nonexistent", "sandbox": {"total_count": 1}}
     with pytest.raises(WorkflowConfigError, match="Unsupported workflow_type"):
-        KernelConfig.from_raw(raw)
+        EngineConfig.from_raw(raw)
 
 
 def test_replay_invalid_qps_raises():
@@ -308,13 +308,13 @@ def test_replay_invalid_qps_raises():
     at from_raw; P2-2 moved the range checks off the deleted flat __post_init__)."""
     raw = {"workflow_type": "replay", "sandbox": {"total_count": 10}, "replay": {"control_plane_qps": 0}}
     with pytest.raises(WorkflowConfigError, match="replay_control_plane_qps"):
-        KernelConfig.from_raw(raw)
+        EngineConfig.from_raw(raw)
 
 
 def test_replay_config_validate_cross_section():
     """The sole cross-section check (running_concurrency <= total_count) lives on the view."""
     view = ReplayConfig(replay_running_concurrency=50)
-    cfg = KernelConfig(total_count=10)  # direct construction -> workflow_config stays None
+    cfg = EngineConfig(total_count=10)  # direct construction -> workflow_config stays None
     with pytest.raises(WorkflowConfigError, match="must be <= total_count"):
         view.validate(cfg)
 

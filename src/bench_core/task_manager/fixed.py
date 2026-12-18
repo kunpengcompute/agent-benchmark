@@ -15,7 +15,7 @@ import threading
 import time
 
 from bench_core.admission import Admission
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.observability.lifecycle_series import LifecycleSeriesWriter
 from bench_core.observability.snapshot_scanner import SnapshotSizeScanner
 from bench_core.schemas import BenchSandbox
@@ -46,7 +46,7 @@ class TaskManager:
 
     def __init__(
         self,
-        config: KernelConfig,
+        config: EngineConfig,
         sandbox_states: dict[int, BenchSandbox],
         stop_event: threading.Event,
         provider: EnvironmentProvider,

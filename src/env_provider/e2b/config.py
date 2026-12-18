@@ -2,8 +2,8 @@
 
 Host-agnostic stress params (total_count, create_batch, task_batch,
 benchmark_*, browser, test, warmup, coding, document, report, workflow_type)
-live on :class:`bench_core.config.KernelConfig`, read from the shared sections
-of the unified YAML by :meth:`KernelConfig.from_raw`. This Config holds only the
+live on :class:`bench_core.config.EngineConfig`, read from the shared sections
+of the unified YAML by :meth:`EngineConfig.from_raw`. This Config holds only the
 e2b-specific knobs -- template, NUMA binding, sandbox IDs file, E2B SDK env --
 read from the ``e2b:`` block of that YAML.
 

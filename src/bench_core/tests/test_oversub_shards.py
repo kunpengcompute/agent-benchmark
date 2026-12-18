@@ -340,7 +340,7 @@ def test_build_shard_config_scales_launch_interval_to_preserve_global_rate(tmp_p
 
 
 def test_build_shard_config_scales_legacy_pacing_keys_to_preserve_global_rate(tmp_path):
-    # Legacy keys still map in KernelConfig; shard scaling must cover them too.
+    # Legacy keys still map in EngineConfig; shard scaling must cover them too.
     plan = plan_shards(trial_dir=tmp_path, mode="exec_ephemeral", ratio=3, n=4, setting="auto")
     cfg_in = _trial_cfg()
     cfg_in["replay"]["launch_interval_sec"] = 0.5

@@ -15,7 +15,7 @@ import pytest
 
 from bench_core.bench import run_benchmark
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 
 from bench_core.observability.lifecycle_series import LifecycleSeriesWriter
 
@@ -83,7 +83,7 @@ def _lifecycle_config(tmp_path, **kw):
         else:
             replay[k] = v
     shared["workflow_config"] = ReplayConfig(**replay)
-    return KernelConfig(**shared)
+    return EngineConfig(**shared)
 
 
 class TestExecOnlyBuildsNoAdmission:
@@ -191,24 +191,24 @@ class TestConfigP26Knobs:
             },
             "sandbox": {"total_count": 10},
         }
-        config = KernelConfig.from_raw(raw)
+        config = EngineConfig.from_raw(raw)
         assert config.workflow_config.replay_running_concurrency == 4
         assert config.workflow_config.replay_control_plane_qps == 20.0
         assert config.workflow_config.replay_control_plane_inflight_cap == 64
         assert config.workflow_config.replay_ready_probe is False
 
     def test_validation_rejects_running_concurrency_over_total(self):
-        cfg = KernelConfig(total_count=5, workflow_config=ReplayConfig(replay_running_concurrency=6))
+        cfg = EngineConfig(total_count=5, workflow_config=ReplayConfig(replay_running_concurrency=6))
         with pytest.raises(WorkflowConfigError, match="replay_running_concurrency.*must be <="):
             cfg.workflow_config.validate(cfg)
 
     def test_validation_rejects_zero_qps(self):
-        cfg = KernelConfig(workflow_config=ReplayConfig(replay_control_plane_qps=0.0))
+        cfg = EngineConfig(workflow_config=ReplayConfig(replay_control_plane_qps=0.0))
         with pytest.raises(WorkflowConfigError, match="replay_control_plane_qps must be > 0"):
             cfg.workflow_config.validate(cfg)
 
     def test_exec_only_forces_ready_probe_false(self):
-        config = KernelConfig(
+        config = EngineConfig(
             total_count=2,
             workflow_type="replay",
             workflow_config=ReplayConfig(replay_mode="exec_only", replay_ready_probe=True),
@@ -364,7 +364,7 @@ class TestRunBenchmarkP26Wiring:
 def test_exec_is_qps_gated_in_lifecycle_mode():
     """provider.exec is wrapped in qps.slot('command') in lifecycle mode."""
     from bench_core.admission import QpsRateLimiter
-    from bench_core.config import KernelConfig
+    from bench_core.config import EngineConfig
     from bench_core.schemas import BenchSandbox
     from env_provider import CommandResult
 
@@ -375,7 +375,7 @@ def test_exec_is_qps_gated_in_lifecycle_mode():
             calls.append(command)
             return CommandResult(exit_code=0, stdout="ok", stderr="")
 
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(replay_mode="lifecycle", replay_ready_probe=False),
     )
@@ -407,10 +407,10 @@ def test_lifecycle_call_splits_queue_wait_from_api_sec():
     import time
 
     from bench_core.admission import QpsRateLimiter
-    from bench_core.config import KernelConfig
+    from bench_core.config import EngineConfig
     from bench_core.schemas import BenchSandbox
 
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(replay_mode="lifecycle", replay_ready_probe=False),
     )
@@ -452,9 +452,9 @@ def test_execute_measures_command_rate_pacing_wait_explicitly():
     to the quantity its name promises. Without an admission controller the wait
     is exactly 0.0 and body == the full call wall."""
     from bench_core.admission import QpsRateLimiter
-    from bench_core.config import KernelConfig
+    from bench_core.config import EngineConfig
 
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(replay_mode="lifecycle", replay_ready_probe=False),
     )
@@ -517,10 +517,10 @@ def test_lifecycle_call_shutdown_during_retry_bypasses_except():
         QpsRateLimiter,
         ShutdownInterrupted,
     )
-    from bench_core.config import KernelConfig
+    from bench_core.config import EngineConfig
     from bench_core.schemas import BenchSandbox
 
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(
             replay_mode="lifecycle",
@@ -563,12 +563,12 @@ def test_lifecycle_call_shutdown_during_retry_bypasses_except():
 def test_exec_ephemeral_mode_guard_rejects_non_ephemeral_provider():
     """Spine: replay_mode=exec_ephemeral on a non-EphemeralCapable provider fails fast."""
     from bench_core.bench import run_benchmark
-    from bench_core.config import KernelConfig
+    from bench_core.config import EngineConfig
 
     class _Plain:
         name = "plain"
 
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=1,
         workflow_config=ReplayConfig(replay_mode="exec_ephemeral"),
@@ -584,10 +584,10 @@ def test_exec_ephemeral_mode_skips_create_all_and_builds_shells():
     runner), isolating the create-block wiring from the Task 8 runner logic.
     """
     from bench_core.bench import run_benchmark
-    from bench_core.config import KernelConfig
+    from bench_core.config import EngineConfig
     from env_provider.fake import FakeProvider
 
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=3,
         create_only=True,
@@ -611,10 +611,10 @@ def test_create_only_ephemeral_is_explicit_noop(tmp_path):
     no zero-filled creation timing report and no sandbox_ids_file full of
     "traj-shell-N" placeholders (the shells are not real sandboxes)."""
     from bench_core.bench import run_benchmark
-    from bench_core.config import KernelConfig
+    from bench_core.config import EngineConfig
     from env_provider.fake import FakeProvider
 
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=2,
         create_only=True,
@@ -651,7 +651,7 @@ def test_run_trajectory_creates_runs_and_kills(tmp_path):
             self.killed.append(inst.index)
             super().kill_one(inst)
 
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=1,
         workflow_config=ReplayConfig(
@@ -701,7 +701,7 @@ def test_report_renders_slot_held_line_in_lifecycle_mode(tmp_path):
     """L7: lifecycle mode renders [Lifecycle Overhead] with Slot held + Interaction lines."""
     from bench_core.observability.stats_collector import ReportFormatter
 
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(replay_mode="lifecycle", replay_running_concurrency=1),
     )

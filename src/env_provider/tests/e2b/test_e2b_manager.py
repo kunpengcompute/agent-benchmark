@@ -18,7 +18,7 @@ from threading import Event
 
 import pytest
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider.e2b import manager as manager_mod
 from env_provider.e2b.config import Config
 from env_provider.e2b.manager import DNS_FAIL_FAST_NAMESERVER, DNS_FAIL_FAST_RESOLV_CONF, SandboxManager
@@ -106,9 +106,9 @@ class _FakeSandboxCls:
 
 
 # --------------------------------------------------------------------- helpers
-def _kc(**kw) -> KernelConfig:
+def _kc(**kw) -> EngineConfig:
     kw.setdefault("workflow_type", "browser")
-    return KernelConfig(total_count=kw.pop("total_count", 2), **kw)
+    return EngineConfig(total_count=kw.pop("total_count", 2), **kw)
 
 
 def _patch(monkeypatch, fake: _FakeSandboxCls) -> _FakeSandboxCls:

@@ -27,7 +27,7 @@ from __future__ import annotations
 import logging
 import threading
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider import SandboxInstance
 from env_provider.aenv import AenvProvider
 from env_provider.aenv_go.bridge import (
@@ -42,7 +42,7 @@ from env_provider.e2b.config import Config
 logger = logging.getLogger(__name__)
 
 
-def build_provider(config: KernelConfig, raw_config: dict) -> AenvGoProvider:
+def build_provider(config: EngineConfig, raw_config: dict) -> AenvGoProvider:
     """Construct an AenvGoProvider from a raw YAML dict (engine smoke path).
 
     Same shape as ``env_provider.aenv.build_provider``: engine config already
@@ -144,7 +144,7 @@ class AenvGoProvider(AenvProvider):
     name = "aenv-go"
     default_replay_mode = "lifecycle"
 
-    def __init__(self, engine_config: KernelConfig, config: Config,
+    def __init__(self, engine_config: EngineConfig, config: Config,
                  stop_event: threading.Event, *, binary: str | None = None) -> None:
         # Validate + record binary identity BEFORE anything else: a missing or
         # stale worker must fail fast (no E2B fallback, hard semantics).

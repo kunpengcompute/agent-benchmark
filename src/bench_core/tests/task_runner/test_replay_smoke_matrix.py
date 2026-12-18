@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 from bench_core.admission import Admission, QpsRateLimiter, RunningSlotScheduler
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.payload.replay_payload import ReplayStep
 from bench_core.schemas import BenchSandbox
 from bench_core.task_runner.replay import ReplayConfig, ReplayRoundRunner
@@ -33,7 +33,7 @@ REPLAY_FIXTURES = Path(__file__).parent.parent / "fixtures" / "replay"
 
 
 def _config(tmp_path, **kw):
-    # Shared (stays on KernelConfig) vs per-workflow (goes to ReplayConfig).
+    # Shared (stays on EngineConfig) vs per-workflow (goes to ReplayConfig).
     shared = dict(
         workflow_type="replay",
         total_count=1,
@@ -54,7 +54,7 @@ def _config(tmp_path, **kw):
             replay[k] = v
         else:
             shared[k] = v
-    return KernelConfig(**shared, workflow_config=ReplayConfig(**replay))
+    return EngineConfig(**shared, workflow_config=ReplayConfig(**replay))
 
 
 def _state(i):

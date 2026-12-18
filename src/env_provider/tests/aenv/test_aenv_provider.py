@@ -10,7 +10,7 @@ import threading
 
 import pytest
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider import LifecycleCapable, SandboxInstance
 from env_provider.aenv import AenvProvider
 from env_provider.e2b import E2BProvider
@@ -29,7 +29,7 @@ class _FakeSbx:
 
 
 def _make_provider(sbx):
-    cfg = KernelConfig(workflow_type="replay", total_count=1)
+    cfg = EngineConfig(workflow_type="replay", total_count=1)
     provider = AenvProvider(cfg, Config(), threading.Event())
 
     class _FakeManager:
@@ -112,7 +112,7 @@ def test_resume_raises_on_missing_handle():
 
 
 def test_e2b_is_not_lifecycle_capable():
-    cfg = KernelConfig(workflow_type="replay", total_count=1)
+    cfg = EngineConfig(workflow_type="replay", total_count=1)
     e2b = E2BProvider(cfg, Config(), threading.Event())
     assert not isinstance(e2b, LifecycleCapable)
 
@@ -125,7 +125,7 @@ def test_build_provider_reads_aenv_block_not_e2b():
     """build_provider must read the `aenv:` block, not `e2b:` (BLOCKER regression)."""
     from env_provider.aenv import build_provider
 
-    engine_cfg = KernelConfig(workflow_type="replay", total_count=1)
+    engine_cfg = EngineConfig(workflow_type="replay", total_count=1)
     raw = {
         "e2b": {
             "template": "e2b-tpl",

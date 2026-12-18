@@ -23,7 +23,7 @@ import os
 import threading
 from pathlib import Path
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider import SandboxCreateUnconfirmed, SandboxInstance
 from env_provider.aenv._ccl import bind_ccl_affinity
 from env_provider.aenv._snapshot import scan_snapshot_sizes
@@ -81,10 +81,10 @@ except ImportError:
             return MockSandbox()
 
 
-def build_provider(config: KernelConfig, raw_config: dict) -> AenvProvider:
+def build_provider(config: EngineConfig, raw_config: dict) -> AenvProvider:
     """Construct an AenvProvider from a raw YAML dict (engine smoke path).
 
-    Mirrors ``env_provider.e2b.build_provider``: the engine's KernelConfig is
+    Mirrors ``env_provider.e2b.build_provider``: the engine's EngineConfig is
     already built; the e2b-style Config is rebuilt here from the ``aenv:``
     block (same shape as ``e2b:``, with ``E2B_API_URL`` pointing at the AENV
     server).

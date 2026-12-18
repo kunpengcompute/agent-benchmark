@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.observability.lifecycle_series import LifecycleSeriesWriter
 from bench_core.observability.monitor import MonitorController
 from bench_core.observability.snapshot_scanner import SnapshotSizeScanner
@@ -158,7 +158,7 @@ def _make_sigterm_handler(stop_event: threading.Event, sigterm_flag: list[bool] 
     return _handler
 
 
-def _replay_template_map(config: KernelConfig) -> dict[int, str | None] | None:
+def _replay_template_map(config: EngineConfig) -> dict[int, str | None] | None:
     """Round-robin the pool's distinct templates over total_count slots.
 
     Returns None when no manifest is configured (legacy single-template path)
@@ -185,7 +185,7 @@ def _replay_template_map(config: KernelConfig) -> dict[int, str | None] | None:
     return template_fleet(pool, config.total_count)
 
 
-def _print_header(config: KernelConfig, provider: EnvironmentProvider) -> None:
+def _print_header(config: EngineConfig, provider: EnvironmentProvider) -> None:
     """Print the run configuration banner (host-agnostic)."""
     lines = ["=" * 80, "Sandbox Bench - Performance Test", "=" * 80]
     lines.append(f"  Backend:   {provider.name}")
@@ -285,7 +285,7 @@ def _percentile_section(title: str, values: list[float], desc: str) -> list[str]
     ]
 
 
-def _create_only_report(config: KernelConfig, instances: dict[int, SandboxInstance]) -> str:
+def _create_only_report(config: EngineConfig, instances: dict[int, SandboxInstance]) -> str:
     """Build the creation-timing report for create-only mode.
 
     Create-only exits before the stats collector starts, so it gets its own
@@ -387,7 +387,7 @@ def _preflight_replay_sites(rcfg: ReplayConfig) -> None:
             ) from e
     logger.info(f"[Preflight] All webArena sites on {host} reachable.")
 
-def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[str, Any]:
+def run_benchmark(config: EngineConfig, provider: EnvironmentProvider) -> dict[str, Any]:
     """Run the host-agnostic single-test benchmark flow.
 
     Args:

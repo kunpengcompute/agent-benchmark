@@ -1,6 +1,6 @@
 """Host-agnostic engine configuration (core fields only).
 
-``KernelConfig`` holds the configuration the benchmark engine needs to drive any
+``EngineConfig`` holds the configuration the benchmark engine needs to drive any
 provider. Provider-specific config (e2b env vars, docker image, NUMA binding,
 smap_tool) lives in the provider's own config; vm_monitor is orchestrated
 host-side via the ``monitor:`` section (see MonitorController). The engine
@@ -55,7 +55,7 @@ def document_scene_layout(case_kind: str) -> dict[str, str]:
 
 
 @dataclass
-class KernelConfig:
+class EngineConfig:
     """Core benchmark configuration shared across all providers."""
 
     # --- sandbox control ---
@@ -124,7 +124,7 @@ class KernelConfig:
         the shared trajectory queue) and the bench spine's stop mode stay in
         sync -- both key off the same triple.
         Duck-typed over ``workflow_config`` (getattr) so config.py need not
-        import ``ReplayConfig`` (circular: replay_config imports KernelConfig).
+        import ``ReplayConfig`` (circular: replay_config imports EngineConfig).
         Non-replay workflows lack ``replay_mode``/``replay_multiplier`` -> the
         getattr defaults make this a safe no-op (False) elsewhere.
         """
@@ -159,8 +159,8 @@ class KernelConfig:
             )
 
     @classmethod
-    def from_raw(cls, raw: dict) -> KernelConfig:
-        """Build a ``KernelConfig`` from a raw YAML dict in the unified schema.
+    def from_raw(cls, raw: dict) -> EngineConfig:
+        """Build a ``EngineConfig`` from a raw YAML dict in the unified schema.
 
         The single reader of the shared stress sections (``sandbox`` /
         ``create_batch`` / ``task_batch`` / ``browser`` / ``test`` / ``report``
@@ -258,3 +258,7 @@ class KernelConfig:
             # run after the dataclass is built, so the config is available.
             view.validate(config)
         return config
+
+
+# Backward-compatible alias for the pre-engine name.
+KernelConfig = EngineConfig

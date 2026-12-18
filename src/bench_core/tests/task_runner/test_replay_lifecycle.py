@@ -15,7 +15,7 @@ import pytest
 
 from bench_core.bench import run_benchmark
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 
 from bench_core.observability.lifecycle_series import LifecycleSeriesWriter
 
@@ -80,7 +80,7 @@ def _lifecycle_config(tmp_path, **kw):
         else:
             replay[k] = v
     shared["workflow_config"] = ReplayConfig(**replay)
-    return KernelConfig(**shared)
+    return EngineConfig(**shared)
 
 
 class TestLifecycleE2E:

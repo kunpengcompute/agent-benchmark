@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # annotations only — keeps the seam SDK-free + cycle-free at runtime
-    from bench_core.config import KernelConfig
+    from bench_core.config import EngineConfig
     from bench_core.admission import Admission  # noqa: F401 (replay knob)
     from bench_core.observability.run_summary import LifecycleSeriesWriter
     from bench_core.schemas import BenchSandbox, Snapshot
@@ -62,7 +62,7 @@ class RunContext:
     """
 
     state: BenchSandbox
-    config: KernelConfig
+    config: EngineConfig
     provider: EnvironmentProvider
     stop_event: threading.Event
     round_id: int | None = None
@@ -167,7 +167,7 @@ class WorkflowSpec:
 class WorkflowConfigBase(ABC):
     """Per-workflow typed config view (Phase 2 target).
 
-    ``KernelConfig.from_raw`` will route the workflow's YAML section through
+    ``EngineConfig.from_raw`` will route the workflow's YAML section through
     ``migrate`` -> ``from_raw`` -> ``validate``, producing a typed view (not an
     opaque dict) so static type-checking survives at the core config layer. The
     stubs below are abstract so a Phase 2 impl cannot forget a method.
@@ -198,10 +198,10 @@ class WorkflowConfigBase(ABC):
         ...
 
     @abstractmethod
-    def validate(self, engine_config: KernelConfig) -> None:
+    def validate(self, engine_config: EngineConfig) -> None:
         """Raise ``WorkflowConfigError`` on an invalid config.
 
-        ``engine_config`` is always passed (``KernelConfig.from_raw`` calls
+        ``engine_config`` is always passed (``EngineConfig.from_raw`` calls
         ``view.validate(config)`` once the dataclass is built): cross-section checks
         (e.g. a per-workflow cap against ``engine_config.total_count``) read it;
         self-contained checks ignore it. Required param -- no per-impl signature drift.
@@ -222,7 +222,7 @@ class ReportContext:
     overhead + throughput blocks).
     """
 
-    config: KernelConfig
+    config: EngineConfig
     sandbox_states: dict[int, BenchSandbox]
     admission_snapshot: dict | None = None
     wall_sec: float | None = None
@@ -262,7 +262,7 @@ class ReportFormatters(ABC):
     # --- required section methods (each workflow implements) ---
     @abstractmethod
     def format_snapshot_line(
-        self, snap: Snapshot, sandbox_states: dict[int, BenchSandbox], config: KernelConfig
+        self, snap: Snapshot, sandbox_states: dict[int, BenchSandbox], config: EngineConfig
     ) -> str:
         """Real-time one-liner for ``_print_snapshot`` (the workflow-specific line).
 

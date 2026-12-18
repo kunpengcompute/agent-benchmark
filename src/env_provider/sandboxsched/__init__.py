@@ -38,7 +38,7 @@ import logging
 import threading
 from collections.abc import Mapping
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider import (
     CommandResult,
     CreationMetrics,
@@ -77,7 +77,7 @@ _STATUS_MAP: dict[str, SandboxStatus] = {
 class SandboxSchedProvider(EnvironmentProvider):
     """EnvironmentProvider backed by a SandboxSched :class:`SandboxManager`.
 
-    The adapter holds the engine's :class:`KernelConfig` (shared stress params)
+    The adapter holds the engine's :class:`EngineConfig` (shared stress params)
     plus the sandboxsched :class:`Config` (connection, sandbox_group, template,
     IDs-file path) plus the stop event. The :class:`SandboxManager` is
     constructed lazily on first use -- so the engine can run host-side preflight
@@ -98,7 +98,7 @@ class SandboxSchedProvider(EnvironmentProvider):
     # once a live run passes end to end.
     default_replay_mode = "exec_only"
 
-    def __init__(self, engine_config: KernelConfig, config: Config, stop_event: threading.Event) -> None:
+    def __init__(self, engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> None:
         self._engine_config = engine_config
         self._config = config
         self._stop_event = stop_event
@@ -334,7 +334,7 @@ class SandboxSchedProvider(EnvironmentProvider):
         )
 
 
-def _ensure_lifecycle_allowed(engine_config: KernelConfig) -> None:
+def _ensure_lifecycle_allowed(engine_config: EngineConfig) -> None:
     """Reject replay.mode=lifecycle until pause/resume is validated live.
 
     The mode machinery is implemented (the provider satisfies LifecycleCapable),
@@ -357,8 +357,8 @@ def _ensure_lifecycle_allowed(engine_config: KernelConfig) -> None:
         )
 
 
-def from_config(engine_config: KernelConfig, config: Config, stop_event: threading.Event) -> SandboxSchedProvider:
-    """Build a :class:`SandboxSchedProvider` from a KernelConfig + Config.
+def from_config(engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> SandboxSchedProvider:
+    """Build a :class:`SandboxSchedProvider` from a EngineConfig + Config.
 
     The SandboxManager is constructed lazily on first use, so this is cheap and
     does not talk to the opensandbox SDK yet.
@@ -366,11 +366,11 @@ def from_config(engine_config: KernelConfig, config: Config, stop_event: threadi
     return SandboxSchedProvider(engine_config, config, stop_event)
 
 
-def build_provider(config: KernelConfig, raw_config: dict) -> SandboxSchedProvider:
+def build_provider(config: EngineConfig, raw_config: dict) -> SandboxSchedProvider:
     """Construct a :class:`SandboxSchedProvider` from a raw YAML dict.
 
-    ``config`` is the already-built :class:`KernelConfig` (shared stress params
-    from :meth:`KernelConfig.from_raw`); the sandboxsched backend Config is
+    ``config`` is the already-built :class:`EngineConfig` (shared stress params
+    from :meth:`EngineConfig.from_raw`); the sandboxsched backend Config is
     rebuilt here from the ``sandboxsched:`` block of the same raw dict. Both are
     passed to the provider: the engine drives ``config``, the manager reads
     backend knobs from the sandboxsched Config.

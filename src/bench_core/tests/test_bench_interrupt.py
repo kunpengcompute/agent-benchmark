@@ -36,7 +36,7 @@ from pathlib import Path
 import pytest
 
 from bench_core.bench import _make_sigterm_handler, run_benchmark
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.task_manager.round_robin import RoundRobinTaskManager
 from bench_core.task_manager.fixed import TaskManager
 from bench_core.task_runner.replay import ReplayConfig
@@ -95,7 +95,7 @@ def test_partial_run_summary_flushed_on_dispatch_exception(tmp_path, monkeypatch
 
     _seed_traj_pool(tmp_path)
     reset_pool_cache()
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=2,
         benchmark_mode="fixed",
@@ -151,7 +151,7 @@ def test_partial_trajectory_index_flushed_on_lifecycle_exception(tmp_path, monke
 
     _seed_traj_pool(tmp_path)
     reset_pool_cache()
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=4,
         benchmark_mode="round_robin",
@@ -306,7 +306,7 @@ def test_trajectory_export_failure_does_not_abort_run(tmp_path, monkeypatch, cap
 
     _seed_traj_pool(tmp_path)
     reset_pool_cache()
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=4,
         benchmark_mode="round_robin",
@@ -366,7 +366,7 @@ def test_user_ctrl_c_cleans_up_sandboxes(tmp_path, monkeypatch, caplog):
 
     _seed_traj_pool(tmp_path)
     reset_pool_cache()
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=2,
         benchmark_mode="round_robin",
@@ -418,7 +418,7 @@ def test_driver_sigterm_interrupt_skips_cleanup(tmp_path, monkeypatch):
 
     _seed_traj_pool(tmp_path)
     reset_pool_cache()
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=2,
         benchmark_mode="round_robin",

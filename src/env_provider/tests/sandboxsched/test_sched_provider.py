@@ -14,7 +14,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.workflow_registry import ensure_workflow_registered
 
 ensure_workflow_registered("coding")
@@ -27,7 +27,7 @@ from env_provider.sandboxsched.schemas import SandboxState
 
 # -------------------------------------------------------------------- fixtures
 def _engine_config():
-    cfg = KernelConfig()
+    cfg = EngineConfig()
     cfg.total_count = 2
     cfg.workflow_type = "coding"
     return cfg
@@ -229,7 +229,7 @@ class TestLifecycleRestriction:
     resolution lands on exec_only."""
 
     @staticmethod
-    def _engine_config_with_mode(mode: str, cleanup_only: bool = False) -> KernelConfig:
+    def _engine_config_with_mode(mode: str, cleanup_only: bool = False) -> EngineConfig:
         cfg = _engine_config()
         cfg.workflow_type = "replay"
         if cleanup_only:

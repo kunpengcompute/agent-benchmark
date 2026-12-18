@@ -13,7 +13,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider import CommandResult, SandboxInstance, SandboxStatus
 from env_provider.docker import DockerProvider
 from env_provider.docker.config import Config
@@ -60,17 +60,17 @@ def _provider_with(
     states: dict[int, ContainerState],
     *,
     config: Config | None = None,
-    engine_config: KernelConfig | None = None,
+    engine_config: EngineConfig | None = None,
 ) -> tuple[DockerProvider, Mock]:
     """Build a DockerProvider over a mock manager holding the given states.
 
     The provider constructs its SandboxManager lazily; tests inject a mock by
     setting ``_manager`` so no SDK client is ever built.
     """
-    from bench_core.config import KernelConfig
+    from bench_core.config import EngineConfig
 
     cfg = config if config is not None else Config()
-    kcfg = engine_config if engine_config is not None else KernelConfig()
+    kcfg = engine_config if engine_config is not None else EngineConfig()
     provider = DockerProvider(kcfg, cfg, Event())
     manager = Mock()
     manager.container_states = dict(states)
@@ -360,13 +360,13 @@ class TestLifecycleHooks:
 
 class TestLazyConstruction:
     def test_manager_not_built_until_first_use(self):
-        provider = DockerProvider(KernelConfig(), Config(), Event())
+        provider = DockerProvider(EngineConfig(), Config(), Event())
         assert provider._manager is None
 
     def test_cleanup_all_is_noop_before_construction(self):
         # If the engine fails before create_all, the manager was never built ->
         # cleanup must not raise.
-        provider = DockerProvider(KernelConfig(), Config(), Event())
+        provider = DockerProvider(EngineConfig(), Config(), Event())
         provider.cleanup_all()
         assert provider._manager is None
 
@@ -381,7 +381,7 @@ class TestLazyConstruction:
 
         from env_provider.docker.manager import SandboxManager
 
-        provider = DockerProvider(KernelConfig(), Config(), Event())
+        provider = DockerProvider(EngineConfig(), Config(), Event())
         with patch("env_provider.docker.manager.docker.from_env") as from_env:
             from_env.return_value = Mock()
             mgr = provider.manager
@@ -397,7 +397,7 @@ class TestBuildProvider:
 
     def test_builds_from_raw_dict(self):
         # Unified schema: backend knobs under ``docker:``, shared total_count
-        # under ``sandbox:`` (read into KernelConfig by from_raw).
+        # under ``sandbox:`` (read into EngineConfig by from_raw).
         raw = {
             "docker": {"image": "my-img", "container_prefix": "x"},
             "sandbox": {"total_count": 4},
@@ -410,9 +410,9 @@ class TestBuildProvider:
 
 
 def docker_bench_build_provider(raw_config: dict) -> DockerProvider:
-    """Helper: call build_provider with a KernelConfig built from the same raw."""
+    """Helper: call build_provider with a EngineConfig built from the same raw."""
     from env_provider.docker import build_provider
 
-    # Mirror bench_core.bench.main: the engine builds KernelConfig from the raw
+    # Mirror bench_core.bench.main: the engine builds EngineConfig from the raw
     # dict's shared sections, then build_provider splits off the docker block.
-    return build_provider(KernelConfig.from_raw(raw_config), raw_config)
+    return build_provider(EngineConfig.from_raw(raw_config), raw_config)

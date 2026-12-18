@@ -98,9 +98,9 @@ class FakeManager(BaseSandboxManager):
 
 
 def _engine_config(total_count=4, create_batch_size=None, create_batch_interval_sec=None):
-    from bench_core.config import KernelConfig
+    from bench_core.config import EngineConfig
 
-    return KernelConfig(
+    return EngineConfig(
         total_count=total_count,
         create_batch_size=create_batch_size,
         create_batch_interval_sec=create_batch_interval_sec,

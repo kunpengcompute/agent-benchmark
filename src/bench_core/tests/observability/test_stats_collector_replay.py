@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import time
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.observability.stats_collector import ReportFormatter, StatsCollector
 from bench_core.schemas import BenchSandbox, ReplayMetrics
 from bench_core.task_runner.replay import ReplayConfig
@@ -64,7 +64,7 @@ _FULL_ADMISSION = {
 
 
 def _format(state, *, admission_snapshot=None, wall_sec=None) -> str:
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=2,
         test_duration=1,
@@ -116,7 +116,7 @@ class TestAdmissionBlockRender:
 class TestThroughputSection:
     def _report(self, *, wall_sec):
         state = _state_with_slices()
-        cfg = KernelConfig(
+        cfg = EngineConfig(
             workflow_type="replay",
             total_count=2,
             test_duration=1,
@@ -173,7 +173,7 @@ class TestOnePassTargetReport:
 
     def _report(self, *, total_count, round_count=1):
         state = _state_with_slices()
-        cfg = KernelConfig(
+        cfg = EngineConfig(
             workflow_type="replay",
             total_count=total_count,
             test_duration=1,
@@ -217,7 +217,7 @@ class TestReplaySnapshotTrajDenominator:
     """
 
     def _snapshot_line(self, *, total_count, round_count, completions=2):
-        cfg = KernelConfig(
+        cfg = EngineConfig(
             workflow_type="replay",
             total_count=total_count,
             test_duration=60,
@@ -253,7 +253,7 @@ class TestReplaySnapshotTrajPrint:
     """The printed ``traj=`` line shows a ratio when bounded, a bare count when sustained."""
 
     def _take_and_msgs(self, *, total_count, round_count, caplog):
-        cfg = KernelConfig(
+        cfg = EngineConfig(
             workflow_type="replay",
             total_count=total_count,
             test_duration=60,

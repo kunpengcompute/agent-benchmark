@@ -11,7 +11,7 @@ import os
 import re
 from dataclasses import dataclass, field
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.workflow_registry import WorkflowConfigBase, WorkflowConfigError
 
 logger = logging.getLogger(__name__)
@@ -203,7 +203,7 @@ class ReplayConfig(WorkflowConfigBase):
             replay_site_preflight=r.get("site_preflight", True),
         )
 
-    def validate(self, engine_config: KernelConfig) -> None:
+    def validate(self, engine_config: EngineConfig) -> None:
         """Range checks + the sole cross-section (running_concurrency <= total_count)."""
         if self.replay_scenario == "webarena" and self.replay_target_host is None:
             logger.warning(

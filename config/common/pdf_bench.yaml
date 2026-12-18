@@ -70,7 +70,7 @@ docker:
   # not a port probe); it is provider-transparent, so there is no port_check block.
   # See src/env_provider/_ready.py.
 
-# === shared stress sections (all -> KernelConfig) ===
+# === shared stress sections (all -> EngineConfig) ===
 sandbox:                            # shared sandbox control (creation mode)
   total_count: 10                   # Total sandbox count (creation mode)
   detect_existing: false            # Detect existing sandboxes instead of creating new ones

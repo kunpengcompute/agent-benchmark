@@ -13,7 +13,7 @@
 沙箱后端(e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / 未来的 kata)只负责把命令送进沙箱并返回结果。
 因此切换后端只需 `--provider`,**同一份压测配置在任一后端上跑同一套压力曲线**。
 
-- `src/bench_core/` — 引擎:`run_benchmark` 脊柱、stats/round_robin/task_runner、KernelConfig
+- `src/bench_core/` — 引擎:`run_benchmark` 脊柱、stats/round_robin/task_runner、EngineConfig
 - `src/env_provider/` — 契约(`EnvironmentProvider` ABC + `SandboxInstance`)+ e2b/docker/aenv/aenv-go/sandboxsched/cubesandbox/fake 实现
 - `config/common/` — 后端无关的工作流配置(每个文件带它涉及的后端块:browser/coding/document 是
   `e2b:` + `docker:`;replay 另外还有 `aenv:` / `aenv_go:` / `sandboxsched:` / `cubesandbox:`),`--provider` 决定读哪块
@@ -131,7 +131,7 @@ docker:                       # --provider docker 读这一块
   cpu_limit: 2.0
   memory_limit: "2g"
 
-# === 共享压力段(两个后端都读,→ KernelConfig)===
+# === 共享压力段(两个后端都读,→ EngineConfig)===
 sandbox:      { total_count: 100, ... }
 create_batch: { size: 20, interval_sec: 0.15 }   # 最大并发 in-flight 创建数 / 全局启动间隔(秒)
 task_batch:   { size: 10, interval: 5 }
@@ -140,7 +140,7 @@ test:         { duration: 160, benchmark_mode: "round_robin", ... }
 report:       { output_dir: "results/browser", filename_prefix: "browser_bench" }
 ```
 
-引擎只读共享段(`KernelConfig.from_raw` 是唯一读者);后端块由各自 `Config.from_raw` 读。
+引擎只读共享段(`EngineConfig.from_raw` 是唯一读者);后端块由各自 `Config.from_raw` 读。
 `--provider` 决定走哪个后端块,**同一份压力曲线跑在任一后端**。
 
 ### 2.2 工作流配置清单
@@ -163,7 +163,7 @@ MicroBench 三族(coding / document / browser)的链路与配置差异见
 
 ### 2.3 coding 配置为何这么薄
 
-三个 coding 配置都**省略了 `source_files`**——引擎 `KernelConfig.__post_init__` 会按
+三个 coding 配置都**省略了 `source_files`**——引擎 `EngineConfig.__post_init__` 会按
 `language` 自动填入 canonical 替换对(各 6 对,取自真实 swe_bench_multilingual 实例):
 ts→vuejs/core、go→gohugoio/hugo、python→django/django。内容集中在
 `src/bench_core/coding_payload.py`,配置只声明 `language` + `verify_cmd` + `verify_repeat`。
@@ -299,10 +299,10 @@ browser / coding-go / coding-python 同理,换 `--config` 即可(各自 `sandbox
 
 ```python
 from bench_core.bench import run_benchmark, load_config
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider.fake import FakeProvider
 
-# 1) 从 YAML 加载(KernelConfig 读共享段,raw 透传给后端)
+# 1) 从 YAML 加载(EngineConfig 读共享段,raw 透传给后端)
 config, raw = load_config("config/common/browser.yaml")
 
 # 2) 构造 provider(各 provider 的 build_provider 也接受 (config, raw))

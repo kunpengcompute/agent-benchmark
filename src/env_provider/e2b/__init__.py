@@ -18,7 +18,7 @@ import threading
 from collections.abc import Mapping
 from typing import Any
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider import (
     CommandResult,
     CreationMetrics,
@@ -56,7 +56,7 @@ _STATUS_MAP: dict[str, SandboxStatus] = {
 class E2BProvider(EnvironmentProvider):
     """EnvironmentProvider backed by an E2B :class:`SandboxManager`.
 
-    The adapter holds the engine's :class:`KernelConfig` (shared stress params)
+    The adapter holds the engine's :class:`EngineConfig` (shared stress params)
     plus the e2b :class:`Config` (for env-var setup, the IDs-file path, and
     NUMA) plus the stop event. The :class:`SandboxManager` is constructed
     lazily on first use -- so the engine can run host-side preflight (e.g.
@@ -67,7 +67,7 @@ class E2BProvider(EnvironmentProvider):
     name = "e2b"
     vmm_type = "firecracker"  # E2B sandboxes are Firecracker microVMs
 
-    def __init__(self, engine_config: KernelConfig, config: Config, stop_event: threading.Event) -> None:
+    def __init__(self, engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> None:
         self._engine_config = engine_config
         self._config = config
         self._stop_event = stop_event
@@ -247,8 +247,8 @@ class E2BProvider(EnvironmentProvider):
         )
 
 
-def from_config(engine_config: KernelConfig, config: Config, stop_event: threading.Event) -> E2BProvider:
-    """Build an :class:`E2BProvider` from a KernelConfig + e2b Config.
+def from_config(engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> E2BProvider:
+    """Build an :class:`E2BProvider` from a EngineConfig + e2b Config.
 
     The SandboxManager is constructed lazily on first use, so this is cheap and
     does not talk to the e2b SDK yet.
@@ -256,11 +256,11 @@ def from_config(engine_config: KernelConfig, config: Config, stop_event: threadi
     return E2BProvider(engine_config, config, stop_event)
 
 
-def build_provider(config: KernelConfig, raw_config: dict) -> E2BProvider:
+def build_provider(config: EngineConfig, raw_config: dict) -> E2BProvider:
     """Construct an :class:`E2BProvider` from a raw YAML dict (engine smoke path).
 
-    ``config`` is the already-built :class:`KernelConfig` (shared stress params
-    from :meth:`KernelConfig.from_raw`); the e2b backend Config is rebuilt here
+    ``config`` is the already-built :class:`EngineConfig` (shared stress params
+    from :meth:`EngineConfig.from_raw`); the e2b backend Config is rebuilt here
     from the ``e2b:`` block of the same raw dict. Both are passed to the
     provider: the engine drives ``config``, the manager reads backend knobs
     from the e2b Config.

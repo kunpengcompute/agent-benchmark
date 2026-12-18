@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from bench_core.config import KernelConfig
+    from bench_core.config import EngineConfig
     from bench_core.task_runner.replay import ReplayConfig
 
 # Action-type taxonomy (drives metrics bucketing). Terminal actions are
@@ -182,7 +182,7 @@ def find_trajectories(directory: Path, glob: str = "*.replay.json") -> list[Path
     return sorted(matches)
 
 
-def load_pool(config: KernelConfig) -> tuple[Trajectory, ...]:
+def load_pool(config: EngineConfig) -> tuple[Trajectory, ...]:
     """Load + cache the shared trajectory pool from ``config``.
 
     With no ``replay_template_manifest``, every trajectory keeps
@@ -212,7 +212,7 @@ def load_pool(config: KernelConfig) -> tuple[Trajectory, ...]:
         return _build_pool(rcfg, cache_key)
 
 
-def _replay_view(config: KernelConfig) -> ReplayConfig:
+def _replay_view(config: EngineConfig) -> ReplayConfig:
     from bench_core.task_runner.replay import ReplayConfig
 
     rcfg = config.workflow_config

@@ -3,7 +3,7 @@
 #
 # Read by the src engine (bench_core). Either backend block below loads into its
 # provider Config; the shared stress sections (sandbox / create_batch /
-# task_batch / browser / test / report / workflow_type) load into KernelConfig.
+# task_batch / browser / test / report / workflow_type) load into EngineConfig.
 # Pick the backend with --provider; the SAME stress profile runs on either:
 #
 #   bench-core --provider e2b    --config config/common/browser.yaml --create-only
@@ -65,7 +65,7 @@ docker:
   # concern owned by the engine's ReadyChecker -- provider-transparent, so no
   # port_check block here. See src/env_provider/_ready.py.
 
-# === shared stress sections (all -> KernelConfig) ===
+# === shared stress sections (all -> EngineConfig) ===
 sandbox:                            # shared sandbox control (creation mode)
   total_count: 100                  # Total sandbox count (creation mode)
   detect_existing: false            # Detect existing sandboxes instead of creating new ones

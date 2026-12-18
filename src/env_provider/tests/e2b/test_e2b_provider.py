@@ -16,7 +16,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider import CommandResult, SandboxInstance, SandboxStatus
 from env_provider.e2b import E2BProvider
 from env_provider.e2b.config import Config
@@ -54,7 +54,7 @@ def _provider_with(
     states: dict[int, SandboxState],
     *,
     config: Config | None = None,
-    engine_config: KernelConfig | None = None,
+    engine_config: EngineConfig | None = None,
 ) -> tuple[E2BProvider, Mock]:
     """Build an E2BProvider over a mock manager holding the given states.
 
@@ -62,7 +62,7 @@ def _provider_with(
     setting ``_manager`` so no SDK client is ever built.
     """
     cfg = config if config is not None else Config()
-    kcfg = engine_config if engine_config is not None else KernelConfig()
+    kcfg = engine_config if engine_config is not None else EngineConfig()
     provider = E2BProvider(kcfg, cfg, Event())
     manager = Mock()
     manager.sandbox_states = dict(states)
@@ -359,20 +359,20 @@ class TestSaveIds:
 
 class TestLazyConstruction:
     def test_manager_not_built_until_first_use(self):
-        provider = E2BProvider(KernelConfig(), Config(), Event())
+        provider = E2BProvider(EngineConfig(), Config(), Event())
         assert provider._manager is None
 
     def test_cleanup_all_is_noop_before_construction(self):
         # If the engine fails before create_all (e.g. document preflight
         # raises), the manager was never built -> cleanup must not raise.
-        provider = E2BProvider(KernelConfig(), Config(), Event())
+        provider = E2BProvider(EngineConfig(), Config(), Event())
         provider.cleanup_all()
         assert provider._manager is None
 
     def test_first_access_builds_manager(self):
         from env_provider.e2b.manager import SandboxManager
 
-        provider = E2BProvider(KernelConfig(), Config(), Event())
+        provider = E2BProvider(EngineConfig(), Config(), Event())
         mgr = provider.manager
         assert isinstance(mgr, SandboxManager)
         assert provider._manager is mgr  # cached
@@ -386,7 +386,7 @@ class TestBuildProvider:
 
     def test_builds_from_raw_dict(self):
         # Unified schema: backend knobs under ``e2b:``, shared total_count under
-        # ``sandbox:`` (read into KernelConfig by from_raw).
+        # ``sandbox:`` (read into EngineConfig by from_raw).
         raw = {
             "e2b": {"template": "my-template", "env": {"E2B_DOMAIN": "dom"}},
             "sandbox": {"total_count": 7},
@@ -416,7 +416,7 @@ class TestTemplatePassthrough:
         fake = _FakeSandboxCls()
         monkeypatch.setattr(_mgr_mod, "Sandbox", fake)
 
-        kcfg = KernelConfig(total_count=3, workflow_type="browser")
+        kcfg = EngineConfig(total_count=3, workflow_type="browser")
         e2b_cfg = Config()
         provider = E2BProvider(kcfg, e2b_cfg, Event())
 
@@ -446,7 +446,7 @@ class TestTemplatePassthrough:
         fake = _FakeSandboxCls()
         monkeypatch.setattr(_mgr_mod, "Sandbox", fake)
 
-        kcfg = KernelConfig(total_count=3, workflow_type="browser")
+        kcfg = EngineConfig(total_count=3, workflow_type="browser")
         e2b_cfg = Config()
         provider = E2BProvider(kcfg, e2b_cfg, Event())
 
@@ -469,12 +469,12 @@ class TestTemplatePassthrough:
 
 
 def e2b_build_provider(raw_config: dict) -> E2BProvider:
-    """Helper: call build_provider with a KernelConfig built from the same raw."""
+    """Helper: call build_provider with a EngineConfig built from the same raw."""
     from env_provider.e2b import build_provider
 
-    # Mirror bench_core.bench.main: the engine builds KernelConfig from the raw
+    # Mirror bench_core.bench.main: the engine builds EngineConfig from the raw
     # dict's shared sections, then build_provider splits off the e2b block.
-    return build_provider(KernelConfig.from_raw(raw_config), raw_config)
+    return build_provider(EngineConfig.from_raw(raw_config), raw_config)
 
 
 def test_manager_property_single_instance_under_concurrent_first_access(monkeypatch):
@@ -492,7 +492,7 @@ def test_manager_property_single_instance_under_concurrent_first_access(monkeypa
             time.sleep(0.05)  # widen the window the unlocked check-then-build raced in
 
     monkeypatch.setattr("env_provider.e2b.SandboxManager", _SlowManager)
-    provider = E2BProvider(KernelConfig(), Config(), Event())
+    provider = E2BProvider(EngineConfig(), Config(), Event())
 
     barrier = threading.Barrier(8)
     managers: list[object] = []

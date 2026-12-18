@@ -12,7 +12,7 @@ import threading
 import pytest
 
 import bench_core.task_runner.replay  # noqa: F401 -- registers the replay workflow
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider import SandboxInstance
 from env_provider.cubesandbox import CubesandboxProvider, build_provider
 from env_provider.cubesandbox.config import Config
@@ -69,7 +69,7 @@ class _ConnectError(Exception):  # connectrpc's transport-error type
 
 
 def _make_provider(handle):
-    cfg = KernelConfig(workflow_type="replay", total_count=1)
+    cfg = EngineConfig(workflow_type="replay", total_count=1)
     provider = CubesandboxProvider(cfg, Config(), threading.Event())
 
     class _FakeManager:
@@ -121,7 +121,7 @@ def test_cube_is_snapshot_size_capable():
 # --------------------------------------------------------------------- build_provider
 def test_build_provider_reads_cubesandbox_block():
     """build_provider must read the `cubesandbox:` block, not `e2b:`."""
-    engine_cfg = KernelConfig(workflow_type="replay", total_count=1)
+    engine_cfg = EngineConfig(workflow_type="replay", total_count=1)
     raw = {
         "e2b": {
             "template": "e2b-tpl",
@@ -393,7 +393,7 @@ class _CreateFakeSandbox:
 def _make_real_provider(monkeypatch, fake, *, template="cube-tpl"):
     """Provider with a REAL manager (create_one/kill_one need the base seams)."""
     monkeypatch.setattr("env_provider.cubesandbox.manager.Sandbox", fake)
-    cfg = KernelConfig(workflow_type="replay", total_count=1)
+    cfg = EngineConfig(workflow_type="replay", total_count=1)
     return CubesandboxProvider(cfg, Config(template=template), threading.Event())
 
 
