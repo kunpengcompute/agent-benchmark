@@ -89,6 +89,8 @@ For the sweep, copy `config/oversub/exec-ephemeral-1to3.yaml` and edit `ratios` 
 
 ## 6. Verification and gotchas
 
+If `spoonlabs__gumtree-spoon-ast-diff-182` reports a missing `StaticLoggerBinder.getSingleton()` method, inspect the classpath assembled by `find` from the Maven cache. If it mixes SLF4J 1.5 and 1.7, move `slf4j-nop-1.5.3.jar` and `slf4j-jdk14-1.5.6.jar` outside the scanned directory in that disposable sandbox only. Keep the matching `slf4j-simple-1.7.5.jar` binding. A global JVM boot classpath override can break Maven itself. Check both Java output and the pipeline exit code against the trajectory because a stack trace can also match `grep testExtends`.
+
 - Expected: every trajectory reaches `success` once the window covers its recorded duration.
 - Templates must be the 55 `swb-*` names from `image-map.json`; the manifest is authoritative and trajectories outside it are skipped.
 - An explicit `replay.trajectory_dir` bypasses the scenario. After the per-scenario layout move, a hard-coded `artifacts/traces/swe-bench/...` path is empty and warns — drop it and use `--scenario swe-bench`.

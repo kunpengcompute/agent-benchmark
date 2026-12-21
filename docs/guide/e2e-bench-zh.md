@@ -127,6 +127,8 @@ template-builder --scenario osworld --provider cubesandbox --phase build,smoke -
 
 Cube 镜像需提供 `/bin/sh`。若缺少 Bash、curl、CA 证书包或创建 user 所需的 useradd，构建器使用 Debian/Ubuntu APT 安装 `bash curl ca-certificates passwd`，然后创建缺失的 user。离线时应预装这些依赖或提供可达的签名内网源。镜像直接启动 `/usr/bin/envd`，要求它默认在 49983 端口响应 `/health`。使用 `smoke` 检查启动、用户和 envd。需要 sudo、tini 或自定义启动脚本的工作负载须另行准备兼容镜像。
 
+部署 CubeSandbox 时，从官方 `master` 取得最新提交并记录其 SHA，使用同一提交构建服务和回放用的 Python SDK。构建模板时将 `--cube-url` 指向 CubeMaster，回放时将 `CUBE_API_URL` 指向 CubeAPI。先从构建机确认 CubeMaster 可达，再确认目标节点能按摘要拉取镜像。回放前核对模板 ID、任务 ID 和目标规格的副本状态。
+
 可重复传入 `--cube-node`，使用 CubeMaster 的节点 ID 或主机 IP。请求使用 `distribution_scope` 限定分发范围，未指定时由服务端选择节点。旧任务若以 `nodes` 保存了节点限制，不会自动复用。核实服务端副本后，使用独立构建目录和映射，或确认需要新任务后使用 `--force`。
 
 E2B 用 `--jobs` 限制镜像配置读取并发数，按架构和镜像引用去重。启用 `--registry-http` 后仍优先访问 HTTPS。仅对显式指定的仓库，在首次匿名清单请求遇到明文协议不匹配时才尝试 HTTP。明文请求不协商 Bearer 令牌，证书校验失败不会触发降级。两种模式的缓存文件分开保存。私有源需要认证时，可先用 Docker 拉取再使用 `--local-config`。旧缓存若曾过滤 Git 作者信息，请执行 `--refresh-config`。

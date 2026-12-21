@@ -89,6 +89,8 @@ oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.
 
 ## 6. 验证与注意事项
 
+若 `spoonlabs__gumtree-spoon-ast-diff-182` 出现 `StaticLoggerBinder.getSingleton()` 方法缺失，检查轨迹通过 `find` 拼接的 Maven 缓存类路径。若同时包含 SLF4J 1.5 和 1.7，在该任务的临时沙箱内将 `slf4j-nop-1.5.3.jar` 和 `slf4j-jdk14-1.5.6.jar` 移出扫描目录，保留与 API 匹配的 `slf4j-simple-1.7.5.jar`。避免全局设置 JVM 启动类路径，以免影响 Maven 自身。对照原轨迹复查 Java 输出和管道退出码，错误栈也可能匹配 `grep testExtends`。
+
 - 预期：窗口覆盖轨迹录制时长后，每条轨迹都应 `success`。
 - 模板必须是 `image-map.json` 里的 55 个 `swb-*` 名字；manifest 是运行集唯一来源，不在其中的轨迹会被跳过。
 - 显式写 `replay.trajectory_dir` 会绕过场景。目录改为按场景分组后，写死的 `artifacts/traces/swe-bench/...` 是空池并会告警——删掉它，改用 `--scenario swe-bench`。
