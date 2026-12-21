@@ -425,7 +425,8 @@ bench-core --provider aenv --config config/common/replay.yaml -n 768
 - **轨迹池与场景。** 仓库自带三套 E2E 场景(SWE-bench / WebArena / OSWorld),目录约定、
   选择优先级(`--scenario` > `replay.scenario` > 默认 `swe-bench`)、`dataset.yaml` 与
   `image-map.json` 的语义见 [E2E Bench 指南](e2e-bench-zh.md)。显式写 `replay.trajectory_dir`
-  只覆盖池指针(池子为空 = 回放 0 步)，场景的录制条件(workdir / bootstrap)仍会生效;oversub driver 从
+  只覆盖池指针(池子为空 = 回放 0 步)，场景的录制条件(workdir / bootstrap)仍会生效(`replay.workdir: "/"`
+  可同时跳过数据集的 workdir 组合默认值);oversub driver 从
   sweep 配置的 `base_config` / `scenario` 继承同一份解析。
 - bench-core 的 loader 期望每个轨迹 JSON 为
   `{instance_id, environment, trajectory:[{action, delay_time}, ...]}`,在首个

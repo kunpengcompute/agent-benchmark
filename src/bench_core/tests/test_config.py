@@ -345,10 +345,20 @@ def test_replay_legacy_testbed_real_dir_maps_with_warning(caplog):
 
     with caplog.at_level(logging.WARNING, logger="bench_core.task_runner.replay_config"):
         cfg = KernelConfig.from_raw(
-            {"workflow_type": "replay", "replay": {"workdir": "/testbed", "testbed_real_dir": True}}
+            {
+                "workflow_type": "replay",
+                "replay": {"workdir": "/testbed", "workdir_bootstrap_steps": 1, "testbed_real_dir": True},
+            }
         )
     assert cfg.workflow_config.replay_workdir_real_dir is True
     assert "testbed_real_dir" in caplog.text and "workdir_real_dir" in caplog.text
+
+
+def test_replay_workdir_real_dir_requires_bootstrap_step():
+    """The rewrite targets the bootstrap step; with bootstrap_steps=0 step 0
+    runs with cwd=/testbed, which cd-fails before the rewrite can create it."""
+    with pytest.raises(ValueError, match="workdir_bootstrap_steps"):
+        KernelConfig.from_raw({"workflow_type": "replay", "replay": {"workdir": "/testbed", "workdir_real_dir": True}})
 
 
 def test_replay_workdir_real_dir_wins_over_legacy_key():

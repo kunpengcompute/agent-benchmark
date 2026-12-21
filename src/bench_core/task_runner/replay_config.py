@@ -202,7 +202,13 @@ class ReplayConfig(WorkflowConfigBase):
             )
         if self.replay_workdir_real_dir and self.replay_workdir in {"", "/"}:
             raise WorkflowConfigError(
-                "replay.workdir_real_dir requires replay.workdir to name the bootstrapped directory"
+                "replay.workdir_real_dir requires replay.workdir to name the bootstrapped directory; "
+                "a scenario's dataset.yaml may supply these keys -- set replay.workdir explicitly to override"
+            )
+        if self.replay_workdir_real_dir and self.replay_workdir_bootstrap_steps < 1:
+            raise WorkflowConfigError(
+                "replay.workdir_real_dir requires replay.workdir_bootstrap_steps >= 1: the rewritten "
+                "bootstrap step must run without cwd (a scenario's dataset.yaml may supply these keys)"
             )
         if self.replay_running_concurrency is not None:
             if self.replay_running_concurrency < 1:

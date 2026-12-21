@@ -493,7 +493,7 @@ bench-core --provider aenv --config config/common/replay.yaml -n 768
   default `swe-bench`) and the `dataset.yaml` / `image-map.json` semantics, see
   [E2E Bench](e2e-bench.md). An explicit `replay.trajectory_dir` overrides the pool pointers
   (an empty pool replays zero steps); the scenario's recording conditions (workdir / bootstrap)
-  still apply. The oversub driver inherits the same resolution from the
+  still apply (`replay.workdir: "/"` opts out of the dataset's workdir block). The oversub driver inherits the same resolution from the
   sweep's `base_config` / `scenario`.
 - The loader (`src/bench_core/payload/replay_payload.py`) expects each trajectory JSON to be
   `{instance_id, environment, trajectory: [{action, delay_time}, …]}` (`environment`

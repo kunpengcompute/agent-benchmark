@@ -399,6 +399,7 @@ def test_load_config_explicit_trajectory_dir_warns_when_scenario_given(tmp_path,
     with caplog.at_level(logging.WARNING):
         load_config(yml, scenario="swe-bench")
     assert "trajectory_dir" in caplog.text and "recording conditions" in caplog.text
+    assert "workdir='/testbed'" in caplog.text
 
 
 def test_load_config_explicit_pool_applies_scenario_recording_conditions(tmp_path):
@@ -439,6 +440,50 @@ def test_load_config_explicit_pool_keeps_explicit_recording_keys(tmp_path):
     rc = load_config(yml, scenario="swe-bench")[0].workflow_config
     assert rc.replay_workdir == "/workspace"
     assert rc.replay_workdir_bootstrap_steps == 0
+    assert rc.replay_workdir_real_dir is False  # dataset real_dir dropped: bootstrap explicitly 0
+
+
+def test_load_config_root_workdir_opts_out_of_scenario_recording_block(tmp_path):
+    """A single root workdir key drops the dataset's coupled bootstrap/materialization
+    defaults instead of tripping a validation error on a key the user never wrote."""
+    from bench_core.bench import load_config
+
+    pool = tmp_path / "custom-pool"
+    pool.mkdir()
+    yml = tmp_path / "replay.yaml"
+    yml.write_text(
+        f'workflow_type: replay\nreplay:\n  trajectory_dir: {pool.as_posix()}\n  workdir: "/"\n  mode: exec_only\n',
+        encoding="utf-8",
+    )
+    rc = load_config(yml, scenario="swe-bench")[0].workflow_config
+    assert rc.replay_workdir == "/"
+    assert rc.replay_workdir_bootstrap_steps == 0
+    assert rc.replay_workdir_real_dir is False
+
+
+@pytest.mark.parametrize("legacy_value", [False, True])
+def test_load_config_legacy_testbed_real_dir_survives_scenario_defaults(tmp_path, caplog, legacy_value):
+    """The dataset must not shadow the legacy key with its new-key default:
+    from_raw still maps testbed_real_dir and warns."""
+    from bench_core.bench import load_config
+
+    pool = tmp_path / "custom-pool"
+    pool.mkdir()
+    yml = tmp_path / "replay.yaml"
+    yml.write_text(
+        "workflow_type: replay\nreplay:\n"
+        f"  scenario: swe-bench\n"
+        f"  trajectory_dir: {pool.as_posix()}\n"
+        f"  testbed_real_dir: {str(legacy_value).lower()}\n"
+        "  mode: exec_only\n",
+        encoding="utf-8",
+    )
+    with caplog.at_level(logging.WARNING):
+        rc = load_config(yml)[0].workflow_config
+    assert rc.replay_workdir == "/testbed"
+    assert rc.replay_workdir_bootstrap_steps == 1
+    assert rc.replay_workdir_real_dir is legacy_value
+    assert "testbed_real_dir" in caplog.text
 
 
 def test_load_config_scenario_missing_dataset_raises(tmp_path):
@@ -557,8 +602,8 @@ def test_load_config_cli_scenario_wins_over_yaml_key(tmp_path):
 
 def test_load_config_diy_custom_pool_and_map_untouched(tmp_path):
     """The legacy DIY escape hatch stays: explicit trajectory_dir + template_manifest
-    bypass the scenario machinery entirely (no scenario key, no resolution, no
-    scenario warning; the missing-dir warning is separate)."""
+    keep the pool pointers; workdir "/" opts out of the default scenario's
+    recording block."""
     from bench_core.bench import load_config
 
     yml = tmp_path / "replay.yaml"
@@ -567,6 +612,7 @@ def test_load_config_diy_custom_pool_and_map_untouched(tmp_path):
         "replay:\n"
         "  trajectory_dir: /mnt/my-traces\n"
         "  template_manifest: /mnt/my-traces/image-map.json\n"
+        '  workdir: "/"\n'
         "  mode: exec_only\n",
         encoding="utf-8",
     )
@@ -574,6 +620,8 @@ def test_load_config_diy_custom_pool_and_map_untouched(tmp_path):
     assert config.workflow_config.replay_trajectory_dir == "/mnt/my-traces"
     assert config.workflow_config.replay_template_manifest == "/mnt/my-traces/image-map.json"
     assert config.workflow_config.replay_trajectory_glob == "*.replay.json"
+    assert config.workflow_config.replay_workdir == "/"
+    assert config.workflow_config.replay_workdir_real_dir is False
 
 
 class TestRunBenchmarkReplayRoundRobin:

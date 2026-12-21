@@ -152,11 +152,13 @@ replay:
   # scenario's recording conditions still apply).
   scenario: swe-bench
   # --- DIY alternative (legacy behavior, overrides the pool pointers; the
-  # scenario's recording conditions still apply):
+  # scenario's recording conditions still apply -- set workdir: "/" below to
+  # opt out of the scenario's workdir bootstrap/materialization block):
   # point the pool + template map at your own data instead of a scenario dir:
   #   trajectory_dir: /srv/my-traces
   #   template_manifest: /srv/my-traces/image-map.json
   #   trajectory_glob: "*.json"            # omit -> *.replay.json
+  #   workdir: "/"                         # custom traces: skip swe-bench /testbed defaults
   # workdir defaults to "/" (exec cwd, no shell wrap); a scenario dataset may
                                           # set it (swe-bench: /testbed).
   env: {}                                   # optional {PAGER: cat, ...} via exec env param

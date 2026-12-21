@@ -61,15 +61,6 @@ def load_config(
         )
     if raw.get("workflow_type") == "replay":
         resolved, explicit = _resolve_scenario(raw, scenario)
-        replay_block = raw.get("replay")
-        if isinstance(replay_block, dict) and "trajectory_dir" in replay_block:
-            yaml_scenario = replay_block.get("scenario")
-            if scenario is not None or (isinstance(yaml_scenario, str) and yaml_scenario):
-                logger.warning(
-                    f"replay scenario {resolved!r}: the config sets replay.trajectory_dir "
-                    "explicitly, so the pool comes from the config; the scenario's dataset "
-                    "recording conditions (workdir / bootstrap) still apply when readable."
-                )
         _apply_scenario_override(raw, resolved, explicit=explicit)
     return KernelConfig.from_raw(raw), raw
 
@@ -213,7 +204,9 @@ def _apply_scenario_override(raw: dict[str, Any], scenario: str, *, explicit: bo
     beneath the config).
     An explicit ``replay.trajectory_dir`` overrides only the pool pointers
     (custom-pool escape hatch); the scenario's recording-condition defaults
-    still apply beneath the config when its dataset metadata is readable.
+    still apply beneath the config when its dataset metadata is readable,
+    except that a config naming a root ``workdir`` (or ``workdir_bootstrap_steps:
+    0``) opts out of the coupled bootstrap/materialization defaults.
     Otherwise every replay pointer key derives from the scenario, as absolute
     paths so a config authored here stays valid from any working directory. The
     resolved scenario is written back to ``replay.scenario`` so the trial YAML,
@@ -255,9 +248,37 @@ def _apply_scenario_override(raw: dict[str, Any], scenario: str, *, explicit: bo
     if scenario_dir.is_dir():
         # Recording conditions (workdir / bootstrap / materialization) describe
         # how the traces were recorded, so they follow the scenario even when
-        # the pool pointer is explicit. The config still wins key-by-key.
-        for key, value in _dataset_replay_defaults(scenario_dir).items():
-            replay.setdefault(key, value)
+        # the pool pointer is explicit. The config still wins key-by-key, but
+        # the coupled workdir block is opted out as a unit when the config
+        # names a root workdir or disables the bootstrap step (one key drops
+        # the scenario's /testbed assumptions for a custom pool).
+        defaults = _dataset_replay_defaults(scenario_dir)
+        if "testbed_real_dir" in replay and "workdir_real_dir" not in replay:
+            # The legacy alias owns the knob; ReplayConfig.from_raw maps it and
+            # warns, so the dataset must not shadow it with its new-key default.
+            defaults.pop("workdir_real_dir", None)
+        if replay.get("workdir") in {"", "/"}:
+            defaults.pop("workdir_bootstrap_steps", None)
+            defaults.pop("workdir_real_dir", None)
+        elif replay.get("workdir_bootstrap_steps") == 0:
+            defaults.pop("workdir_real_dir", None)
+        applied = {}
+        for key, value in defaults.items():
+            if key not in replay:
+                replay[key] = value
+                applied[key] = value
+        if explicit_pool:
+            conditions = (
+                ", ".join(f"{key}={value!r}" for key, value in applied.items())
+                if applied
+                else "none (config overrides the dataset defaults, or the dataset declares none)"
+            )
+            logger.warning(
+                f"replay scenario {scenario!r}: the config sets replay.trajectory_dir explicitly, "
+                f"so the pool comes from the config; the scenario's recording conditions applied: "
+                f"{conditions}. Set replay.workdir (e.g. '/' for traces without a bootstrapped "
+                "workdir) to override."
+            )
     elif explicit_pool:
         logger.warning(
             f"replay scenario {scenario!r} has no dataset metadata under {scenario_dir.as_posix()}; "
