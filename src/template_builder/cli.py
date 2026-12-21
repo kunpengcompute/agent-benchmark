@@ -100,7 +100,7 @@ def build_parser(registry: Mapping[str, ProviderSpec] | None = None):
         "--registry-http",
         action=argparse.BooleanOptionalAction,
         default=argparse.SUPPRESS,
-        help="Allow an insecure registry for manifest checks",
+        help="Allow insecure manifest checks and anonymous E2B source config reads from trusted HTTP registries",
     )
     common.add_argument("--build-proxy", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
     common.add_argument("--cpu", help="CPU cores", type=_positive_int, default=argparse.SUPPRESS)

@@ -19,6 +19,8 @@ def main(script: Path, argv: list[str]) -> int:
             for arg in argv
         ]
     args = ["--scenario", scenario, *argv]
+    if not os.getenv("AGENT_BENCH_ARTIFACTS_ROOT") and not any(arg.split("=")[0] == "--artifacts-root" for arg in argv):
+        args.extend(["--artifacts-root", str(script.parents[2])])
     print(
         f"[deprecated] {script.name} will be removed after one release. Use {shlex.join(['template-builder', *args])}",
         file=sys.stderr,
@@ -27,6 +29,4 @@ def main(script: Path, argv: list[str]) -> int:
         print("WebArena now requires a registry reachable by AENV (default 127.0.0.1:5000/webarena).", file=sys.stderr)
     if translate_name:
         print("--name now filters manifest entries and cannot rename templates.", file=sys.stderr)
-    if not os.getenv("AGENT_BENCH_ARTIFACTS_ROOT") and not any(arg.split("=")[0] == "--artifacts-root" for arg in argv):
-        args.extend(["--artifacts-root", str(script.parents[2])])
     return cli.main(args)

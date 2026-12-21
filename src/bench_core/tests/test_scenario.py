@@ -87,3 +87,15 @@ def test_unrelated_scenario_does_not_hide_bundled_pool(tmp_path, monkeypatch):
     assert scenario.scenario_dir("swe-bench", unrelated) == unrelated / "swe-bench"
     monkeypatch.setenv(scenario.ARTIFACTS_ROOT_ENV, str(unrelated))
     assert scenario.scenario_dir("swe-bench") == unrelated / "swe-bench"
+
+
+def test_explicit_pool_bypasses_dataset_defaults(tmp_path, monkeypatch):
+    from bench_core.bench_cli import _apply_scenario_override
+
+    monkeypatch.setenv(scenario.ARTIFACTS_ROOT_ENV, str(tmp_path))
+    traces = tmp_path / "demo" / "traces"
+    traces.mkdir(parents=True)
+    (traces / "dataset.yaml").write_text("replay:\n  workdir: /from-dataset\n")
+    raw = {"replay": {"trajectory_dir": str(traces)}}
+    _apply_scenario_override(raw, "demo", explicit=True)
+    assert "workdir" not in raw["replay"]

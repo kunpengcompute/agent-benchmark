@@ -9,12 +9,14 @@ import os
 import re
 import shlex
 import shutil
+import ssl
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 import sys
 import time
 import urllib.request
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 
 from template_builder import runner
@@ -139,9 +141,23 @@ def list_e2b_templates():
     if errors := config_problems():
         raise ValueError(", ".join(errors))
     records = api_json(_endpoint() + "/templates", os.environ["E2B_API_KEY"])
+    if isinstance(records, dict):
+        records = records.get("templates")
     if not isinstance(records, list):
         raise ValueError("expected E2B template list")
-    return {name.split(":")[0]: item for item in records for name in (item.get("aliases") or item.get("names") or [])}
+    templates = {}
+    for item in records:
+        if not isinstance(item, dict):
+            raise ValueError("invalid E2B template record")
+        for field in ("aliases", "names"):
+            names = item.get(field)
+            if names is not None and (
+                not isinstance(names, list) or not all(isinstance(n, str) and n.strip() for n in names)
+            ):
+                raise ValueError(f"invalid E2B template {field}")
+        for name in item.get("aliases") or item.get("names") or []:
+            templates[name.split(":")[0]] = item
+    return templates
 
 
 def check_config(cases, ctx):
@@ -165,7 +181,7 @@ def _split_ref(ref):
     return ("registry-1.docker.io" if host == "docker.io" else host), path, tag
 
 
-def fetch_image_config(remote, arch):
+def fetch_image_config(remote, arch, registry_http=False):
     host, repo, tag = _split_ref(remote)
     headers = {
         "Accept": ", ".join(
@@ -178,15 +194,18 @@ def fetch_image_config(remote, arch):
         )
     }
 
+    scheme = "https"
+
     def get(path):
-        req = urllib.request.Request(f"https://{host}/v2/{repo}/{path}", headers={"Accept": headers["Accept"]})
+        nonlocal scheme
+        req = urllib.request.Request(f"{scheme}://{host}/v2/{repo}/{path}", headers={"Accept": headers["Accept"]})
         if "Authorization" in headers:
             req.add_unredirected_header("Authorization", headers["Authorization"])
         try:
             with urllib.request.urlopen(req, timeout=30) as response:
                 return json.load(response)
         except HTTPError as exc:
-            if exc.code != 401 or "Authorization" in headers:
+            if exc.code != 401 or "Authorization" in headers or scheme != "https":
                 raise
             challenge = exc.headers.get("WWW-Authenticate", "")
             params = dict(re.findall(r'(\w+)="([^"]*)"', challenge))
@@ -196,6 +215,21 @@ def fetch_image_config(remote, arch):
             url = realm + "?" + urlencode({"service": params.get("service", host), "scope": f"repository:{repo}:pull"})
             token = api_json(url, None)
             headers["Authorization"] = "Bearer " + (token.get("token") or token["access_token"])
+            return get(path)
+        except URLError as exc:
+            # Only retry the initial anonymous request to an explicitly named registry.
+            if (
+                scheme != "https"
+                or path != "manifests/" + tag
+                or "Authorization" in headers
+                or host != remote.partition("/")[0]
+                or not isinstance(exc.reason, ssl.SSLError)
+                or getattr(exc.reason, "reason", None) != "WRONG_VERSION_NUMBER"
+            ):
+                raise
+            if not registry_http:
+                raise ValueError(f"{host} appears to use HTTP; pass --registry-http only if trusted") from exc
+            scheme = "http"
             return get(path)
 
     manifest = get("manifests/" + tag)
@@ -249,7 +283,11 @@ def safe_image_env(entries):
         if (
             not sep
             or key.lower() in PROXIES
-            or re.search("TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|CREDENTIAL|ACCESS_KEY|AUTH", key, re.I)
+            or re.search("TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|CREDENTIAL|ACCESS_?KEY", key, re.I)
+            or (
+                "AUTH" in key.upper()
+                and key.upper() not in {"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE", "AUTH_MODE"}
+            )
         ):
             continue
         if re.search(r"://[^/\s]*@", value):
@@ -257,7 +295,7 @@ def safe_image_env(entries):
         yield item
 
 
-def _load_image_configs(cases, arch, cache, refresh, local=False):
+def _load_image_configs(cases, arch, cache, refresh, local=False, *, jobs=1, registry_http=False):
     configs = json.loads(cache.read_text("utf8")) if not local and cache.exists() else {}
     if not isinstance(configs, dict):
         raise ValueError("invalid E2B image config cache")
@@ -269,31 +307,40 @@ def _load_image_configs(cases, arch, cache, refresh, local=False):
         if clean != cfg["env"]:
             cfg["env"] = clean
             dirty = True
-    for case in cases:
-        key = f"{arch}|{case.remote}"
-        if not refresh and key in configs:
-            continue
-        configs.pop(key, None)
+    pending = {f"{arch}|{case.remote}": case for case in cases if refresh or f"{arch}|{case.remote}" not in configs}
+    if pending:
         dirty = True
-        try:
-            cfg = (_local_config if local else fetch_image_config)(case.remote, arch)
-            configs[key] = dict(cfg, env=list(safe_image_env(cfg["env"])))
-        except Exception as exc:
-            logger.warning(
-                "%s: image config unavailable (%s)", case.template, runner.redact(f"{type(exc).__name__}: {exc}")[-400:]
-            )
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            fetch = _local_config if local else fetch_image_config
+            kwargs = {"registry_http": True} if registry_http and not local else {}
+            tasks = {key: pool.submit(fetch, case.remote, arch, **kwargs) for key, case in pending.items()}
+            for key, task in tasks.items():
+                configs.pop(key, None)
+                try:
+                    cfg = task.result()
+                    configs[key] = dict(cfg, env=list(safe_image_env(cfg["env"])))
+                except Exception as exc:
+                    logger.warning(
+                        "%s: image config unavailable (%s)",
+                        pending[key].template,
+                        runner.redact(f"{type(exc).__name__}: {exc}")[-400:],
+                    )
     if dirty and not local:
         save_json(cache, configs)
     return configs
 
 
 def _configs(cases, ctx):
+    insecure = ctx.options.get("registry_http", False)
+    filename = "image-configs-http.json" if insecure else "image-configs.json"
     return _load_image_configs(
         cases,
         ctx.arch,
-        ctx.images_dir / "cache" / "e2b" / ctx.arch / "image-configs.json",
+        ctx.images_dir / "cache" / "e2b" / ctx.arch / filename,
         ctx.options["refresh_config"] or ctx.options["local_config"],
         ctx.options["local_config"],
+        jobs=ctx.jobs,
+        registry_http=insecure,
     )
 
 
@@ -527,7 +574,7 @@ def _verified_image(case, ctx):
     """Check the exact registry reference the backend will consume."""
     source = ctx.options["image_source"]
     if source == "remote" and not ctx.options.get("local_config"):
-        current = fetch_image_config(case.remote, ctx.arch)["digest"]
+        current = fetch_image_config(case.remote, ctx.arch, ctx.options.get("registry_http", False))["digest"]
         cached = ctx.provider_state["configs"][f"{ctx.arch}|{case.remote}"]["digest"]
         if cached != current:
             raise ValueError("source tag changed; rerun with --refresh-config --force")

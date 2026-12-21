@@ -715,3 +715,208 @@ def test_registry_certificate_error_is_not_missing_or_plain_http(ctx, monkeypatc
     with pytest.raises(ValueError, match="certificate verify failed") as err:
         runner.registry_digest("registry.internal/repo:v1", ctx)
     assert "--registry-http" not in str(err.value)
+
+
+@pytest.mark.parametrize("phase", ["pull", "build", "smoke", "push", "pull,build,smoke,push"])
+def test_cube_uses_only_selected_dependencies(phase, monkeypatch):
+    monkeypatch.delenv("CUBE_MASTER_URL", raising=False)
+    monkeypatch.setattr(cube.shutil, "which", lambda _: "docker")
+    args = ["--scenario", "osworld", "--provider", "cubesandbox", "--check-config", "--phase", phase]
+    assert cli.main(args) == int(phase != "pull")
+    assert cli.main(args + ["--registry", "example.invalid/out"]) == 0
+    args[-1] = "cube"
+    assert cli.main(args + ["--registry", "example.invalid/out"]) == 1
+
+
+@pytest.mark.parametrize("nodes", [["worker-a"], ["worker-a", "worker-b"]])
+def test_explicit_cube_distribution(ctx, nodes, monkeypatch):
+    sent = []
+    ctx.options["cube_node"] = nodes
+    ctx.log_path = lambda _: ctx.logs_dir / "test.log"
+    monkeypatch.setattr(cube, "_digest", lambda *_: REF)
+
+    def api(url, key, body, timeout):
+        if body:
+            sent.append(body)
+        return {"job_id": "id", "template_id": "tpl-live", "status": "READY"}
+
+    monkeypatch.setattr(cube, "api_json", api)
+    assert cube.cube_template(CASE, ctx).code == 0
+    assert sent[0]["distribution_scope"] == nodes and "nodes" not in sent[0]
+    path = ctx.build_dir / CASE.template / "job.json"
+    state = json.loads(path.read_bytes())
+    state["request"]["nodes"] = state["request"].pop("distribution_scope")
+    path.write_text(json.dumps(state))
+    with pytest.raises(ValueError, match="settings changed"):
+        cube.cube_template(CASE, ctx)
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize(
+    "value", [[], None, {"ret": None}, {"data": []}, {"job": None}, {"job": {"job_id": 4}}, {"status": []}]
+)
+def test_cube_bad_response(ctx, monkeypatch, value):
+    monkeypatch.setattr(cube, "_digest", lambda *_: REF)
+    monkeypatch.setattr(cube, "api_json", lambda *_: value)
+    with pytest.raises(ValueError, match="invalid CubeMaster"):
+        cube.cube_template(CASE, ctx)
+    assert not (ctx.build_dir / CASE.template / "job.json").exists()
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_e2b_lists(monkeypatch, wrapped):
+    items = [{"aliases": ["demo:latest"]}, {"names": ["two"]}]
+    monkeypatch.setattr(e2b, "config_problems", lambda: [])
+    monkeypatch.setenv("E2B_API_KEY", "test")
+    monkeypatch.setattr(e2b, "api_json", lambda *_: {"templates": items} if wrapped else items)
+    assert e2b.list_e2b_templates() == {"demo": items[0], "two": items[1]}
+
+
+@pytest.mark.parametrize("data", [{}, {"templates": None}, [None], [{"aliases": "demo"}], [{"names": [None]}]])
+def test_e2b_bad_list(monkeypatch, data):
+    monkeypatch.setattr(e2b, "config_problems", lambda: [])
+    monkeypatch.setenv("E2B_API_KEY", "test")
+    monkeypatch.setattr(e2b, "api_json", lambda *_: data)
+    with pytest.raises(ValueError, match="E2B template"):
+        e2b.list_e2b_templates()
+
+
+def test_author_metadata():
+    kept = ["GIT_AUTHOR_NAME=Alice", "GIT_AUTHOR_EMAIL=a@example.invalid", "AUTH_MODE=ldap", "PATH=/bin"]
+    sensitive = [
+        "AUTH=secret",
+        "AUTH_TOKEN=x",
+        "GITHUB_TOKEN=x",
+        "AWS_SECRET_ACCESS_KEY=x",
+        "APIKEY=x",
+        "AUTHORIZATION=x",
+        "OAUTH2=x",
+        "GIT_AUTHOR_NAME=http://u:p@internal",
+    ]
+    assert list(e2b.safe_image_env(kept + sensitive)) == kept
+
+
+def test_parallel_metadata_cache(tmp_path, monkeypatch):
+    import threading
+
+    cache = tmp_path / "config.json"
+    barrier = threading.Barrier(2, timeout=5)
+    calls = []
+    second = TemplateCase("other", ("b.json",), "host/second:v1", "arm64")
+
+    def fetch(remote, arch, registry_http):
+        assert registry_http
+        calls.append(remote)
+        barrier.wait()
+        if remote == second.remote:
+            raise ValueError("missing")
+        return dict(env=["API_KEY=x", "GIT_AUTHOR_NAME=A"])
+
+    monkeypatch.setattr(e2b, "fetch_image_config", fetch)
+    cache.write_text(json.dumps({"arm64|" + second.remote: dict(env=[])}))
+    result = e2b._load_image_configs([CASE, second, CASE], "arm64", cache, True, jobs=2, registry_http=True)
+    assert len(calls) == 2
+    assert result == json.loads(cache.read_bytes()) == {"arm64|" + CASE.remote: dict(env=["GIT_AUTHOR_NAME=A"])}
+    assert e2b._load_image_configs([CASE], "arm64", cache, False) == result and len(calls) == 2
+
+
+def test_legacy_reports_actual_invocation(tmp_path, monkeypatch, capsys):
+    import shlex
+    from template_builder import legacy
+
+    monkeypatch.delenv("AGENT_BENCH_ARTIFACTS_ROOT", raising=False)
+    calls = []
+    monkeypatch.setattr(cli, "main", lambda args: calls.append(args) or 0)
+    script = tmp_path / "my repo" / "artifacts" / "osworld" / "images" / "build-template.py"
+    assert legacy.main(script, ["--list"]) == 0
+    assert calls[0][-2:] == ["--artifacts-root", str(script.parents[2])]
+    assert shlex.split(capsys.readouterr().err.splitlines()[0].split("Use ", 1)[1]) == ["template-builder", *calls[0]]
+
+
+def test_e2b_http_only_for_explicit_anonymous_source(monkeypatch):
+    import io
+    import ssl
+    from urllib.error import URLError
+
+    class PlainHTTP(ssl.SSLError):
+        reason = "WRONG_VERSION_NUMBER"
+
+    calls = []
+
+    def open_url(req, timeout):
+        calls.append(req.full_url)
+        assert not req.has_header("Authorization")
+        if req.full_url.startswith("https:"):
+            raise URLError(PlainHTTP())
+        return io.StringIO(
+            json.dumps(
+                {"config": {"digest": "abc"}}
+                if "/manifests/" in req.full_url
+                else {"architecture": "arm64", "os": "linux"}
+            )
+        )
+
+    monkeypatch.setattr(e2b.urllib.request, "urlopen", open_url)
+    ref = "registry.internal:5000/repo:v1"
+    with pytest.raises(ValueError, match="registry-http"):
+        e2b.fetch_image_config(ref, "arm64")
+    assert len(calls) == 1
+    calls.clear()
+    assert e2b.fetch_image_config(ref, "arm64", True)["digest"] == "abc"
+    assert calls == [
+        "https://registry.internal:5000/v2/repo/manifests/v1",
+        "http://registry.internal:5000/v2/repo/manifests/v1",
+        "http://registry.internal:5000/v2/repo/blobs/abc",
+    ]
+    with pytest.raises(URLError):
+        e2b.fetch_image_config("ubuntu:latest", "arm64", True)
+
+
+def test_e2b_no_downgrade_for_certificate_error(monkeypatch):
+    import ssl
+    from urllib.error import URLError
+
+    def fail(req, timeout):
+        assert req.full_url.startswith("https://")
+        raise URLError(ssl.SSLCertVerificationError())
+
+    monkeypatch.setattr(e2b.urllib.request, "urlopen", fail)
+    with pytest.raises(URLError):
+        e2b.fetch_image_config("host.invalid/img:v1", "arm64", True)
+
+
+def test_e2b_never_requests_token_over_http(monkeypatch):
+    import ssl
+    from urllib.error import URLError
+
+    class PlainHTTP(ssl.SSLError):
+        reason = "WRONG_VERSION_NUMBER"
+
+    def challenge(req, timeout):
+        if req.full_url.startswith("https://"):
+            raise URLError(PlainHTTP())
+        raise HTTPError(
+            req.full_url, 401, "auth", {"WWW-Authenticate": 'Bearer realm="https://registry.invalid/token"'}, None
+        )
+
+    monkeypatch.setattr(e2b.urllib.request, "urlopen", challenge)
+    monkeypatch.setattr(e2b, "api_json", lambda *_: pytest.fail("unexpected token request"))
+    with pytest.raises(HTTPError):
+        e2b.fetch_image_config("registry.invalid/repo:v1", "arm64", True)
+
+
+def test_http_cache_isolated_and_reverified(ctx, monkeypatch):
+    ctx.options = dict(e2b.DEFAULTS, image_source="remote", registry_http=True)
+    ctx.jobs = 2
+    calls = []
+
+    def fetch(ref, arch, registry_http=False):
+        calls.append(registry_http)
+        return {"digest": "ok", "env": []}
+
+    monkeypatch.setattr(e2b, "fetch_image_config", fetch)
+    ctx.provider_state = {"configs": e2b._configs([CASE], ctx)}
+    assert e2b._verified_image(CASE, ctx) == "ok"
+    ctx.options["registry_http"] = False
+    e2b._configs([CASE], ctx)
+    assert calls == [True, True, False]

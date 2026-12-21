@@ -52,10 +52,18 @@ USER root
 COPY --from=base /usr/bin/envd /usr/bin/envd
 ARG APT_MIRROR
 ARG APT_BASE_ONLY
-RUN id user || useradd -m -s /bin/bash user
 RUN """
-    + json.dumps(["/bin/sh", "-ec", "command -v curl >/dev/null && exit 0\n" + APT + "curl"])
+    + json.dumps(
+        [
+            "/bin/sh",
+            "-ec",
+            "test -x /bin/bash && command -v curl >/dev/null && test -s /etc/ssl/certs/ca-certificates.crt && (id user >/dev/null 2>&1 || command -v useradd >/dev/null) && exit 0\n"
+            + APT
+            + "bash curl ca-certificates passwd",
+        ]
+    )
     + """
+RUN id user || useradd -m -s /bin/bash user
 EXPOSE 49983
 ENTRYPOINT ["/usr/bin/envd"]
 CMD []
@@ -74,7 +82,18 @@ def add_cli_options(parser):
 
 
 def validate_options(options):
-    errors = validate(options, DEFAULTS, ("build_dir", "cube_url", "cube_registry", "apt_mirror"))
+    return validate_phases(options, DEFAULT_PHASES)
+
+
+def needs_registry(options, phases):
+    return bool(set(phases) - {"pull"})
+
+
+def validate_phases(options, phases):
+    nullable = ("build_dir", "cube_url", "cube_registry", "apt_mirror")
+    if not needs_registry(options, phases):
+        nullable += ("registry",)
+    errors = validate(options, DEFAULTS, nullable)
     image = options.get("envd_image")
     if (
         not isinstance(image, str)
@@ -84,7 +103,7 @@ def validate_options(options):
         errors.append("envd_image must be an image reference without credentials")
     if options.get("cube_registry"):
         errors.extend(validate({"registry": options["cube_registry"]}, DEFAULTS))
-    if not valid_url(options.get("cube_url") or os.getenv("CUBE_MASTER_URL")):
+    if BUILD_PHASE in phases and not valid_url(options.get("cube_url") or os.getenv("CUBE_MASTER_URL")):
         errors.append("cube_url or CUBE_MASTER_URL must be a bare HTTP(S) URL")
     errors.extend(validate_network(options))
     if options.get("cube_registry") and options.get("pull_registry"):
@@ -207,7 +226,7 @@ def _cube_payload(case, options, source_image_ref):
         },
     }
     if options["cube_node"]:
-        payload["nodes"] = options["cube_node"]
+        payload["distribution_scope"] = options["cube_node"]
     return payload
 
 
@@ -282,10 +301,17 @@ def cube_template(case, ctx):
 
     def request(route, body=None):
         data = api_json(url + route, os.getenv("CUBE_API_KEY"), body, ctx.options["http_timeout"])
+        if not isinstance(data, dict) or not isinstance(data.get("ret", {}), dict):
+            raise ValueError("invalid CubeMaster response envelope")
         code = data.get("ret", {}).get("ret_code", 200)
         if code not in (0, 200):
             raise ValueError(f"CubeMaster returned code {code}")
-        return data.get("job", data.get("data", data))
+        result = data.get("job", data.get("data", data))
+        if not isinstance(result, dict) or any(
+            not isinstance(result.get(key, ""), str) for key in ("job_id", "template_id", "status")
+        ):
+            raise ValueError("invalid CubeMaster response payload")
+        return result
 
     if ctx.runner.cancelled.is_set():
         raise InterruptedError("build cancelled")
@@ -317,9 +343,9 @@ def cube_template(case, ctx):
         if ctx.runner.cancelled.is_set():
             raise InterruptedError("build cancelled")
         result = request(endpoint, payload)
-        state = {"target": ctx.target(case), "cube_url": url, "request": payload, "job_id": result["job_id"]}
-        if not state["job_id"]:
+        if not result.get("job_id"):
             raise ValueError("invalid CubeMaster job ID")
+        state = {"target": ctx.target(case), "cube_url": url, "request": payload, "job_id": result["job_id"]}
         save_json(path, state)
         if not result.get("status"):
             result = request(endpoint + "?" + urlencode({"job_id": state["job_id"]}))

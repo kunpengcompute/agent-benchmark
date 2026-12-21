@@ -116,6 +116,23 @@ To add a scenario under `artifacts/<scenario>/`, supply `traces/dataset.yaml`, t
 
 Exit codes are 0 for success, 1 for configuration or execution failures, 2 for usage errors and 130 for interruption. See `images/logs/<provider>/<arch>/failures.json` and keep backend and registry options when retrying failed phases. Successful retries clear resolved entries while keeping other templates and unselected phases. Check the redacted subprocess output at the end of the failure log.
 
+### Staged builds and migration
+
+CubeSandbox pull needs Docker and the source image. Build, smoke and push also need a destination prefix. Only cube requires `--cube-url` or `CUBE_MASTER_URL`. On a dedicated build host, run the following commands.
+
+```bash
+template-builder --scenario osworld --provider cubesandbox --phase pull
+template-builder --scenario osworld --provider cubesandbox --phase build,smoke --registry registry.internal/bench
+```
+
+Provide `/bin/sh` in the source image. If Bash, curl, CA certificates or useradd for a missing user are unavailable, the builder installs `bash curl ca-certificates passwd` through Debian/Ubuntu APT before creating user. Preinstall these dependencies offline or provide a reachable signed mirror. The image starts `/usr/bin/envd` directly and expects `/health` on port 49983. Run smoke to check startup, user and envd. Prepare compatible images separately for workloads that need sudo, tini or custom startup scripts.
+
+Repeat `--cube-node` with node IDs or host IPs to set CubeMaster's `distribution_scope`. Omit it to use server placement. Old jobs with a saved `nodes` restriction cannot be safely reused. Inspect live replicas before using a separate build directory and mapping or resubmitting with `--force`.
+
+E2B deduplicates image config reads by architecture and reference and limits concurrency with `--jobs`. With `--registry-http`, E2B tries HTTPS first. Only an initial anonymous manifest request to an explicit registry with a protocol mismatch can retry over HTTP. Plain HTTP never negotiates bearer tokens. Certificate verification failures do not trigger fallback. Cache files are separate for the two modes. For authenticated sources, pull with Docker and use `--local-config`. Use `--refresh-config` if an older cache dropped Git author metadata.
+
+The legacy migration command includes any injected artifacts root. Explicit paths and environment overrides take precedence. Otherwise the resolver searches the current directory and its parents for artifacts with the requested scenario traces before falling back to the repository. Scenario replay fills missing `workdir`, `workdir_bootstrap_steps` and `workdir_real_dir` (runtime `testbed_real_dir`) from the `replay` section in `dataset.yaml`. Explicit configuration wins. Setting `replay.trajectory_dir` bypasses these defaults.
+
 ### Incremental builds and recovery
 
 Docker 25 may report `no such manifest` after a successful push to a plain HTTP registry. In secure mode, this message triggers an HTTPS check of `/v2/` on explicitly named registries. The check sends no Docker credentials and follows no redirects. A 200 or 401 allows the missing-tag path to proceed. Other responses, timeouts and certificate errors stop the check for that template. Verify the protocol, Python CA trust and `NO_PROXY` before retrying. Add `--registry-http` only for a trusted plain HTTP registry.

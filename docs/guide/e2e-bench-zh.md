@@ -116,6 +116,23 @@ E2B 通过环境变量 `E2B_API_URL`、`E2B_API_KEY` 连接。用 `--check-confi
 
 退出码 0 表示成功，1 表示配置或执行失败，2 表示用法错误，130 表示中断。失败详情见 `images/logs/<provider>/<arch>/failures.json`。按提示重跑失败阶段时保留原有仓库和后端参数。 重跑成功后清理已解决的失败记录，保留未选模板和未执行阶段的记录。失败日志末尾包含脱敏的子进程输出。
 
+### 分阶段构建与迁移
+
+CubeSandbox 的 `pull` 只需 Docker 和源镜像，`build`、`smoke`、`push` 还需目标仓库前缀。只有 `cube` 阶段要求 `--cube-url` 或 `CUBE_MASTER_URL`。例如在独立构建机上执行以下命令。
+
+```bash
+template-builder --scenario osworld --provider cubesandbox --phase pull
+template-builder --scenario osworld --provider cubesandbox --phase build,smoke --registry registry.internal/bench
+```
+
+Cube 镜像需提供 `/bin/sh`。若缺少 Bash、curl、CA 证书包或创建 user 所需的 useradd，构建器使用 Debian/Ubuntu APT 安装 `bash curl ca-certificates passwd`，然后创建缺失的 user。离线时应预装这些依赖或提供可达的签名内网源。镜像直接启动 `/usr/bin/envd`，要求它默认在 49983 端口响应 `/health`。使用 `smoke` 检查启动、用户和 envd。需要 sudo、tini 或自定义启动脚本的工作负载须另行准备兼容镜像。
+
+可重复传入 `--cube-node`，使用 CubeMaster 的节点 ID 或主机 IP。请求使用 `distribution_scope` 限定分发范围，未指定时由服务端选择节点。旧任务若以 `nodes` 保存了节点限制，不会自动复用。核实服务端副本后，使用独立构建目录和映射，或确认需要新任务后使用 `--force`。
+
+E2B 用 `--jobs` 限制镜像配置读取并发数，按架构和镜像引用去重。启用 `--registry-http` 后仍优先访问 HTTPS。仅对显式指定的仓库，在首次匿名清单请求遇到明文协议不匹配时才尝试 HTTP。明文请求不协商 Bearer 令牌，证书校验失败不会触发降级。两种模式的缓存文件分开保存。私有源需要认证时，可先用 Docker 拉取再使用 `--local-config`。旧缓存若曾过滤 Git 作者信息，请执行 `--refresh-config`。
+
+旧脚本提示的迁移命令包含实际使用的仓库数据根目录，显式指定的参数或环境变量仍然优先。未显式指定数据根目录时，从当前目录向上查找包含目标场景 traces 的 artifacts，再回退到仓库默认目录。场景回放从 `dataset.yaml` 的 `replay` 块补全 `workdir`、`workdir_bootstrap_steps` 和 `workdir_real_dir`（对应运行时 `testbed_real_dir`），保留显式配置。指定 `replay.trajectory_dir` 时跳过场景默认值。
+
 ### 增量构建和故障恢复
 
 Docker 25 可能把明文 HTTP 仓库的协议不匹配报告为 `no such manifest`，即使刚刚推送成功。对显式指定的仓库，默认模式遇到该提示会通过 HTTPS 检查 `/v2/`，不携带 Docker 凭据，也不跟随重定向。返回 200 或 401 时继续按标签缺失处理。其他响应、超时或证书错误会中止当前模板的检查。先核对仓库协议、Python 信任的 CA 和 `NO_PROXY`。只有确认是可信的明文 HTTP 仓库后才添加 `--registry-http`，避免重复推送。

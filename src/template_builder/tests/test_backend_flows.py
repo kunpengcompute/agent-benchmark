@@ -104,7 +104,15 @@ def test_cube_submit_resume_and_force(monkeypatch, tmp_path):
     assert len(posts) == 2
     assert posts[0]["requestID"] != posts[1]["requestID"]
     assert posts[0]["exposed_ports"] == [49983]
-    assert posts[0]["container_overrides"]["probe"]["probe_handler"]["http_get"]["path"] == "/health"
+    assert "nodes" not in posts[0] and "distribution_scope" not in posts[0]
+    assert posts[0]["container_overrides"]["probe"] == {
+        "probe_handler": {"http_get": {"path": "/health", "port": 49983, "host": ""}},
+        "probe_timeout_ms": 300,
+        "timeout_ms": 30000,
+        "period_ms": 500,
+        "failure_threshold": 60,
+        "success_threshold": 1,
+    }
     assert json.loads((tmp_path / "demo" / "job.json").read_text())["status"] == "READY"
 
 
