@@ -540,7 +540,7 @@ def _verified_image(case, ctx):
         publisher = ctx.target(case) + {"flat": "-flat", "e2bready": "-e2bready", "registry": ""}[source]
         digest = runner.published_digest(publisher, ref, ctx)
     if not digest:
-        raise ValueError(f"missing {ref}; publish the source or run the {phase} phase first")
+        raise ValueError(f"missing {ref}; publish the source or run the {phase} phase first{runner.registry_hint(ctx)}")
     return digest
 
 

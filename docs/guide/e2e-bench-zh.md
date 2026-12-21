@@ -118,6 +118,10 @@ E2B 通过环境变量 `E2B_API_URL`、`E2B_API_KEY` 连接。用 `--check-confi
 
 ### 增量构建和故障恢复
 
+Docker 25 可能把明文 HTTP 仓库的协议不匹配报告为 `no such manifest`，即使刚刚推送成功。对显式指定的仓库，默认模式遇到该提示会通过 HTTPS 检查 `/v2/`，不携带 Docker 凭据，也不跟随重定向。返回 200 或 401 时继续按标签缺失处理。其他响应、超时或证书错误会中止当前模板的检查。先核对仓库协议、Python 信任的 CA 和 `NO_PROXY`。只有确认是可信的明文 HTTP 仓库后才添加 `--registry-http`，避免重复推送。
+
+CubeSandbox 的 Docker 构建失败时，若输出包含 APT 的 `E:` 错误，终端和 `failures.json` 优先显示首条脱敏错误。完整输出仍保留在模板日志中。
+
 在绿区构建机上准备镜像时，将下方地址换成可达的内网仓库。追加 `--check-config` 可以只检查所选阶段的配置。
 
 ```bash

@@ -628,3 +628,90 @@ def test_inspect_without_registry_and_local_failure(tmp_path, monkeypatch):
 def test_nonpositive_provider_timeout(provider, flag):
     for value in ("0", "-1"):
         assert cli.main(["--provider", provider, flag, value]) == 2
+
+
+@pytest.mark.parametrize("code", [200, 401, 302, 403, 503])
+def test_ambiguous_manifest_requires_https_registry(ctx, monkeypatch, code):
+    from unittest.mock import MagicMock
+
+    probe = MagicMock()
+    probe.open.return_value.__enter__.return_value.status = code
+    if code != 200:
+        probe.open.side_effect = HTTPError("https://registry.internal/v2/", code, "response", {}, None)
+    monkeypatch.setattr(runner.request, "build_opener", lambda *a: probe)
+    monkeypatch.setattr(
+        ctx.runner, "run", lambda *a, **kw: subprocess.CompletedProcess([], 1, "", "no such manifest: x")
+    )
+    if code in (200, 401):
+        assert runner.registry_digest("registry.internal/ns/repo:v1", ctx) is None
+    else:
+        with pytest.raises(ValueError, match=f"HTTP {code}"):
+            runner.registry_digest("registry.internal/ns/repo:v1", ctx)
+    probe.open.assert_called_once_with("https://registry.internal/v2/", timeout=5)
+    ctx.options["registry_http"] = True
+    assert runner.registry_digest("registry.internal/ns/repo:v1", ctx) is None
+    assert probe.open.call_count == 1
+
+
+@pytest.mark.parametrize("phase", ["flatten", "prebake", "e2b", "cube"])
+def test_plain_http_registry_does_not_trigger_rebuild(ctx, monkeypatch, phase):
+    from http.server import HTTPServer, BaseHTTPRequestHandler
+    import threading
+
+    class QuietHandler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), QuietHandler) as server:
+        host = f"127.0.0.1:{server.server_port}"
+        monkeypatch.setenv("no_proxy", "127.0.0.1")
+        ctx.options.update(image_source="flat", registry=host)
+        ctx.target = lambda case: host + "/repo:v1"
+
+        def inspect(args, **kw):
+            assert "--insecure" not in args
+            assert args[1:3] in (["manifest", "inspect"], ["image", "inspect"])
+            return subprocess.CompletedProcess(args, 1, "", "no such manifest: " + args[-1])
+
+        monkeypatch.setattr(ctx.runner, "run", inspect)
+        worker = threading.Thread(target=server.serve_forever, args=(0.01,))
+        worker.start()
+        try:
+            with pytest.raises(ValueError, match="--registry-http"):
+                if phase == "cube":
+                    cube._digest(CASE, ctx)
+                elif phase == "e2b":
+                    e2b._verified_image(CASE, ctx)
+                else:
+                    e2b._convert(CASE, ctx, phase == "prebake")
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+def test_docker_apt_error_survives_legacy_echo(tmp_path, monkeypatch):
+    log = tmp_path / "docker.log"
+    tail = [""]
+    monkeypatch.setenv("E2B_API_KEY", "hidden-secret")
+    with runner._stream_log(log, tail, docker_build=True) as pipe:
+        pipe.write(b"E: Failed to fetch http://user:password@mirror/path hidden-secret\n")
+        pipe.write(b"E: Some index files failed\nThe command '" + b"x" * 2000 + b"' returned a non-zero code: 100\n")
+    assert tail[0] == "E: Failed to fetch http://[redacted]@mirror/path [redacted]"
+    text = log.read_text()
+    assert "non-zero code: 100" in text and "password" not in text and "hidden-secret" not in text
+
+
+def test_registry_certificate_error_is_not_missing_or_plain_http(ctx, monkeypatch):
+    import ssl
+    from urllib.error import URLError
+
+    def bad_cert(*args, **kwargs):
+        raise URLError(ssl.SSLCertVerificationError("certificate verify failed"))
+
+    monkeypatch.setattr(runner.request, "build_opener", lambda *a: SimpleNamespace(open=bad_cert))
+    monkeypatch.setattr(
+        ctx.runner, "run", lambda *a, **kw: subprocess.CompletedProcess([], 1, "", "no such manifest: x")
+    )
+    with pytest.raises(ValueError, match="certificate verify failed") as err:
+        runner.registry_digest("registry.internal/repo:v1", ctx)
+    assert "--registry-http" not in str(err.value)

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import os
 import re
 import shlex
+import ssl
 import subprocess
 import threading
 import time
@@ -12,6 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
+from urllib import error, request
 
 from template_builder.contracts import BuildContext, PhaseOutcome, TemplateCase
 
@@ -29,7 +32,7 @@ def redact(message):
 
 
 @contextmanager
-def _stream_log(path, tail=None):
+def _stream_log(path, tail=None, *, docker_build=False):
     """Drain child output continuously, filtering credentials before writing."""
     with path.open("a", encoding="utf8", buffering=1) as output:
         reader, writer = os.pipe()
@@ -38,11 +41,17 @@ def _stream_log(path, tail=None):
         def drain():
             with os.fdopen(reader, encoding="utf8", errors="replace") as lines:
                 try:
+                    apt_error = ""
                     for line in lines:
                         clean = redact(line)
                         output.write(clean)
                         if tail is not None:
                             tail[0] = (tail[0] + clean)[-1024:]
+                            # Legacy Docker echoes the entire failed RUN script after apt's diagnostic.
+                            if docker_build and not apt_error and re.match(r"^(?:#\d+\s+[\d.]+\s+)?E: ", clean):
+                                apt_error = clean.strip()[-400:]
+                    if apt_error:
+                        tail[0] = apt_error
                 except OSError as error:
                     failures.append(error)
 
@@ -90,7 +99,11 @@ class Runner:
         # progress and large Docker outputs never accumulate in the parent.
         stream = log_path is not None and not capture
         tail = [""]
-        with _stream_log(log_path, tail) if stream else nullcontext() as log:
+        with (
+            _stream_log(log_path, tail, docker_build=argv[:2] == ["docker", "build"])
+            if stream
+            else nullcontext() as log
+        ):
             with self._lock:
                 if self.cancelled.is_set() and argv[:2] != ["docker", "rm"]:
                     raise InterruptedError("build cancelled")
@@ -247,6 +260,44 @@ def published_digest(publisher, backend, ctx):
     return next(iter(verified.values()))
 
 
+class _NoRegistryRedirect(request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def registry_hint(ctx):
+    return "" if ctx.options.get("registry_http") else "; for a trusted plain HTTP registry, pass --registry-http"
+
+
+def _check_registry_https(ref):
+    """Docker 25 can report a TLS mismatch as a missing tag. Never retry over HTTP."""
+    host, sep, _ = ref.partition("/")
+    if not sep or not ("." in host or ":" in host or host == "localhost"):
+        return  # Unqualified Docker Hub reference.
+    if not re.fullmatch(r"[\w.-]+(?::\d+)?|\[[\da-fA-F:]+\](?::\d+)?", host):
+        raise ValueError("invalid registry host")
+    # Probe the API root only. Do not send Docker credentials or follow redirects.
+    opener = request.build_opener(_NoRegistryRedirect)
+    try:
+        with opener.open(f"https://{host}/v2/", timeout=5) as response:
+            if response.status != 200:
+                raise ValueError(f"unexpected HTTPS registry response from {host}: {response.status}")
+    except error.HTTPError as exc:
+        exc.close()
+        if exc.code != 401:
+            raise ValueError(f"cannot verify HTTPS registry {host}/v2/: HTTP {exc.code}") from exc
+    except (OSError, http.client.HTTPException) as exc:
+        reason = exc.reason if isinstance(exc, error.URLError) else exc
+        if isinstance(reason, ssl.SSLError) and getattr(reason, "reason", None) in (
+            "WRONG_VERSION_NUMBER",
+            "HTTP_REQUEST",
+        ):
+            raise ValueError(
+                f"{host} appears to be a plain HTTP registry; pass --registry-http only if trusted"
+            ) from exc
+        raise ValueError(f"cannot verify HTTPS registry {host}/v2/: {reason}") from exc
+
+
 def _registry_manifest(ref, ctx, *, verbose):
     result = ctx.runner.run(
         [
@@ -261,7 +312,13 @@ def _registry_manifest(ref, ctx, *, verbose):
         timeout=120,
     )
     if result.returncode:
-        if re.search(r"manifest unknown|no such manifest|manifest_unknown|404 not found", result.stderr, re.I):
+        if "http response to https client" in result.stderr.lower():
+            raise ValueError(f"cannot inspect {ref}: HTTP response to HTTPS client{registry_hint(ctx)}")
+        if re.search(r"no such manifest", result.stderr, re.I):
+            if not ctx.options.get("registry_http"):
+                _check_registry_https(ref)
+            return None
+        if re.search(r"manifest unknown|manifest_unknown|404 not found", result.stderr, re.I):
             return None
         if re.search(
             r"connection refused|no such host|network is unreachable|no route to host|i/o timeout|dial tcp.*timeout",

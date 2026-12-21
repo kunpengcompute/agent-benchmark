@@ -240,7 +240,7 @@ def _digest(case, ctx):
     remote = prefix.rstrip("/") + "/" + target.rsplit("/", 1)[-1] if prefix else target
     sha = runner.published_digest(target, remote, ctx)
     if not sha:
-        raise ValueError(f"no published image for {target}; run the push phase first")
+        raise ValueError(f"no published image for {target}; run the push phase first{runner.registry_hint(ctx)}")
     if inspected.returncode == 0:
         refs = json.loads(inspected.stdout) or []
         if not _matches_local(refs, repository, remote.rsplit(":", 1)[0], sha, ctx):

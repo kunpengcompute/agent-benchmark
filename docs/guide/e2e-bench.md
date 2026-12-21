@@ -118,6 +118,10 @@ Exit codes are 0 for success, 1 for configuration or execution failures, 2 for u
 
 ### Incremental builds and recovery
 
+Docker 25 may report `no such manifest` after a successful push to a plain HTTP registry. In secure mode, this message triggers an HTTPS check of `/v2/` on explicitly named registries. The check sends no Docker credentials and follows no redirects. A 200 or 401 allows the missing-tag path to proceed. Other responses, timeouts and certificate errors stop the check for that template. Verify the protocol, Python CA trust and `NO_PROXY` before retrying. Add `--registry-http` only for a trusted plain HTTP registry.
+
+If a CubeSandbox Docker build fails and APT printed an `E:` diagnostic, the terminal and `failures.json` show the first redacted APT error. The case log keeps the full redacted output.
+
 For image preparation on a restricted build host, run the following command with a reachable internal registry. Append `--check-config` to check the selected phases without building.
 
 ```bash
