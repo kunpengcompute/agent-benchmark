@@ -67,8 +67,6 @@ def add_cli_options(parser):
         group.add_argument("--" + flag)
     for flag in ("http-timeout", "poll-interval", "smoke-timeout"):
         group.add_argument("--" + flag, type=float)
-    for flag in ("registry-http",):
-        group.add_argument("--" + flag, action=argparse.BooleanOptionalAction)
     group.add_argument("--template-timeout", type=int, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     group.add_argument("--cube-node", action="append")
 
@@ -98,7 +96,7 @@ def preflight(cases, ctx):
     problems = [] if shutil.which("docker") else ["docker not found"]
     if BUILD_PHASE in ctx.phases and not ctx.dry_run and ctx.scenario:
         try:
-            _read_mapping(ctx)
+            _read_mapping(ctx, cases)
         except (OSError, ValueError) as exc:
             problems.append(str(exc))
     return problems
@@ -164,6 +162,8 @@ def cube_smoke(case, ctx):
                 "exec",
                 cid,
                 "curl",
+                "--noproxy",
+                "*",
                 "--max-time",
                 "2",
                 "-sS",
@@ -209,6 +209,24 @@ def _cube_payload(case, options, source_image_ref):
     return payload
 
 
+def _matches_local(refs, repository, remote, sha, ctx):
+    if repository + "@" + sha in refs:
+        return True
+    for ref in refs:
+        name, _, parent = ref.partition("@")
+        if name != repository or not re.fullmatch(r"sha256:[0-9a-f]{64}", parent):
+            continue
+        try:
+            matches = runner.index_contains(ref, sha, ctx)
+        except runner.RegistryUnreachable:
+            if remote == repository:
+                raise
+            matches = runner.index_contains(remote + "@" + parent, sha, ctx)
+        if matches:
+            return True
+    return False
+
+
 def _digest(case, ctx):
     target = ctx.target(case)
     inspected = ctx.runner.run(
@@ -221,10 +239,9 @@ def _digest(case, ctx):
     sha = runner.published_digest(target, remote, ctx)
     if not sha:
         raise ValueError(f"no published image for {target}; run the push phase first")
-    digest = repository + "@" + sha
     if inspected.returncode == 0:
         refs = json.loads(inspected.stdout) or []
-        if digest not in refs:
+        if not _matches_local(refs, repository, remote.rsplit(":", 1)[0], sha, ctx):
             raise ValueError(f"published digest differs from local {target}; verify tag or push again")
     elif tuple(ctx.phases) != (BUILD_PHASE,) and not (ctx.build_dir / case.template / "job.json").is_file():
         raise ValueError(f"missing local {target}; build and push the image first")
@@ -234,6 +251,22 @@ def _digest(case, ctx):
 
 def _url(ctx):
     return (ctx.options.get("cube_url") or os.environ["CUBE_MASTER_URL"]).rstrip("/")
+
+
+def _load_job(path):
+    message = f"invalid CubeSandbox job in {path}; restore it or check the server before resubmitting with --force"
+    try:
+        job = json.loads(path.read_text("utf8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(message) from exc
+    if (
+        not isinstance(job, dict)
+        or not isinstance(job.get("request"), dict)
+        or not all(isinstance(job.get(k), str) and job[k].strip() for k in ("cube_url", "job_id"))
+        or any(k in job and not isinstance(job[k], str) for k in ("status", "template_id"))
+    ):
+        raise ValueError(message)
+    return job
 
 
 def cube_template(case, ctx):
@@ -256,7 +289,7 @@ def cube_template(case, ctx):
         raise InterruptedError("build cancelled")
     resumed = path.exists() and not ctx.force
     if resumed:
-        state = json.loads(path.read_text("utf8"))
+        state = _load_job(path)
         if state.get("target", ctx.target(case)) != ctx.target(case):
             raise ValueError("image target changed; submit with --force")
         if state["cube_url"] != url:
@@ -327,11 +360,14 @@ def _identity(ctx):
     return {"provider": "cubesandbox", "scenario": ctx.scenario, "arch": ctx.arch, "cube_url": _url(ctx)}
 
 
-def _read_mapping(ctx):
+def _read_mapping(ctx, cases, source=None):
     path = ctx.mapping_out
     if path is None:
         raise ValueError("missing mapping output path")
     if not path.exists():
+        return {}
+    mapping = json.loads(path.read_text("utf8"))
+    if mapping == {}:
         return {}
     meta = path.with_suffix(".meta.json")
     if not meta.is_file():
@@ -339,27 +375,42 @@ def _read_mapping(ctx):
     old = json.loads(meta.read_text("utf8"))
     if not isinstance(old, dict) or any(old.get(k) != v for k, v in _identity(ctx).items()):
         raise ValueError("mapping belongs to another backend or scenario; choose --mapping-out")
-    mapping = json.loads(path.read_text("utf8"))
     if not isinstance(mapping, dict) or not all(
         isinstance(v, str) and re.fullmatch("tpl-[A-Za-z0-9_-]+", v) for v in mapping.values()
     ):
         raise ValueError("invalid CubeSandbox mapping")
-    return mapping
+    if source is None:
+        source = json.loads((ctx.traces_dir / "image-map.json").read_text("utf8"))
+    bindings = old.get("bindings")
+    if bindings is None:
+        # Legacy metadata cannot prove which logical template owned an ID.
+        selected = {case.template for case in cases}
+        if any(source[k] not in selected for k in mapping if k in source):
+            raise ValueError(
+                "legacy mapping lacks template ownership; refresh all templates or use a new --mapping-out"
+            )
+        return {}
+    if not isinstance(bindings, dict):
+        raise ValueError("invalid mapping bindings")
+    return {k: v for k, v in mapping.items() if k in source and bindings.get(k) == {"template": source[k], "id": v}}
 
 
 def post_run(cases, ctx):
     if BUILD_PHASE not in ctx.phases or ctx.dry_run:
         return 0
-    mapping = _read_mapping(ctx)
+    source = json.loads((ctx.traces_dir / "image-map.json").read_text("utf8"))
+    mapping = _read_mapping(ctx, cases, source)
     path = ctx.mapping_out
     meta = path.with_suffix(".meta.json")
     identity = dict(_identity(ctx), generated_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
-    source = json.loads((ctx.traces_dir / "image-map.json").read_text("utf8"))
-    mapping = {k: v for k, v in mapping.items() if k in source}
     for case in cases:
         out = ctx.outcome(case.template, BUILD_PHASE)
         if out and out.code in (0, 2) and out.data.get("template_id"):
             mapping.update({k: out.data["template_id"] for k in case.replays if source.get(k) == case.template})
+    if not mapping and not path.exists():
+        logger.warning("No templates mapped; no mapping written")
+        return 0
+    identity["bindings"] = {key: {"template": source[key], "id": value} for key, value in mapping.items()}
     save_json(meta, identity)
     save_json(path, mapping)
     logger.info(

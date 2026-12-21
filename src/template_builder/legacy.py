@@ -1,5 +1,6 @@
 """Argument compatibility for the old scenario-local scripts."""
 
+import os
 import shlex
 import sys
 from pathlib import Path
@@ -26,4 +27,6 @@ def main(script: Path, argv: list[str]) -> int:
         print("WebArena now requires a registry reachable by AENV (default 127.0.0.1:5000/webarena).", file=sys.stderr)
     if translate_name:
         print("--name now filters manifest entries and cannot rename templates.", file=sys.stderr)
+    if not os.getenv("AGENT_BENCH_ARTIFACTS_ROOT") and not any(arg.split("=")[0] == "--artifacts-root" for arg in argv):
+        args.extend(["--artifacts-root", str(script.parents[2])])
     return cli.main(args)

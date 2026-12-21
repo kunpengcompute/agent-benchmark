@@ -116,7 +116,8 @@ def test_preflight_rejects_untrusted_mapping(ctx, bad):
 
 def test_partial_mapping_preserves_only_same_source(ctx):
     ctx.mapping_out.write_text(json.dumps({"a.json": "tpl-old", "b.json": "tpl-other", "stale.json": "tpl-gone"}))
-    ctx.mapping_out.with_suffix(".meta.json").write_text(json.dumps(cube._identity(ctx)))
+    bindings = {"a.json": {"template": "demo", "id": "tpl-old"}, "b.json": {"template": "other", "id": "tpl-other"}}
+    ctx.mapping_out.with_suffix(".meta.json").write_text(json.dumps(dict(cube._identity(ctx), bindings=bindings)))
     ctx.outcome = lambda *_: PhaseOutcome(1)
     cube.post_run([CASE], ctx)
     assert json.loads(ctx.mapping_out.read_text()) == {"a.json": "tpl-old", "b.json": "tpl-other"}
@@ -275,7 +276,12 @@ def test_registry_missing_is_distinct_from_unauthorized(ctx, monkeypatch):
 def test_dry_run_reports_missing_phase_without_live_check(monkeypatch, caplog):
     caplog.set_level("INFO")
     monkeypatch.setattr(runner, "registry_digest", lambda *_: pytest.fail("unexpected registry call"))
-    assert cli.main(["--scenario", "osworld", "--provider", "e2b", "--image-source", "e2bready", "--dry-run"]) == 0
+    assert (
+        cli.main(
+            ["--scenario", "osworld", "--provider", "e2b", "--image-source", "e2bready", "--phase", "e2b", "--dry-run"]
+        )
+        == 0
+    )
     assert "run prebake first" in caplog.text
 
 
@@ -420,3 +426,104 @@ def test_check_remote_defaults_to_direct_build(monkeypatch):
     flags = ["--provider", "e2b", "--image-source", "remote", "--check-config", "--e2b-api-version", "v2"]
     assert cli.main(flags) == 0
     assert cli.main(flags + ["--phase", "flatten"]) == 1
+
+
+def test_rebound_replay_never_inherits_previous_id(ctx, caplog):
+    other = TemplateCase("other", ("b.json",), "source/other:v1", "arm64")
+    ctx.outcome = lambda tpl, _: PhaseOutcome(0, data={"template_id": "tpl-" + tpl})
+    cube.post_run([CASE, other], ctx)
+    (ctx.traces_dir / "image-map.json").write_text(json.dumps({"a.json": "other", "b.json": "other", "c.json": "demo"}))
+    cube.post_run([TemplateCase("demo", ("c.json",), CASE.remote, "arm64")], ctx)
+    assert json.loads(ctx.mapping_out.read_text()) == {"b.json": "tpl-other", "c.json": "tpl-demo"}
+    assert "unmapped replays: ['a.json']" in caplog.text
+
+
+def test_legacy_mapping_partial_refresh_requires_proof(ctx):
+    ctx.mapping_out.write_text(json.dumps({"b.json": "tpl-other"}))
+    ctx.mapping_out.with_suffix(".meta.json").write_text(json.dumps(cube._identity(ctx)))
+    with pytest.raises(ValueError, match="ownership"):
+        cube.post_run([CASE], ctx)
+
+
+def test_first_failure_does_not_bind_endpoint(ctx):
+    ctx.outcome = lambda *_: PhaseOutcome(1)
+    cube.post_run([CASE], ctx)
+    meta = ctx.mapping_out.with_suffix(".meta.json")
+    assert not ctx.mapping_out.exists() and not meta.exists()
+    ctx.mapping_out.write_text("{}")
+    meta.write_text(json.dumps(cube._identity(ctx)))
+    ctx.options["cube_url"] = "https://correct.invalid"
+    ctx.outcome = lambda *_: PhaseOutcome(0, data={"template_id": "tpl-live"})
+    cube.post_run([CASE], ctx)
+    assert json.loads(meta.read_text())["cube_url"] == ctx.options["cube_url"]
+
+
+@pytest.mark.parametrize("broken", ["{", "[]", "{}", '{"request":[],"cube_url":"u","job_id":"j"}'])
+def test_invalid_job_reports_recovery_without_submission(ctx, monkeypatch, broken):
+    path = ctx.build_dir / CASE.template / "job.json"
+    path.parent.mkdir()
+    path.write_text(broken)
+    monkeypatch.setattr(cube, "api_json", lambda *_: pytest.fail("unexpected request"))
+    with pytest.raises(ValueError, match="job.json.*--force"):
+        cube.cube_template(CASE, ctx)
+    assert path.read_text() == broken
+
+
+@pytest.mark.parametrize(("arch", "same"), [("arm64", True), ("arm64", False), ("amd64", True)])
+def test_cube_verifies_membership_in_local_index(ctx, monkeypatch, arch, same):
+    parent = "sha256:" + "a" * 64
+    child = "sha256:" + "b" * 64
+    pinned = "registry.internal/repo@" + parent
+
+    def inspect(args, **kw):
+        if args[1] == "image":
+            data = [pinned]
+        elif "--verbose" in args:
+            data = [dict(Descriptor=dict(digest=child, platform=dict(os="linux", architecture="arm64")))]
+        else:
+            assert args[-1] == pinned
+            data = dict(
+                manifests=[
+                    dict(digest="attestation", platform=dict(os="unknown", architecture="unknown")),
+                    dict(digest=child if same else "different", platform=dict(os="linux", architecture=arch)),
+                ]
+            )
+        return subprocess.CompletedProcess(args, 0, json.dumps(data), "")
+
+    monkeypatch.setattr(ctx.runner, "run", inspect)
+    if same and arch == "arm64":
+        assert cube._digest(CASE, ctx) == "registry.internal/repo@" + child
+    else:
+        with pytest.raises(ValueError, match="differs"):
+            cube._digest(CASE, ctx)
+
+
+@pytest.mark.parametrize("initial", [None, "/old"])
+def test_local_metadata_follows_pull(ctx, monkeypatch, initial):
+    state = {"workdir": initial}
+    ctx.options = dict(e2b.DEFAULTS, local_config=True, registry="registry.internal", refresh_config=True)
+    ctx.force = True
+    ctx.phases = e2b.DEFAULT_PHASES
+    ctx.log_path = lambda _: ctx.logs_dir / "build.log"
+
+    def inspect(*args):
+        if not state["workdir"]:
+            raise ValueError("not yet pulled")
+        return dict(user="app:100", env=["MODE=new"], workdir=state["workdir"], digest="new")
+
+    monkeypatch.setattr(e2b, "_local_config", inspect)
+    monkeypatch.setattr(e2b, "_verified_image", lambda *_: "verified")
+
+    def submit(args, **kwargs):
+        from pathlib import Path
+
+        payload = Path(args[-1])
+        assert json.loads(payload.read_text())["spec"] == dict(workdir="/new", user="app", envs={"MODE": "new"})
+        assert kwargs["env"]["PYTHONPATH"].startswith(str(Path(e2b.__file__).resolve().parents[2]))
+        payload.write_text(json.dumps(dict(template_id="tid", build_id="bid")))
+
+    monkeypatch.setattr(ctx.runner, "run", submit)
+    e2b.prepare([CASE], ctx)
+    state["workdir"] = "/new"
+    assert e2b.build(CASE, ctx).code == 0
+    assert json.loads(e2b._marker(CASE, ctx).read_text())["image_digest"] == "new"

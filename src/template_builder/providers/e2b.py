@@ -36,6 +36,8 @@ DEFAULTS = dict(
     cpu=2,
     memory=4096,
     timeout=3600,
+    prebake_timeout=3600,
+    registry_http=False,
     image_source="flat",
     e2b_api_version="sdk",
     local_config=False,
@@ -60,6 +62,7 @@ def add_cli_options(parser):
     group = parser.add_argument_group("E2B", argument_default=argparse.SUPPRESS)
     group.add_argument("--image-source", choices=SOURCES)
     group.add_argument("--log-dir")
+    group.add_argument("--prebake-timeout", type=int, help="Local package installation timeout in seconds")
     group.add_argument("--e2b-api-version", choices=("sdk", "v2"))
     group.add_argument(
         "--preconfigured-image",
@@ -72,16 +75,27 @@ def add_cli_options(parser):
 
 
 def validate_options(options):
-    return validate_phases(options, DEFAULT_PHASES)
+    return validate_phases(options, default_phases(options))
 
 
-def check_config_phases(options):
-    return [BUILD_PHASE] if options.get("image_source") == "remote" else list(DEFAULT_PHASES)
+def default_phases(options):
+    source = options.get("image_source")
+    if source == "remote":
+        return [BUILD_PHASE]
+    if source == "registry":
+        return ["pull", "tag", "push", BUILD_PHASE]
+    if source == "e2bready":
+        return ["pull", "flatten", "prebake", BUILD_PHASE]
+    return list(DEFAULT_PHASES)
+
+
+def needs_registry(options, phases):
+    return options.get("image_source") != "remote" or bool(set(phases) - {"pull", BUILD_PHASE})
 
 
 def validate_phases(options, phases):
     nullable = ("log_dir", "apt_mirror")
-    if options.get("image_source") == "remote" and set(phases) <= {"pull", "e2b"}:
+    if not needs_registry(options, phases):
         nullable += ("registry",)
     errors = validate(options, DEFAULTS, nullable) + validate_network(options)
     if options.get("preconfigured_image") and (
@@ -235,7 +249,7 @@ def safe_image_env(entries):
 
 
 def _load_image_configs(cases, arch, cache, refresh, local=False):
-    configs = json.loads(cache.read_text("utf8")) if cache.exists() else {}
+    configs = json.loads(cache.read_text("utf8")) if not local and cache.exists() else {}
     if not isinstance(configs, dict):
         raise ValueError("invalid E2B image config cache")
     dirty = False
@@ -259,7 +273,7 @@ def _load_image_configs(cases, arch, cache, refresh, local=False):
             logger.warning(
                 "%s: image config unavailable (%s)", case.template, runner.redact(f"{type(exc).__name__}: {exc}")[-400:]
             )
-    if dirty:
+    if dirty and not local:
         save_json(cache, configs)
     return configs
 
@@ -338,7 +352,10 @@ def _existing(cases, ctx):
 
 def prepare(cases, ctx):
     if "e2b" in ctx.phases:
-        ctx.provider_state = {"existing": {} if ctx.force else _existing(cases, ctx), "configs": _configs(cases, ctx)}
+        ctx.provider_state = {
+            "existing": {} if ctx.force else _existing(cases, ctx),
+            "configs": {} if ctx.options.get("local_config") else _configs(cases, ctx),
+        }
     return []
 
 
@@ -352,10 +369,11 @@ def runtime_spec(cfg):
             and key not in ("HOSTNAME", "PWD", "HOME", "USER", "SHLVL", "_")
         ):
             envs[key] = value
+    user = (cfg.get("user") or "").partition(":")[0]
     return dict(
         envs=envs,
         workdir=cfg["workdir"],
-        user="root" if cfg["user"].split(":")[0] == "0" else cfg["user"].split(":")[0],
+        user="root" if user in ("", "0") else user,
     )
 
 
@@ -428,7 +446,9 @@ def _convert(case, ctx, bake):
     cid = ctx.runner.run(command, env=env, capture=True, check=True).stdout.strip() or "<cid>"
     try:
         if bake:
-            ctx.runner.run(["docker", "start", "-a", cid], check=True, log_path=log, timeout=3600)
+            ctx.runner.run(
+                ["docker", "start", "-a", cid], check=True, log_path=log, timeout=ctx.options["prebake_timeout"]
+            )
             code = ctx.runner.run(
                 ["docker", "inspect", "-f", "{{.State.ExitCode}}", cid], check=True, capture=True
             ).stdout.strip()
@@ -526,7 +546,12 @@ def build(case, ctx):
     info = ctx.provider_state["existing"].get(case.template)
     if info and info.get("query_error"):
         return PhaseOutcome(1, info["query_error"])
-    cfg = ctx.provider_state["configs"].get(f"{ctx.arch}|{case.remote}")
+    # The pull phase can replace a mutable tag. Read local metadata only
+    # after that phase and never share its snapshot with remote lookups.
+    if ctx.options.get("local_config"):
+        cfg = _local_config(case.remote, ctx.arch)
+    else:
+        cfg = ctx.provider_state["configs"].get(f"{ctx.arch}|{case.remote}")
     if not cfg:
         return PhaseOutcome(1, "no image config")
     spec = runtime_spec(cfg)
@@ -558,6 +583,11 @@ def build(case, ctx):
     try:
         ctx.runner.run(
             [sys.executable, "-m", "template_builder.providers.e2b", "--build-one", str(payload)],
+            env={
+                "PYTHONPATH": os.pathsep.join(
+                    filter(None, [str(Path(__file__).resolve().parents[2]), os.getenv("PYTHONPATH")])
+                )
+            },
             log_path=ctx.log_path(case),
             check=True,
             timeout=ctx.options["timeout"],

@@ -103,3 +103,20 @@ def test_download_commands_and_exit_codes(tmp_path, scenario):
     assert sum(line.startswith("pull ") for line in trace.read_text().splitlines()) == (
         2 if scenario == "webarena" else 0
     )
+
+
+def test_python_shim_uses_own_checkout_unless_overridden(tmp_path):
+    (tmp_path / "artifacts/osworld/traces").mkdir(parents=True)
+    env = dict(os.environ)
+    env.pop("AGENT_BENCH_ARTIFACTS_ROOT", None)
+    env.pop("PYTHONPATH", None)
+    cmd = [sys.executable, str(ROOT / "artifacts/osworld/images/build-template.py"), "--list"]
+    assert subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True).returncode == 0
+    env["AGENT_BENCH_ARTIFACTS_ROOT"] = str(tmp_path / "artifacts")
+    assert subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True).returncode == 1
+    assert (
+        subprocess.run(
+            cmd + ["--artifacts-root", str(ROOT / "artifacts")], cwd=tmp_path, env=env, capture_output=True
+        ).returncode
+        == 0
+    )

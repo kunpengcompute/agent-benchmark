@@ -75,3 +75,15 @@ def test_skip_empty_ci_artifacts(tmp_path, monkeypatch):
     (tmp_path / "ci" / "artifacts").mkdir(parents=True)
     monkeypatch.chdir(tmp_path / "ci")
     assert scenario.artifacts_root() == tmp_path / "artifacts"
+
+
+def test_unrelated_scenario_does_not_hide_bundled_pool(tmp_path, monkeypatch):
+    monkeypatch.delenv(scenario.ARTIFACTS_ROOT_ENV, raising=False)
+    unrelated = tmp_path / "ci" / "artifacts"
+    (unrelated / "other" / "traces").mkdir(parents=True)
+    monkeypatch.chdir(unrelated.parent)
+    assert scenario.scenario_dir("swe-bench") == scenario.SCENARIOS_ROOT / "swe-bench"
+    assert scenario.scenario_dir("other") == unrelated / "other"
+    assert scenario.scenario_dir("swe-bench", unrelated) == unrelated / "swe-bench"
+    monkeypatch.setenv(scenario.ARTIFACTS_ROOT_ENV, str(unrelated))
+    assert scenario.scenario_dir("swe-bench") == unrelated / "swe-bench"

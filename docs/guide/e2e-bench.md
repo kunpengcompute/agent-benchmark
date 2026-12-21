@@ -96,11 +96,14 @@ bench-core --provider aenv-go --config config/common/replay-ephemeral.yaml --sce
 |---|---|---|---|
 | aenv, aenv-go | aenv-go | 2 / 4096 / 1800 | pull → tag → push → aenv |
 | cubesandbox | cubesandbox | 2 / 4096 / 1800 | pull → build → smoke → push → cube |
-| e2b | e2b | 2 / 4096 / 3600 | pull → (tag → push) → flatten → (prebake) → e2b |
+| e2b (flat) | e2b | 2 / 4096 / 3600 | pull → flatten → e2b |
+| e2b (remote) | e2b | 2 / 4096 / 3600 | e2b |
+| e2b (registry) | e2b | 2 / 4096 / 3600 | pull → tag → push → e2b |
+| e2b (e2bready) | e2b | 2 / 4096 / 3600 | pull → flatten → prebake → e2b |
 
-Parenthesized phases are opt-in. Select phases with `--phase pull,tag`. They run in table order with up to `--jobs` concurrent templates. CLI values override provider blocks in `images/build.yaml`, which override defaults. aenv-go uses the aenv block. SWE-bench omits null CPU and memory flags. CPU is measured in cores. AENV defaults to a local registry on port 5000. Remove same-name templates before changing architecture since even `--force` reuses ready AENV templates. Match the OSWorld host and target architecture.
+E2B selects the default phases from `--image-source`, which defaults to `flat`. Select phases with `--phase pull,tag`. They run in table order with up to `--jobs` concurrent templates. CLI values override provider blocks in `images/build.yaml`, which override defaults. aenv-go uses the aenv block. SWE-bench omits null CPU and memory flags. CPU is measured in cores. AENV defaults to a local registry on port 5000. Remove same-name templates before changing architecture since even `--force` reuses ready AENV templates. Match the OSWorld host and target architecture.
 
-Set `--registry` for CubeSandbox and E2B. Supply `--cube-url` or `CUBE_MASTER_URL` and, when required, `CUBE_API_KEY`. Use `--cube-registry` for an alternate pull prefix on the same registry and `--registry-http` for plain HTTP. Resume with `--phase cube`. Using `--force` submits a new job. Check mapping coverage and paste the absolute output path into the runtime config. Only an explicit trajectory_dir bypasses scenario selection.
+Set `--registry` for CubeSandbox and E2B phases that publish images. Supply `--cube-url` or `CUBE_MASTER_URL` and, when required, `CUBE_API_KEY`. Use `--cube-registry` for an alternate pull prefix on the same registry and `--registry-http` for plain HTTP. Resume with `--phase cube`. Using `--force` submits a new job. Check mapping coverage and paste the absolute output path into the runtime config. Only an explicit trajectory_dir bypasses scenario selection.
 
 ```yaml
 replay:
@@ -119,6 +122,9 @@ Exit codes are 0 for success, 1 for configuration or execution failures, 2 for u
 - CubeSandbox accepts `--check-config` without a scenario for local tool and configuration checks. It saves the job ID on submission. After interruption, repeat `--phase cube` with the same settings. The builder verifies the digest, request settings and live status before restoring the mapping. Use a fresh `--mapping-out` to regenerate a missing map. Use `--force` only to submit a new job. The cube phase alone can use a published image with a verified platform and digest after local cleanup.
 - To use the original image directly, run `template-builder --scenario swe-bench --provider e2b --phase e2b --image-source remote` without a push prefix. Derived images, tag and push require a registry. E2B v2 treats 404 and 410 as a missing build for that template. Authentication failures stop the query. Service errors and identity mismatches fail the affected template without resubmitting. Restore the service or the saved record before retrying. New marker checksums detect accidental edits and cannot authenticate the records.
 - `--image-source remote --check-config` checks direct builds by default. Explicit `--phase flatten` still requires a push prefix. E2B v2 ignores trailing slashes on saved endpoints while preserving the gateway path. It checks any local identity checksum before querying the server.
+- Mapping metadata tracks each replay's logical template and actual ID. Partial builds discard stale IDs for reassigned replays. Check coverage and build missing templates before replay. Upgrade legacy mappings with `--phase cube` without a template filter or choose a fresh `--mapping-out`. Check the server before resubmitting a damaged job record.
+- E2B reads `--local-config` from the local image at build time. To pull the original first, use `--image-source remote --phase pull,e2b --local-config`. Use `--prebake-timeout` for local installation (default 3600 seconds), independently of the child process `--timeout`. Manifest checks use secure defaults. Enable `--registry-http` only for a trusted internal insecure registry.
+- `--list` includes each template's replay files. Automatic discovery looks for the requested scenario. Legacy scripts default to their own checkout unless overridden by `AGENT_BENCH_ARTIFACTS_ROOT`.
 
 ### Building on restricted networks
 

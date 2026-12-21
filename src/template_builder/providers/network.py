@@ -115,19 +115,26 @@ else
         multi {
             found=0
             for (i=1;i<=NF;i++) {
-                if ($i !~ /^URIs:/) continue
-                n=split($i, words, /[ \t]+/)
+                if (tolower($i) ~ /^enabled:[ \t]*(no|false|0)[ \t]*$/) next
+                if (tolower($i) !~ /^uris:/) continue
+                field=i
+                value=$i
+                while (i<NF && $(i+1) ~ /^[ \t]/) { i++; value=value " " $i; $i="" }
+                n=split(value, words, /[ \t]+/)
                 uris=""
                 for (j=2;j<=n;j++) if (official(words[j])) {
                     uri=mapped(words[j])
                     if (!index(uris " ", " " uri " ")) uris=uris " " uri
                 }
-                if (uris!="") { found=1; $i="URIs:" uris }
-                while (i<NF && $(i+1) ~ /^[ \t]/) { i++; $i="" }
+                if (uris!="") { found=1; $field="URIs:" uris }
             }
             if (found) { for (i=1;i<=NF;i++) if ($i!="") print $i; print "" }
         }' "$file" >> "$out"
     done
+fi
+if [ ! -s "$tmp/base.list" ] && [ ! -s "$tmp/parts/$ID.sources" ]; then
+    echo 'No usable official APT sources. Check sources or specify --apt-mirror with --apt-base-only.' >&2
+    exit 1
 fi
 set -- -o Dir::Etc::sourcelist="$tmp/base.list" -o Dir::Etc::sourceparts="$tmp/parts" -o Acquire::Retries=2 -o APT::Update::Error-Mode=any
 apt-get "$@" update

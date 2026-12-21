@@ -96,11 +96,14 @@ bench-core --provider aenv-go --config config/common/replay-ephemeral.yaml --sce
 |---|---|---|---|
 | aenv, aenv-go | aenv-go | 2 / 4096 / 1800 | pull → tag → push → aenv |
 | cubesandbox | cubesandbox | 2 / 4096 / 1800 | pull → build → smoke → push → cube |
-| e2b | e2b | 2 / 4096 / 3600 | pull → (tag → push) → flatten → (prebake) → e2b |
+| e2b (flat) | e2b | 2 / 4096 / 3600 | pull → flatten → e2b |
+| e2b (remote) | e2b | 2 / 4096 / 3600 | e2b |
+| e2b (registry) | e2b | 2 / 4096 / 3600 | pull → tag → push → e2b |
+| e2b (e2bready) | e2b | 2 / 4096 / 3600 | pull → flatten → prebake → e2b |
 
-括号内阶段默认跳过。用 `--phase pull,tag` 选择阶段，按表中顺序执行。`--jobs` 控制每个阶段内的并发数。CLI 覆盖 `images/build.yaml` 中对应后端的配置，再回退到默认值。aenv-go 共用 aenv 块。SWE-bench 的 cpu 和 memory 为 null，默认省略。CPU 按核计。AENV 默认走本地 5000 端口，跨架构时需先清理同名模板，`--force` 仍会复用 ready 模板。OSWorld 运行主机和目标架构应一致。
+E2B 的 `--image-source` 决定默认阶段，默认为 `flat`。用 `--phase pull,tag` 选择阶段，按表中顺序执行。`--jobs` 控制每个阶段内的并发数。CLI 覆盖 `images/build.yaml` 中对应后端的配置，再回退到默认值。aenv-go 共用 aenv 块。SWE-bench 的 cpu 和 memory 为 null，默认省略。CPU 按核计。AENV 默认走本地 5000 端口，跨架构时需先清理同名模板，`--force` 仍会复用 ready 模板。OSWorld 运行主机和目标架构应一致。
 
-CubeSandbox 和 E2B 都需提供 `--registry`。CubeMaster 地址由 `--cube-url` 或 `CUBE_MASTER_URL` 指定，密钥通过 `CUBE_API_KEY` 传入。若后端通过另一个地址访问同一仓库，可用 `--cube-registry` 指定完整拉取前缀。HTTP 仓库需显式加 `--registry-http`。中断后重跑 `--phase cube` 恢复 job，`--force` 新建任务。检查覆盖率后将实际输出的绝对路径写入运行配置。仅显式设置 trajectory_dir 才会跳过场景选池。
+CubeSandbox 和需要发布镜像的 E2B 阶段需提供 `--registry`。CubeMaster 地址由 `--cube-url` 或 `CUBE_MASTER_URL` 指定，密钥通过 `CUBE_API_KEY` 传入。若后端通过另一个地址访问同一仓库，可用 `--cube-registry` 指定完整拉取前缀。HTTP 仓库需显式加 `--registry-http`。中断后重跑 `--phase cube` 恢复 job，`--force` 新建任务。检查覆盖率后将实际输出的绝对路径写入运行配置。仅显式设置 trajectory_dir 才会跳过场景选池。
 
 ```yaml
 replay:
@@ -119,6 +122,9 @@ E2B 通过环境变量 `E2B_API_URL`、`E2B_API_KEY` 连接。用 `--check-confi
 - CubeSandbox 可不指定场景，用 `--check-config` 检查本机工具和配置。提交后立即保存任务 ID。超时或中断后使用相同配置重跑 `--phase cube`，核验摘要、规格和服务端状态后恢复映射。用新的 `--mapping-out` 可重建丢失的映射。仅在确认需要新建任务时使用 `--force`。单独执行该阶段允许使用已验证平台及摘要的远端镜像。
 - E2B 若直接使用原始远端镜像，可运行 `template-builder --scenario swe-bench --provider e2b --phase e2b --image-source remote`，无需推仓前缀。构建派生镜像或选择 tag、push 仍需配置仓库。v2 状态查询遇到 404 或 410 时仅将该模板标为缺失，鉴权失败会停止查询。服务异常或记录身份不符时该模板报错，避免重复提交。先恢复原始记录或服务，再重试。新记录的校验和用于发现误编辑，不提供防篡改保证。
 - `--image-source remote --check-config` 默认按直接构建检查。显式选择 `--phase flatten` 仍需推仓前缀。v2 读取旧记录时忽略服务地址末尾的斜杠，保留网关路径。若存在身份校验和，先在本地核对，再查询服务端。
+- 映射元数据记录轨迹的逻辑模板与实际 ID。部分构建会清除改绑轨迹的过期 ID，复查覆盖率并补建缺失模板后再回放。升级旧映射时先不带 `--template` 执行一次 `--phase cube`，或另选 `--mapping-out`。任务文件损坏时先核查服务端，避免重复提交。
+- E2B 的 `--local-config` 读取构建阶段实际可见的本地镜像。若需先拉取远端原图，使用 `--image-source remote --phase pull,e2b --local-config`。本地预装超时使用 `--prebake-timeout`，默认 3600 秒，独立于子进程的 `--timeout`。两端默认按安全模式检查镜像清单，仅对可信内网的非安全仓库显式使用 `--registry-http`。
+- `--list` 列出各模板对应的轨迹文件。自动查找只匹配目标场景。旧脚本默认使用脚本所在仓库，仍可用 `AGENT_BENCH_ARTIFACTS_ROOT` 覆盖。
 
 ### 受限网络下构建
 

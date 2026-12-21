@@ -164,3 +164,43 @@ def test_debian_security_mirror_paths(tmp_path, suffix):
     assert f"deb {mirror}-security bullseye-security main" in result.stdout
     assert f"URIs: {mirror}{suffix}\nSuites: bookworm bookworm-updates" in result.stdout
     assert f"URIs: {mirror}-security\nSuites: bookworm-security" in result.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX sh and awk")
+@pytest.mark.parametrize("kind", ["folded", "third-party", "disabled"])
+def test_folded_and_empty_sources(tmp_path, kind):
+    import subprocess
+
+    parts = tmp_path / "sources.list.d"
+    parts.mkdir()
+    official = "https://deb.debian.org/debian"
+    lines = ["Types: deb", "URIs:", " https://third.invalid/debian"]
+    if kind != "third-party":
+        lines.append(" " + official)
+    if kind == "disabled":
+        lines.append("Enabled: no")
+    lines.extend(["Suites: bookworm", "Components: main", "Signed-By: /key"])
+    (parts / "debian.sources").write_text("\n".join(lines) + "\n")
+    script = (
+        network.APT.split("set -- -o")[0]
+        .replace(". /etc/os-release", "ID=debian")
+        .replace("/etc/apt/", str(tmp_path) + "/")
+    )
+    result = subprocess.run(
+        ["/bin/sh", "-ec", script + 'cat "$tmp/parts/debian.sources"'], capture_output=True, text=True, env={}
+    )
+    if kind == "folded":
+        assert result.returncode == 0
+        assert "URIs: " + official + "\nSuites: bookworm" in result.stdout
+        assert "third.invalid" not in result.stdout
+    else:
+        assert result.returncode != 0 and "--apt-base-only" in result.stderr
+
+
+def test_redact_token_and_url_boundaries(monkeypatch):
+    from template_builder.runner import redact
+
+    monkeypatch.setenv("E2B_ACCESS_TOKEN", "secret-token")
+    record = '{"endpoint":"https://host","contact":"ops@example.com"}'
+    assert redact(record) == record
+    assert redact("secret-token http://user:pass@proxy/") == "[redacted] http://[redacted]@proxy/"

@@ -19,27 +19,29 @@ SCENARIO_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 _SCENARIO_REPLAY_KEYS = frozenset({"workdir", "workdir_bootstrap_steps", "workdir_real_dir"})
 
 
-def _default_artifacts_root() -> Path:
+def _default_artifacts_root(scenario: str | None = None) -> Path:
     cwd = Path.cwd().resolve()
     for candidate in (cwd, *cwd.parents):
-        if any(
-            SCENARIO_NAME.fullmatch(p.parent.name) and p.is_dir() for p in (candidate / "artifacts").glob("*/traces")
-        ):
-            return candidate / "artifacts"
+        base = candidate / "artifacts"
+        if scenario is not None:
+            if SCENARIO_NAME.fullmatch(scenario) and (base / scenario / "traces").is_dir():
+                return base
+        elif any(SCENARIO_NAME.fullmatch(p.parent.name) and p.is_dir() for p in base.glob("*/traces")):
+            return base
     return SCENARIOS_ROOT
 
 
 SCENARIOS_ROOT = Path(__file__).resolve().parents[2] / "artifacts"
 
 
-def artifacts_root(root: Path | str | None = None) -> Path:
-    """Resolve the artifacts directory: explicit > env > module default."""
+def artifacts_root(root: Path | str | None = None, *, scenario: str | None = None) -> Path:
+    """Resolve the artifacts directory: explicit > env > matching checkout > module default."""
     if root is not None:
         return Path(root)
     env_root = os.environ.get(ARTIFACTS_ROOT_ENV)
     if env_root:
         return Path(env_root)
-    return _default_artifacts_root()
+    return _default_artifacts_root(scenario)
 
 
 def normalize_arch(value: str) -> str:
@@ -64,7 +66,7 @@ def host_arch() -> str:
 def scenario_dir(scenario: str, root: Path | str | None = None) -> Path:
     if not SCENARIO_NAME.fullmatch(scenario):
         raise ValueError(f"Invalid scenario {scenario!r}")
-    return artifacts_root(root).resolve() / scenario
+    return artifacts_root(root, scenario=scenario).resolve() / scenario
 
 
 def scenario_traces_dir(scenario: str, root: Path | str | None = None) -> Path:
@@ -120,7 +122,7 @@ def dataset_trajectory_dir(traces_dir: Path, arch: str | None = None) -> Path:
         arch_label = arch
     if architecture not in directories:
         raise ValueError(
-            f"replay scenario {traces_dir.name!r} has no trajectory directory for architecture {arch_label!r}"
+            f"replay scenario {traces_dir.parent.name!r} has no trajectory directory for architecture {arch_label!r}"
         )
     directory = directories[architecture]
     if not isinstance(directory, str) or not SCENARIO_NAME.fullmatch(directory):
@@ -149,10 +151,10 @@ def dataset_replay_defaults(traces_dir: Path) -> dict[str, Any]:
 
 def scenario_dataset_problem(scenario: str, root: Path | str | None = None) -> str | None:
     """Why ``scenario`` cannot serve as a runtime dataset, or None."""
-    base = artifacts_root(root)
-    traces_dir = scenario_traces_dir(scenario, root)
+    base = artifacts_root(root, scenario=scenario)
+    traces_dir = scenario_traces_dir(scenario, base)
     if not traces_dir.is_dir():
-        available = discover_scenarios(root)
+        available = discover_scenarios(base)
         return (
             f"replay scenario {scenario!r} has no dataset directory under "
             f"{base.as_posix()}/<scenario>/traces/; "

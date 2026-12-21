@@ -22,10 +22,10 @@ ARCHES = {"arm64": ("linux/arm64", "arm64 linux"), "x86": ("linux/amd64", "amd64
 
 def redact(message):
     text = str(message)
-    for name in ("E2B_API_KEY", "CUBE_API_KEY", "AENV_API_KEY"):
+    for name in ("E2B_ACCESS_TOKEN", "E2B_API_KEY", "CUBE_API_KEY", "AENV_API_KEY"):
         if value := os.getenv(name):
             text = text.replace(value, "[redacted]")
-    return re.sub(r"(?i)([a-z][a-z0-9+.-]*://)[^/\s]*@", r"\1[redacted]@", text)
+    return re.sub(r"(?i)([a-z][a-z0-9+.-]*://)[^/\s'\",<>]*@", r"\1[redacted]@", text)
 
 
 @contextmanager
@@ -240,15 +240,14 @@ def published_digest(publisher, backend, ctx):
     return next(iter(verified.values()))
 
 
-def registry_digest(ref: str, ctx: BuildContext) -> str | None:
-    """Return a matching manifest digest, never infer architecture from a tag."""
+def _registry_manifest(ref, ctx, *, verbose):
     result = ctx.runner.run(
         [
             "docker",
             "manifest",
             "inspect",
-            "--verbose",
-            *(["--insecure"] if ctx.options.get("registry_http", True) else []),
+            *(["--verbose"] if verbose else []),
+            *(["--insecure"] if ctx.options.get("registry_http", False) else []),
             ref,
         ],
         capture=True,
@@ -264,7 +263,27 @@ def registry_digest(ref: str, ctx: BuildContext) -> str | None:
         ):
             raise RegistryUnreachable(f"cannot reach {ref}")
         raise ValueError(f"cannot inspect {ref}: {result.stderr[-300:]}")
-    records = json.loads(result.stdout)
+    return json.loads(result.stdout)
+
+
+def index_contains(ref, digest, ctx):
+    """Confirm membership using the immutable index, not the mutable tag."""
+    index = _registry_manifest(ref, ctx, verbose=False)
+    if not isinstance(index, dict):
+        return False
+    os_name, cpu = platform_for(ctx.arch).split("/")
+    for item in index.get("manifests") or []:
+        platform = item.get("platform") or {}
+        if item.get("digest") == digest and platform.get("os") == os_name and platform.get("architecture") == cpu:
+            return True
+    return False
+
+
+def registry_digest(ref: str, ctx: BuildContext) -> str | None:
+    """Return a matching manifest digest, never infer architecture from a tag."""
+    records = _registry_manifest(ref, ctx, verbose=True)
+    if records is None:
+        return None
     if not isinstance(records, list):
         records = [records]
     os_name, cpu = platform_for(ctx.arch).split("/")

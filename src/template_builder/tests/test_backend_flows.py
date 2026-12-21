@@ -259,3 +259,34 @@ def test_e2b_echoed_marker_mismatch(monkeypatch, tmp_path):
         ),
     )
     assert e2b._existing([CASE], ctx)[CASE.template]["buildStatus"] == "query-error"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("remote", ["e2b"]),
+        ("registry", ["pull", "tag", "push", "e2b"]),
+        ("flat", ["pull", "flatten", "e2b"]),
+        ("e2bready", ["pull", "flatten", "prebake", "e2b"]),
+    ],
+)
+def test_e2b_phase_plan_consistent(source, expected, tmp_path, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    flags = ["--scenario", "demo", "--provider", "e2b", "--artifacts-root", str(tmp_path), "--image-source", source]
+    if source != "remote":
+        flags += ["--registry", "test.internal"]
+    seen = []
+    monkeypatch.setattr(cli.sm, "load_cases", lambda *a, **kw: [CASE])
+    monkeypatch.setattr(e2b, "preflight", lambda cases, ctx: seen.append(list(ctx.phases)) or [])
+    monkeypatch.setattr(e2b, "check_config", lambda *_: [])
+    monkeypatch.setattr(e2b, "prepare", lambda *_: [])
+    monkeypatch.setattr(e2b, "HANDLERS", {k: lambda *_: 0 for k in e2b.PHASES})
+    for extra in (["--check-config"], ["--dry-run"], [], ["--list"]):
+        assert cli.main(flags + extra) == 0
+    assert seen == [expected] * 3
+    assert f"phases={expected}" in caplog.text and CASE.replays[0] in caplog.text
+    assert "registry.invalid" not in caplog.text
+
+
+def test_group_only_user_is_not_empty():
+    assert e2b.runtime_spec(dict(user=":1000", env=[], workdir="/"))["user"] == "root"

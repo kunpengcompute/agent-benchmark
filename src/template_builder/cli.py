@@ -102,12 +102,18 @@ def build_parser(registry: Mapping[str, ProviderSpec] | None = None):
     for name in ("apt-mirror", "build-network"):
         common.add_argument("--" + name, default=argparse.SUPPRESS)
     common.add_argument("--apt-base-only", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
+    common.add_argument(
+        "--registry-http",
+        action=argparse.BooleanOptionalAction,
+        default=argparse.SUPPRESS,
+        help="Allow an insecure registry for manifest checks",
+    )
     common.add_argument("--build-proxy", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
     common.add_argument("--cpu", help="CPU cores", type=_positive_int, default=argparse.SUPPRESS)
     common.add_argument("--memory", help="Memory in MiB", type=_positive_int, default=argparse.SUPPRESS)
     common.add_argument("--timeout", help="Build timeout in seconds", type=_positive_int, default=argparse.SUPPRESS)
     owners: dict[str, set[str]] = {dest: set(registry) for dest in ("registry", "cpu", "memory", "timeout")}
-    for key in ("apt_base_only", "build_proxy", "build_network", "apt_mirror", "pull_registry"):
+    for key in ("registry_http", "apt_base_only", "build_proxy", "build_network", "apt_mirror", "pull_registry"):
         owners[key] = {n for n, s in registry.items() if key in getattr(s.load(), "DEFAULTS", {})}
     commands: dict[str, CommandInfo] = {}
     _add_provider_groups(parser, registry, owners, commands)
@@ -293,7 +299,7 @@ def _main(argv, registry):
     except ValueError as exc:
         logger.error("%s", redact(exc))
         return 2
-    artifacts_root = scen.artifacts_root(raw.get("artifacts_root"))
+    artifacts_root = scen.artifacts_root(raw.get("artifacts_root"), scenario=scenario)
     arch = scen.normalize_arch(raw.get("arch", "x86")) if "arch" in raw else scen.host_arch()
     cli_values = {dest: raw[dest] for dest in owners if not dest.startswith("cmd__") and dest in raw}
     mapping_out: Path | None = None
@@ -324,15 +330,17 @@ def _main(argv, registry):
     except ValueError as exc:
         logger.error("ERROR: %s", redact(exc))
         return 1
+    if "phase" not in raw and hasattr(module, "default_phases"):
+        phases = module.default_phases(merged)
     if args.dry_run or args.list:
         for key, value in (("registry", "registry.invalid/preview"), ("cube_url", "http://cube.invalid")):
+            if key == "registry" and hasattr(module, "needs_registry") and not module.needs_registry(merged, phases):
+                continue
             if key in merged and merged[key] is None and sources.get(key) == "default":
                 merged[key], sources[key] = value, "preview only"
     if args.dry_run:
         logger.info("network/credential preflight skipped")
     option_problems = []
-    if args.check_config and "phase" not in raw and hasattr(module, "check_config_phases"):
-        phases = module.check_config_phases(merged)
     if hasattr(module, "validate_phases"):
         option_problems = module.validate_phases(merged, () if terminal_name else phases)
     elif hasattr(module, "validate_options"):
@@ -401,6 +409,8 @@ def _main(argv, registry):
                 case.remote,
                 (module.build_image_ref(case, ctx) if hasattr(module, "build_image_ref") else ctx.target(case)),
             )
+            for replay in case.replays:
+                logger.info("  %s", replay)
         return 0
     if command is not None:
         return command.handler(cases, ctx)
