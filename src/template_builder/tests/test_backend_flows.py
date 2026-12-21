@@ -290,3 +290,20 @@ def test_e2b_phase_plan_consistent(source, expected, tmp_path, monkeypatch, capl
 
 def test_group_only_user_is_not_empty():
     assert e2b.runtime_spec(dict(user=":1000", env=[], workdir="/"))["user"] == "root"
+
+
+@pytest.mark.parametrize("producer", [True, False])
+def test_pipe_failure_tail(tmp_path, monkeypatch, producer):
+    import subprocess
+    import sys
+    from template_builder.runner import Runner
+
+    monkeypatch.setenv("E2B_API_KEY", "secret-value")
+    fail = [sys.executable, "-c", "import sys;print('x'*2048+' detail secret-value',file=sys.stderr);sys.exit(7)"]
+    ok = [sys.executable, "-c", "pass"]
+    log = tmp_path / "pipe.log"
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        Runner().pipe(fail if producer else ok, ok if producer else fail, log)
+    assert error.value.returncode == 7
+    assert len(error.value.stderr) <= 1024 and error.value.stderr.endswith("detail [redacted]")
+    assert "secret-value" not in log.read_text()

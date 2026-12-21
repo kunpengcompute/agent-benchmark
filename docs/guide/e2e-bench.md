@@ -116,7 +116,19 @@ To add a scenario under `artifacts/<scenario>/`, supply `traces/dataset.yaml`, t
 
 Exit codes are 0 for success, 1 for configuration or execution failures, 2 for usage errors and 130 for interruption. See `images/logs/<provider>/<arch>/failures.json` and keep backend and registry options when retrying failed phases. Successful retries clear resolved entries while keeping other templates and unselected phases. Check the redacted subprocess output at the end of the failure log.
 
-#### Incremental builds and recovery
+### Incremental builds and recovery
+
+For image preparation on a restricted build host, run the following command with a reachable internal registry. Append `--check-config` to check the selected phases without building.
+
+```bash
+template-builder --scenario swe-bench --provider e2b --phase pull,flatten --registry registry.internal/bench --no-build-proxy
+```
+
+Only the `e2b` phase needs E2B credentials and contacts the E2B service during configuration checks. Image preparation still needs access to the source and destination registries. Adding `prebake` requires reachable APT sources. Use a positive integer for `--prebake-timeout` and the CubeSandbox alias `--template-timeout`. Invalid CLI values exit with code 2.
+
+`--inspect` reads source image configuration without a push registry. `--status` needs the target prefix for derived images. If local inspection or export/import fails, check the redacted message in the case log and `failures.json`.
+
+When upgrading a nonempty CubeSandbox mapping without `bindings`, any missing or invalid template ID or failed case stops publication with exit code 1. Both old files remain intact. Correct the failure and repeat the full cube phase. Each file is replaced separately. If metadata replacement fails, the builder rolls back the map. After a host crash, verify coverage and both files before replay.
 
 - AgentENV checks selected names when the aenv phase runs. Ready templates skip pull, tag and push. Explicit image-only phases still run. With `--force`, image phases run again and ready templates are still reused.
 - CubeSandbox accepts `--check-config` without a scenario for local tool and configuration checks. It saves the job ID on submission. After interruption, repeat `--phase cube` with the same settings. The builder verifies the digest, request settings and live status before restoring the mapping. Use a fresh `--mapping-out` to regenerate a missing map. Use `--force` only to submit a new job. The cube phase alone can use a published image with a verified platform and digest after local cleanup.

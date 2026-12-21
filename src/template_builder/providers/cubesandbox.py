@@ -6,14 +6,16 @@ import logging
 import os
 import re
 import shutil
+import tempfile
 import time
 import uuid
+from pathlib import Path
 from urllib.parse import urlencode
 
 from template_builder import runner
 from template_builder.providers.network import APT, docker_network, validate_network
 from template_builder.contracts import PhaseOutcome
-from template_builder.providers.common import ApiError, api_json, save_json, valid_url, validate
+from template_builder.providers.common import ApiError, api_json, positive_int, save_json, valid_url, validate
 
 logger = logging.getLogger(__name__)
 PHASES = DEFAULT_PHASES = ("pull", "build", "smoke", "push", "cube")
@@ -67,7 +69,7 @@ def add_cli_options(parser):
         group.add_argument("--" + flag)
     for flag in ("http-timeout", "poll-interval", "smoke-timeout"):
         group.add_argument("--" + flag, type=float)
-    group.add_argument("--template-timeout", type=int, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    group.add_argument("--template-timeout", type=positive_int, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     group.add_argument("--cube-node", action="append")
 
 
@@ -384,15 +386,37 @@ def _read_mapping(ctx, cases, source=None):
     bindings = old.get("bindings")
     if bindings is None:
         # Legacy metadata cannot prove which logical template owned an ID.
-        selected = {case.template for case in cases}
-        if any(source[k] not in selected for k in mapping if k in source):
+        covered = {k for case in cases for k in case.replays if source.get(k) == case.template}
+        if (mapping.keys() & source.keys()) - covered:
             raise ValueError(
                 "legacy mapping lacks template ownership; refresh all templates or use a new --mapping-out"
             )
-        return {}
+        return None
     if not isinstance(bindings, dict):
         raise ValueError("invalid mapping bindings")
     return {k: v for k, v in mapping.items() if k in source and bindings.get(k) == {"template": source[k], "id": v}}
+
+
+def _publish_mapping(path, mapping, identity):
+    """Stage both files and roll back the map if metadata publication fails."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / "mapping.json"
+        meta = Path(tmp) / "metadata.json"
+        backup = Path(tmp) / "previous.json"
+        save_json(staged, mapping)
+        save_json(meta, identity)
+        if path.exists():
+            shutil.copyfile(path, backup)
+        staged.replace(path)
+        try:
+            meta.replace(path.with_suffix(".meta.json"))
+        except BaseException:
+            if backup.exists():
+                backup.replace(path)
+            else:
+                path.unlink()
+            raise
 
 
 def post_run(cases, ctx):
@@ -401,18 +425,25 @@ def post_run(cases, ctx):
     source = json.loads((ctx.traces_dir / "image-map.json").read_text("utf8"))
     mapping = _read_mapping(ctx, cases, source)
     path = ctx.mapping_out
-    meta = path.with_suffix(".meta.json")
+    upgrading = mapping is None
+    if upgrading:
+        mapping = {}
     identity = dict(_identity(ctx), generated_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     for case in cases:
         out = ctx.outcome(case.template, BUILD_PHASE)
-        if out and out.code in (0, 2) and out.data.get("template_id"):
-            mapping.update({k: out.data["template_id"] for k in case.replays if source.get(k) == case.template})
-    if not mapping and not path.exists():
+        tid = out.data.get("template_id") if out and out.code in (0, 2) else None
+        if isinstance(tid, str) and re.fullmatch("tpl-[A-Za-z0-9_-]+", tid):
+            mapping.update({k: tid for k in case.replays if source.get(k) == case.template})
+        elif upgrading:
+            logger.warning(
+                "Legacy mapping preserved: %s has no valid template ID; retry the full upgrade", case.template
+            )
+            return 1
+    if not mapping:
         logger.warning("No templates mapped; no mapping written")
-        return 0
+        return 1
     identity["bindings"] = {key: {"template": source[key], "id": value} for key, value in mapping.items()}
-    save_json(meta, identity)
-    save_json(path, mapping)
+    _publish_mapping(path, mapping, identity)
     logger.info(
         "%d/%d replays mapped\nreplay:\n  template_manifest: %s",
         len(mapping),

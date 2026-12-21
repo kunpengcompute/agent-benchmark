@@ -20,7 +20,7 @@ from urllib.parse import urlencode
 from template_builder import runner
 from template_builder.providers.network import APT, docker_network, pull_ref, validate_network, PROXIES
 from template_builder.contracts import PhaseOutcome, TerminalCommand
-from template_builder.providers.common import ApiError, api_json, save_json, valid_url, validate
+from template_builder.providers.common import ApiError, api_json, positive_int, save_json, valid_url, validate
 
 logger = logging.getLogger(__name__)
 PHASES = ("pull", "tag", "push", "flatten", "prebake", "e2b")
@@ -62,7 +62,7 @@ def add_cli_options(parser):
     group = parser.add_argument_group("E2B", argument_default=argparse.SUPPRESS)
     group.add_argument("--image-source", choices=SOURCES)
     group.add_argument("--log-dir")
-    group.add_argument("--prebake-timeout", type=int, help="Local package installation timeout in seconds")
+    group.add_argument("--prebake-timeout", type=positive_int, help="Local package installation timeout in seconds")
     group.add_argument("--e2b-api-version", choices=("sdk", "v2"))
     group.add_argument(
         "--preconfigured-image",
@@ -90,7 +90,9 @@ def default_phases(options):
 
 
 def needs_registry(options, phases):
-    return options.get("image_source") != "remote" or bool(set(phases) - {"pull", BUILD_PHASE})
+    return (BUILD_PHASE in phases and options.get("image_source") != "remote") or bool(
+        set(phases) - {"pull", BUILD_PHASE}
+    )
 
 
 def validate_phases(options, phases):
@@ -123,7 +125,7 @@ def config_problems():
 
 
 def preflight(cases, ctx):
-    errors = config_problems()
+    errors = config_problems() if BUILD_PHASE in ctx.phases else []
     if (
         set(ctx.phases) - {"e2b"} or ctx.options.get("local_config") or ctx.options.get("image_source") != "remote"
     ) and not shutil.which("docker"):
@@ -143,7 +145,7 @@ def list_e2b_templates():
 
 
 def check_config(cases, ctx):
-    if not config_problems():
+    if BUILD_PHASE in ctx.phases and not config_problems():
         try:
             if ctx.options["e2b_api_version"] == "v2":
                 _api("/sandboxes")
@@ -221,10 +223,17 @@ def fetch_image_config(remote, arch):
 
 
 def _local_config(remote, arch):
-    record = json.loads(subprocess.check_output(["docker", "image", "inspect", remote], timeout=30))[0]
+    try:
+        raw = subprocess.check_output(["docker", "image", "inspect", remote], timeout=30, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as exc:
+        detail = runner.redact((exc.stderr or b"").decode(errors="replace")).strip()[-400:]
+        raise ValueError(
+            f"docker image inspect failed for {remote}: {detail}; check local image or use --phase pull,e2b"
+        ) from exc
+    record = json.loads(raw)[0]
     if record["Os"] + "/" + record["Architecture"] != runner.platform_for(arch):
         raise ValueError("wrong platform")
-    cfg = record["Config"]
+    cfg = record.get("Config") or {}
     return dict(
         env=cfg.get("Env") or [],
         workdir=cfg.get("WorkingDir") or "/",
@@ -647,7 +656,12 @@ def _report(cases, ctx, status):
 
 
 COMMANDS = (
-    TerminalCommand("status", "Check template readiness", lambda cases, ctx: _report(cases, ctx, True)),
+    TerminalCommand(
+        "status",
+        "Check template readiness",
+        lambda cases, ctx: _report(cases, ctx, True),
+        validation_phases=(BUILD_PHASE,),
+    ),
     TerminalCommand("inspect", "Inspect image configuration", lambda cases, ctx: _report(cases, ctx, False)),
 )
 HANDLERS = {

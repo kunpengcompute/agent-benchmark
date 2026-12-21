@@ -116,7 +116,19 @@ E2B 通过环境变量 `E2B_API_URL`、`E2B_API_KEY` 连接。用 `--check-confi
 
 退出码 0 表示成功，1 表示配置或执行失败，2 表示用法错误，130 表示中断。失败详情见 `images/logs/<provider>/<arch>/failures.json`。按提示重跑失败阶段时保留原有仓库和后端参数。 重跑成功后清理已解决的失败记录，保留未选模板和未执行阶段的记录。失败日志末尾包含脱敏的子进程输出。
 
-#### 增量构建和故障恢复
+### 增量构建和故障恢复
+
+在绿区构建机上准备镜像时，将下方地址换成可达的内网仓库。追加 `--check-config` 可以只检查所选阶段的配置。
+
+```bash
+template-builder --scenario swe-bench --provider e2b --phase pull,flatten --registry registry.internal/bench --no-build-proxy
+```
+
+只有包含 `e2b` 阶段时，构建预检才要求 E2B 凭据，配置检查才会探测 E2B 服务。准备镜像仍需具备源仓库和目标仓库的访问权限。增加 `prebake` 阶段还需要可达的 APT 源。`--prebake-timeout` 和 CubeSandbox 的兼容参数 `--template-timeout` 都要求正整数，命令行传入非法值返回 2。
+
+`--inspect` 只读取源镜像配置，无需推送仓库。查询派生镜像的 `--status` 仍需目标仓库前缀。本地镜像检查或导出导入失败时，可在模板日志和 `failures.json` 中查看脱敏错误摘要。
+
+升级不含 `bindings` 的非空 CubeSandbox 旧映射时，任一选中模板失败或缺少有效 ID 都会返回 1，保留原映射和元数据。排除故障后重新执行全量 cube 阶段。两个文件分别替换，元数据替换报错时回滚映射。主机意外断电后，回放前应重新核对两份文件和映射覆盖率。
 
 - AgentENV 在包含 `aenv` 阶段时查询模板。就绪项跳过拉取、打标签和推送。单独选择镜像阶段仍会执行。使用 `--force` 可重做镜像阶段，已就绪的模板仍会复用。同名冲突仅检查选中的模板。
 - CubeSandbox 可不指定场景，用 `--check-config` 检查本机工具和配置。提交后立即保存任务 ID。超时或中断后使用相同配置重跑 `--phase cube`，核验摘要、规格和服务端状态后恢复映射。用新的 `--mapping-out` 可重建丢失的映射。仅在确认需要新建任务时使用 `--force`。单独执行该阶段允许使用已验证平台及摘要的远端镜像。

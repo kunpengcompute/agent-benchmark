@@ -15,18 +15,12 @@ from template_builder import scenario_manifest as sm
 from template_builder.contracts import BuildContext, TerminalCommand
 from template_builder.pipeline import run_pipeline, validate_provider_contract
 from template_builder.providers import REGISTRY, ProviderSpec
+from template_builder.providers.common import positive_int as _positive_int
 from template_builder.runner import Runner, redact
 
 logger = logging.getLogger(__name__)
 
 _RUNTIME_PROVIDER = {"aenv": "aenv-go", "aenv-go": "aenv-go", "e2b": "e2b", "cubesandbox": "cubesandbox"}
-
-
-def _positive_int(value: str) -> int:
-    number = int(value)
-    if number <= 0:
-        raise argparse.ArgumentTypeError("must be a positive integer")
-    return number
 
 
 def _add_provider_groups(parser, registry: Mapping[str, ProviderSpec], owners, commands):
@@ -342,7 +336,7 @@ def _main(argv, registry):
         logger.info("network/credential preflight skipped")
     option_problems = []
     if hasattr(module, "validate_phases"):
-        option_problems = module.validate_phases(merged, () if terminal_name else phases)
+        option_problems = module.validate_phases(merged, command.validation_phases if command else phases)
     elif hasattr(module, "validate_options"):
         option_problems = module.validate_options(merged)
     if option_problems:
@@ -407,7 +401,9 @@ def _main(argv, registry):
                 case.template,
                 len(case.replays),
                 case.remote,
-                (module.build_image_ref(case, ctx) if hasattr(module, "build_image_ref") else ctx.target(case)),
+                case.remote
+                if phases == ["pull"]
+                else (module.build_image_ref(case, ctx) if hasattr(module, "build_image_ref") else ctx.target(case)),
             )
             for replay in case.replays:
                 logger.info("  %s", replay)

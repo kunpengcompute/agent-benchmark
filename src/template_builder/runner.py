@@ -134,7 +134,9 @@ class Runner:
         if self.dry_run:
             return
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        with _stream_log(log_path) as log:
+        tail = [""]
+        failure = None
+        with _stream_log(log_path, tail) as log:
             processes = []
             try:
                 with self._lock:
@@ -151,7 +153,8 @@ class Runner:
                     self._procs.add(consumer)
                 for proc in reversed(processes):
                     if proc.wait():
-                        raise subprocess.CalledProcessError(proc.returncode, proc.args)
+                        failure = proc
+                        break
             finally:
                 for proc in processes:
                     if proc.poll() is None:
@@ -159,6 +162,10 @@ class Runner:
                     proc.wait()
                 with self._lock:
                     self._procs.difference_update(processes)
+        if failure is not None:
+            raise subprocess.CalledProcessError(
+                failure.returncode, failure.args, stderr=tail[0].strip() or f"see {log_path}"
+            )
 
     def cancel_all(self) -> None:
         self.cancelled.set()

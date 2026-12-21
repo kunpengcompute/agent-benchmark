@@ -29,6 +29,7 @@ class TerminalCommand:
     help: str
     handler: Callable[[list[TemplateCase], BuildContext], int]
     needs_cases: bool = True
+    validation_phases: tuple[str, ...] = ()
 
 
 @dataclass

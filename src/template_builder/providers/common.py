@@ -1,5 +1,6 @@
 """Shared validation and atomic state persistence."""
 
+import argparse
 import json
 import math
 import re
@@ -34,6 +35,13 @@ def valid_url(value, *, allow_path=False):
         )
     except (ValueError, TypeError, AttributeError):
         return False
+
+
+def positive_int(value: str) -> int:
+    number = int(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return number
 
 
 def validate(options, defaults, nullable=()):

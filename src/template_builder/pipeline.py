@@ -78,6 +78,14 @@ def _apply_outcome(case, phase, outcome, ctx, failures, survived):
         survived.append(case)
     else:
         logger.info("  FAIL %s [%s]: %s", case.template, phase, outcome.error)
+        if ctx.logs_dir and not ctx.dry_run and not outcome.log_path:
+            try:
+                path = ctx.log_path(case)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("a", encoding="utf8") as log:
+                    log.write(f"\n[{phase}] {outcome.error}\n")
+            except OSError as exc:
+                logger.warning("Could not append failure log: %s", redact(str(exc)))
         failures.setdefault(
             case.template,
             Failure(phase, outcome.error, outcome.log_path or (str(ctx.log_path(case)) if ctx.logs_dir else None)),

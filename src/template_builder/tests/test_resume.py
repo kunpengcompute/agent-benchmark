@@ -527,3 +527,104 @@ def test_local_metadata_follows_pull(ctx, monkeypatch, initial):
     state["workdir"] = "/new"
     assert e2b.build(CASE, ctx).code == 0
     assert json.loads(e2b._marker(CASE, ctx).read_text())["image_digest"] == "new"
+
+
+@pytest.mark.parametrize(
+    "second", [None, PhaseOutcome(1), PhaseOutcome(0), PhaseOutcome(2, data={"template_id": "bad"})]
+)
+def test_legacy_upgrade_requires_every_result(ctx, second):
+    path = ctx.mapping_out
+    meta = path.with_suffix(".meta.json")
+    path.write_text(json.dumps({"a.json": "tpl-old", "b.json": "tpl-other"}))
+    meta.write_text(json.dumps(cube._identity(ctx)))
+    before = path.read_bytes(), meta.read_bytes()
+    other = TemplateCase("other", ("b.json",), "source/b:v1", "arm64")
+    ctx.outcome = lambda name, _: PhaseOutcome(2, data={"template_id": "tpl-new"}) if name == "demo" else second
+    assert cube.post_run([CASE, other], ctx) == 1
+    assert (path.read_bytes(), meta.read_bytes()) == before
+    ctx.outcome = lambda *_: PhaseOutcome(1)
+    assert cube.post_run([CASE, other], ctx) == 1
+    assert (path.read_bytes(), meta.read_bytes()) == before
+    ctx.outcome = lambda name, _: PhaseOutcome(2, data={"template_id": "tpl-" + name})
+    assert cube.post_run([CASE, other], ctx) == 0
+    assert json.loads(path.read_bytes()) == {"a.json": "tpl-demo", "b.json": "tpl-other"}
+    assert len(json.loads(meta.read_bytes())["bindings"]) == 2
+
+
+@pytest.mark.parametrize("existing", [True, False])
+def test_mapping_rollback_on_metadata_failure(ctx, monkeypatch, existing):
+    path = ctx.mapping_out
+    meta = path.with_suffix(".meta.json")
+    if existing:
+        path.write_bytes(b'{"a.json":"tpl-old"}')
+        meta.write_bytes(b"{}")
+    replace = type(path).replace
+
+    def fail(src, dst):
+        if dst == meta:
+            raise OSError("metadata unavailable")
+        return replace(src, dst)
+
+    monkeypatch.setattr(type(path), "replace", fail)
+    with pytest.raises(OSError, match="metadata unavailable"):
+        cube._publish_mapping(path, {"a.json": "tpl-new"}, {"bindings": {}})
+    if existing:
+        assert path.read_bytes() == b'{"a.json":"tpl-old"}' and meta.read_bytes() == b"{}"
+    else:
+        assert not path.exists() and not meta.exists()
+
+
+@pytest.mark.parametrize("phases", ["pull", "pull,flatten", "pull,flatten,prebake"])
+def test_e2b_image_only_check(tmp_path, monkeypatch, phases):
+    monkeypatch.setattr(e2b.shutil, "which", lambda _: "docker")
+    monkeypatch.setattr(e2b, "config_problems", lambda: pytest.fail("unexpected credential check"))
+    monkeypatch.setattr(e2b, "_api", lambda *_: pytest.fail("unexpected API probe"))
+    flags = ["--provider", "e2b", "--phase", phases, "--check-config", "--e2b-api-version", "v2"]
+    if phases != "pull":
+        assert cli.main(flags) == 1
+        flags += ["--registry", "test.internal"]
+    assert cli.main(flags) == 0
+
+
+def test_inspect_without_registry_and_local_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli.sm, "load_cases", lambda *a, **kw: [CASE])
+    monkeypatch.setattr(e2b.shutil, "which", lambda _: "docker")
+    monkeypatch.setenv("E2B_API_URL", "http://example.invalid")
+    monkeypatch.setenv("E2B_API_KEY", "test-secret")
+    flags = [
+        "--scenario",
+        "demo",
+        "--provider",
+        "e2b",
+        "--arch",
+        "arm64",
+        "--artifacts-root",
+        str(tmp_path),
+        "--local-config",
+        "--e2b-api-version",
+        "v2",
+    ]
+    monkeypatch.setattr(
+        subprocess, "check_output", lambda *a, **kw: b'[{"Os":"linux","Architecture":"arm64","Config":null,"Id":"abc"}]'
+    )
+    assert cli.main(flags + ["--list", "--phase", "pull"]) == 0
+    assert cli.main(flags + ["--inspect"]) == 0
+    assert cli.main(flags + ["--status"]) == 1
+
+    def missing(args, **kw):
+        assert kw["stderr"] == subprocess.PIPE
+        raise subprocess.CalledProcessError(1, args, output=b"private config", stderr=b"missing image test-secret")
+
+    monkeypatch.setattr(subprocess, "check_output", missing)
+    assert cli.main(flags + ["--image-source", "remote", "--log-dir", str(tmp_path)]) == 1
+    failures = (tmp_path / "failures.json").read_text()
+    log = next(tmp_path.glob("*.log")).read_text()
+    for text in (log, failures):
+        assert "missing image [redacted]" in text and "pull,e2b" in text
+        assert "test-secret" not in text and "private config" not in text
+
+
+@pytest.mark.parametrize(("provider", "flag"), [("cubesandbox", "--template-timeout"), ("e2b", "--prebake-timeout")])
+def test_nonpositive_provider_timeout(provider, flag):
+    for value in ("0", "-1"):
+        assert cli.main(["--provider", provider, flag, value]) == 2
