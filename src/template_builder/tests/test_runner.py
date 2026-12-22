@@ -36,12 +36,12 @@ def test_runner_success_and_failure():
 
 def test_arch_ok_uses_inspect_output(monkeypatch):
     monkeypatch.setattr(
-        rtools.subprocess,
+        rtools.Runner,
         "run",
         lambda *a, **k: subprocess.CompletedProcess(a[0], 0, "amd64 linux\n", ""),
     )
-    assert rtools.arch_ok("img", "x86") is True
-    assert rtools.arch_ok("img", "arm64") is False
+    assert rtools.arch_ok("img", "x86", rtools.Runner()) is True
+    assert rtools.arch_ok("img", "arm64", rtools.Runner()) is False
 
 
 def test_build_context_target_delegates_to_provider_module():
@@ -70,3 +70,63 @@ def test_build_context_target_delegates_to_provider_module():
     assert ctx.target(CASE) == "custom-target"
     ctx.record_outcome("t1", "pull", PhaseOutcome(0))
     assert ctx.outcome("t1", "pull").code == 0
+
+
+def test_blocked_inspect_is_tracked_and_cancelled(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    executor = rtools.Runner()
+    started = threading.Event()
+    popen = subprocess.Popen
+
+    def block(args, **kwargs):
+        assert args[:3] == ["docker", "image", "inspect"]
+        child = popen([sys.executable, "-c", "import time;time.sleep(30)"], **kwargs)
+        started.set()
+        return child
+
+    monkeypatch.setattr(subprocess, "Popen", block)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        task = pool.submit(rtools.arch_ok, "example:v1", "arm64", executor)
+        assert started.wait(5)
+        executor.cancel_all()
+        assert not task.result(timeout=5)
+    assert not executor._procs
+
+
+def test_inspect_timeout_does_not_trigger_pull(monkeypatch):
+    from types import SimpleNamespace
+
+    import pytest
+
+    executor = rtools.Runner()
+
+    def timeout(args, **kwargs):
+        assert args[1:3] == ["image", "inspect"] and kwargs["timeout"] == 30
+        return subprocess.CompletedProcess(args, 124, "", "timeout")
+
+    monkeypatch.setattr(executor, "run", timeout)
+    with pytest.raises(TimeoutError):
+        rtools.pull_handler(CASE, SimpleNamespace(dry_run=False, force=False, runner=executor, arch=CASE.arch))
+
+
+def test_inspect_timeout_does_not_retag(monkeypatch):
+    from types import SimpleNamespace
+
+    import pytest
+
+    executor = rtools.Runner()
+
+    def inspect(args, **kwargs):
+        assert args[1:3] == ["image", "inspect"] and kwargs["timeout"] == 30
+        if args[-1] == CASE.remote:
+            return subprocess.CompletedProcess(args, 0, "amd64 linux", "")
+        return subprocess.CompletedProcess(args, 124, "", "timeout")
+
+    monkeypatch.setattr(executor, "run", inspect)
+    with pytest.raises(TimeoutError):
+        rtools.tag_handler(
+            CASE,
+            SimpleNamespace(dry_run=False, force=False, runner=executor, arch=CASE.arch, target=lambda _: "target"),
+        )

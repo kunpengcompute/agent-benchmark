@@ -133,3 +133,23 @@ def test_cli_interrupt_exit(monkeypatch):
 
     monkeypatch.setattr(cli, "run_pipeline", interrupt)
     assert cli.main(["--scenario", "osworld", "--dry-run"]) == 130
+
+
+def test_parallel_progress_and_case_logs(tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("E2B_API_KEY", "hidden-key")
+    caplog.set_level("INFO")
+
+    def build(case, ctx):
+        return PhaseOutcome(1, "failed hidden-key") if case.template == "t1" else 2
+
+    provider = _provider({"build": build})
+    ctx = _ctx(logs_dir=tmp_path)
+    summary = run_pipeline(CASES, ctx, provider, ("build",), jobs=2)
+    assert summary.failures["t1"].error == "failed [redacted]"
+    assert "failed [redacted]" not in caplog.text and "hidden-key" not in caplog.text
+    for case, label in zip(CASES, ["FAIL", "SKIP"], strict=True):
+        status = f"{label} {case.template} [build]"
+        assert caplog.text.count(status) == 1
+        text = ctx.log_path(case).read_text()
+        assert status in text and "hidden-key" not in text
+    assert "failed [redacted]" in ctx.log_path(CASES[0]).read_text()

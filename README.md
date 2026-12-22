@@ -44,14 +44,23 @@ pip install -e ".[cubesandbox]"     # --provider cubesandbox
 ## 快速开始
 
 ```bash
+pip install -e .
+
 # 1) 冒烟：内存假后端，不连任何服务，几秒钟
 bench-core --provider fake --config config/common/browser.yaml --create-only -n 1
 
-# 2) 真实后端（AgentENV）：先改 config/common/replay-ephemeral.yaml 的 aenv: 块
-bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8 --test-duration 600
+# 2) 检查 SWE-bench，预演不会访问后端
+template-builder --list
+template-builder --scenario swe-bench --dry-run
+
+# 3) 先登录 AENV CLI，确认 Docker 可用、仓库可写且后端能拉取
+template-builder --scenario swe-bench --jobs 4
+
+# 4) 确认构建成功，按下文配置 aenv 后回放
+bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario swe-bench -n 8 --test-duration 600
 ```
 
-第 2 步的 `aenv:` 块要改三处：
+第 4 步的 `aenv:` 块要改三处：
 
 - `template` 在场景模式下仅作兜底，模板名由 image-map.json 决定；
 - `env.E2B_ACCESS_TOKEN` / `env.E2B_API_KEY` 贴密钥（保留 `your_*_here` 占位符则回落 `~/.e2b/config.json`）；
@@ -74,11 +83,8 @@ bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8 --t
 使用 AENV、CubeSandbox 或 E2B 回放前，先为目标后端构建模板。fake 和 docker 可跳过这一步。AENV 需要已登录的 CLI 和可写、后端可达的镜像仓库。
 
 ```bash
-pip install -e .
-template-builder --list
 template-builder --scenario osworld --dry-run
 template-builder --scenario osworld
-template-builder --scenario swe-bench --jobs 4
 template-builder --scenario webarena
 bash artifacts/webarena/images/pull-sites.sh
 ```

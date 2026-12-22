@@ -114,7 +114,14 @@ E2B 通过环境变量 `E2B_API_URL`、`E2B_API_KEY` 连接。用 `--check-confi
 
 新增场景时，在 `artifacts/<scenario>/` 下准备 `traces/dataset.yaml`、轨迹池和 `traces/image-map.json`（文件名到模板名），再写 `images/manifest.csv`，列为 `template,image_arm64,image_x86`。SWE-bench 保留旧列 `instance_id,replay_file,image_arm64,image_x86`。用两个架构的 `--list` 检查全部轨迹和标签。模板集合必须一致。`--template` 用于筛选，不能用 `--name` 重命名。新增后端需在 `src/template_builder/providers/` 实现阶段处理函数和选项校验，注册到 REGISTRY，并补充预演和失败测试。
 
-退出码 0 表示成功，1 表示配置或执行失败，2 表示用法错误，130 表示中断。失败详情见 `images/logs/<provider>/<arch>/failures.json`。按提示重跑失败阶段时保留原有仓库和后端参数。 重跑成功后清理已解决的失败记录，保留未选模板和未执行阶段的记录。失败日志末尾包含脱敏的子进程输出。
+退出码 0 表示成功，1 表示配置或执行失败，2 表示用法错误，130 表示中断。失败详情见 `images/logs/<provider>/<arch>/failures.json`。重试命令按失败阶段分组，保留显式传入的仓库、后端、路径和并发选项。它不会复制环境变量，也会省略 `--force`。重试前确认环境和 `build.yaml` 未变化。重跑成功后清理已解决的失败记录，保留未选模板和未执行阶段的记录。失败日志末尾包含脱敏的子进程输出。
+
+### 恢复与验收
+
+- CubeSandbox 在 POST 前保存 `request.json`。如果 `job.json` 缺失或请求 ID 不匹配，先按 `requestID` 向 CubeMaster 核对任务。找到对应任务后恢复匹配的记录，再运行 `--phase cube`。只有确认需要新任务时才加 `--force`，否则可能重复分发。
+- E2B 的 `flat` 和 `e2bready` 在 `images/state/e2b/<arch>/images/<类型>/<模板>.json` 记录来源、配置摘要、转换参数和发布摘要。分机构建时同步可信的对应记录，并保持镜像前缀、架构和转换参数一致。旧镜像缺少记录或摘要变化时，核对源和目标后，在原命令中指定 `--template <模板> --phase pull,flatten,e2b --refresh-config --force`。使用 `--image-source e2bready` 时改为 `--phase pull,flatten,prebake,e2b`。单独运行 `--phase e2b --force` 不能绕过来源检查。
+- E2B 构建按目标架构的清单摘要固定镜像。`--status` 使用同样的校验，无法核实时返回非零。默认需要访问源仓库；`--local-config` 改用本地源镜像，需要先保证本地镜像正确。发布镜像和校验发布结果需要 Docker。
+- 绿区每个后端只运行一套最新版本，记录部署时的提交、镜像摘要、SDK 版本与节点架构。按场景和架构分别记录预演、从源镜像完整构建、重复构建、创建沙箱和短回放结果。使用预制镜像时单列结果。原版 E2B 用 `config/common/replay-exec-only.yaml` 和 `--scenario <场景>` 验证 `exec_only`，单独的运行时补丁不计入构建验收。
 
 ### 分阶段构建与迁移
 
@@ -133,7 +140,7 @@ Cube 镜像需提供 `/bin/sh`。若缺少 Bash、curl、CA 证书包或创建 u
 
 E2B 用 `--jobs` 限制镜像配置读取并发数，按架构和镜像引用去重。启用 `--registry-http` 后仍优先访问 HTTPS。仅对显式指定的仓库，在首次匿名清单请求遇到明文协议不匹配时才尝试 HTTP。明文请求不协商 Bearer 令牌，证书校验失败不会触发降级。两种模式的缓存文件分开保存。私有源需要认证时，可先用 Docker 拉取再使用 `--local-config`。旧缓存若曾过滤 Git 作者信息，请执行 `--refresh-config`。
 
-旧脚本提示的迁移命令包含实际使用的仓库数据根目录，显式指定的参数或环境变量仍然优先。未显式指定数据根目录时，从当前目录向上查找包含目标场景 traces 的 artifacts，再回退到仓库默认目录。场景回放从 `dataset.yaml` 的 `replay` 块补全 `workdir`、`workdir_bootstrap_steps` 和 `workdir_real_dir`（对应运行时 `testbed_real_dir`），保留显式配置。指定 `replay.trajectory_dir` 时跳过场景默认值。
+旧脚本提示的迁移命令包含实际使用的仓库数据根目录，显式指定的参数或环境变量仍然优先。未显式指定数据根目录时，从当前目录向上查找包含目标场景 traces 的 artifacts，再回退到仓库默认目录。构建器只读取选池所需的元数据。回放工作目录和启动步骤由 bench-core 解析。
 
 ### 增量构建和故障恢复
 

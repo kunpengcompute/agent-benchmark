@@ -16,7 +16,6 @@ from typing import Any
 
 ARTIFACTS_ROOT_ENV = "AGENT_BENCH_ARTIFACTS_ROOT"
 SCENARIO_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
-_SCENARIO_REPLAY_KEYS = frozenset({"workdir", "workdir_bootstrap_steps", "workdir_real_dir"})
 
 
 def _default_artifacts_root(scenario: str | None = None) -> Path:
@@ -122,7 +121,7 @@ def dataset_trajectory_dir(traces_dir: Path, arch: str | None = None) -> Path:
         arch_label = arch
     if architecture not in directories:
         raise ValueError(
-            f"replay scenario {traces_dir.parent.name!r} has no trajectory directory for architecture {arch_label!r}"
+            f"replay scenario {traces_dir.name!r} has no trajectory directory for architecture {arch_label!r}"
         )
     directory = directories[architecture]
     if not isinstance(directory, str) or not SCENARIO_NAME.fullmatch(directory):
@@ -132,21 +131,6 @@ def dataset_trajectory_dir(traces_dir: Path, arch: str | None = None) -> Path:
 
 def trajectory_dir(scenario: str, arch: str | None = None, root: Path | str | None = None) -> Path:
     return dataset_trajectory_dir(scenario_traces_dir(scenario, root), arch)
-
-
-def dataset_replay_defaults(traces_dir: Path) -> dict[str, Any]:
-    defaults = dataset_metadata(traces_dir).get("replay")
-    if defaults is None:
-        return {}
-    if not isinstance(defaults, dict):
-        raise ValueError(f"{traces_dir}/dataset.yaml: replay must be a mapping")
-    unknown = set(defaults) - _SCENARIO_REPLAY_KEYS
-    if unknown:
-        raise ValueError(
-            f"{traces_dir}/dataset.yaml: replay supports only "
-            f"{', '.join(sorted(_SCENARIO_REPLAY_KEYS))}, got {', '.join(sorted(unknown))}"
-        )
-    return defaults
 
 
 def scenario_dataset_problem(scenario: str, root: Path | str | None = None) -> str | None:

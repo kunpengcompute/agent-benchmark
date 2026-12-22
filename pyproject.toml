@@ -53,6 +53,7 @@ vm-monitor = "vm_monitor.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["bench_core*", "env_provider*", "vm_monitor*", "template_builder*"]
+exclude = ["template_builder.tests", "template_builder.tests.*"]
 
 # The Go worker built by setup.py's build_py hook ships as package data so a
 # non-editable wheel resolves it via binary_path()'s package-dir lookup.

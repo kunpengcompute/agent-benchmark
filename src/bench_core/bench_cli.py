@@ -144,9 +144,6 @@ def _apply_scenario_override(raw: dict[str, Any], scenario: str, *, explicit: bo
     replay.setdefault("trajectory_dir", scenario_module.dataset_trajectory_dir(scenario_dir).as_posix())
     replay.setdefault("template_manifest", (scenario_dir / "image-map.json").as_posix())
     replay.setdefault("trajectory_glob", scenario_module.dataset_glob(scenario_dir))
-    for key, value in scenario_module.dataset_replay_defaults(scenario_dir).items():
-        # The runtime still calls the real-directory flag testbed_real_dir.
-        replay.setdefault("testbed_real_dir" if key == "workdir_real_dir" else key, value)
     replay["scenario"] = scenario
 
 

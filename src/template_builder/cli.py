@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import collections
-import json
 import logging
 import os
 import sys
@@ -16,6 +14,7 @@ from template_builder.contracts import BuildContext, TerminalCommand
 from template_builder.pipeline import run_pipeline, validate_provider_contract
 from template_builder.providers import REGISTRY, ProviderSpec
 from template_builder.providers.common import positive_int as _positive_int
+from template_builder.reporting import REGISTRY_HELP, report_summary
 from template_builder.runner import Runner, redact
 
 logger = logging.getLogger(__name__)
@@ -61,7 +60,7 @@ def build_parser(registry: Mapping[str, ProviderSpec] | None = None):
             "Examples:\n"
             "  pip install -e .\n  template-builder --list\n"
             "  template-builder --scenario osworld --provider aenv --dry-run\n"
-            "  template-builder --scenario swe-bench --provider cubesandbox --jobs 4"
+            "  template-builder --scenario swe-bench --provider cubesandbox --registry registry.internal/swe --jobs 4"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -89,7 +88,11 @@ def build_parser(registry: Mapping[str, ProviderSpec] | None = None):
     parser.add_argument("--phase", default=argparse.SUPPRESS, help="Comma-separated phase subset")
     parser.add_argument("--list", action="store_true", help="Validate and print mappings; no remote access")
     parser.add_argument("--dry-run", action="store_true", help="Print planned actions; no external calls or writes")
-    parser.add_argument("--check-config", action="store_true", help="Print effective options and run static preflight")
+    parser.add_argument(
+        "--check-config",
+        action="store_true",
+        help="Print effective options and check prerequisites, including backend probes where supported",
+    )
     common = parser.add_argument_group("common provider options")
     common.add_argument("--registry", default=argparse.SUPPRESS)
     common.add_argument("--pull-registry", default=argparse.SUPPRESS, help="Prefix seen by the backend")
@@ -199,29 +202,6 @@ def main(argv: Sequence[str] | None = None, registry: Mapping[str, ProviderSpec]
     except (ValueError, OSError, KeyError, TypeError) as exc:
         logger.error("ERROR: %s", redact(exc))
         return 1
-
-
-def _update_failures(path, cases, phases, failures):
-    from template_builder.providers.common import save_json
-
-    try:
-        previous = json.loads(path.read_text("utf8"))
-        if not isinstance(previous, dict):
-            raise ValueError("invalid failure history")
-        previous = {name: item for name, item in previous.items() if isinstance(item, dict)}
-    except FileNotFoundError:
-        previous = {}
-    except (OSError, ValueError) as exc:
-        logger.warning("Ignoring unreadable failure history %s (%s)", path, type(exc).__name__)
-        previous = {}
-    for case in cases:
-        if previous.get(case.template, {}).get("phase") in phases:
-            previous.pop(case.template)
-    previous.update({name: vars(failure) for name, failure in failures.items()})
-    if previous:
-        save_json(path, previous)
-    else:
-        path.unlink(missing_ok=True)
 
 
 def _main(argv, registry):
@@ -342,19 +322,16 @@ def _main(argv, registry):
     if option_problems:
         for problem in option_problems:
             logger.error("ERROR: %s", redact(problem))
+        if any("registry" in problem for problem in option_problems):
+            logger.error(REGISTRY_HELP)
         return 1
     _print_effective(merged, sources)
 
     cases = []
     if scenario:
         try:
-            cases = sm.load_cases(
-                scenario,
-                arch,
-                root=artifacts_root,
-                templates=_split_templates(raw.get("template")),
-                image=raw.get("image"),
-            )
+            all_cases = sm.load_cases(scenario, arch, root=artifacts_root)
+            cases = sm.select_cases(all_cases, _split_templates(raw.get("template")), raw.get("image"))
         except ValueError as exc:
             logger.error("ERROR: %s", redact(exc))
             logger.error(
@@ -386,12 +363,19 @@ def _main(argv, registry):
         dry_run=args.dry_run,
         force=args.force,
         jobs=args.jobs,
-        runner=Runner(dry_run=args.dry_run),
+        runner=Runner(dry_run=args.dry_run, echo=logger.debug if args.jobs > 1 and not args.dry_run else None),
         logs_dir=logs_dir,
         build_dir=build_dir,
         mapping_out=mapping_out,
         provider_module=module,
     )
+
+    if scenario and hasattr(module, "validate_targets"):
+        # Include unselected owners: a filtered run must not overwrite their tags.
+        module.validate_targets(all_cases, ctx)
+        if "image" in raw:
+            override = cases[0]
+            module.validate_targets([override if c.template == override.template else c for c in all_cases], ctx)
 
     if args.list:
         logger.info("scenario=%s provider=%s arch=%s phases=%s", scenario, provider, arch, phases)
@@ -412,9 +396,11 @@ def _main(argv, registry):
         return command.handler(cases, ctx)
 
     static_problems = list(module.preflight(cases, ctx)) if hasattr(module, "preflight") else []
+    if args.check_config and hasattr(module, "check_config"):
+        static_problems += list(module.check_config(cases, ctx))
+    if static_problems and "push" in phases and not args.dry_run:
+        logger.error(REGISTRY_HELP)
     if args.check_config:
-        if hasattr(module, "check_config") and not args.dry_run:
-            static_problems += list(module.check_config(cases, ctx))
         for problem in static_problems:
             logger.error("MISSING: %s", redact(problem))
         logger.info("configuration %s", "OK" if not static_problems else "NOT ready")
@@ -449,40 +435,15 @@ def _main(argv, registry):
     if args.dry_run:
         logger.info("Planned: %d", len(cases))
         return int(bool(summary.failures))
-    counts = collections.Counter(summary.statuses.values())
-    if ctx.logs_dir is not None:
-        _update_failures(ctx.logs_dir / "failures.json", cases, phases, summary.failures)
-    logger.info(
-        "Built: %d; Reused: %d; Updated: %d; Failed: %d",
-        counts.get("Built", 0),
-        counts.get("Reused", 0),
-        counts.get("Updated", 0),
-        counts.get("Failed", 0),
-    )
-    for tpl, failure in sorted(summary.failures.items()):
-        logger.error("FAILED %s [%s]: %s", tpl, failure.phase, failure.error)
-        if failure.phase == "push":
-            logger.error(
-                "Check registry permissions, TLS, NO_PROXY and backend pull access. For isolated local testing: docker run -d -p 5000:5000 --name registry registry:2"
-            )
-    if summary.failures:
-        for i, phase in enumerate(phases):
-            failed = ",".join(sorted(t for t, f in summary.failures.items() if f.phase == phase))
-            if failed:
-                logger.info(
-                    "Retry: template-builder --scenario %s --provider %s --arch %s --template %s --phase %s",
-                    scenario,
-                    provider,
-                    arch,
-                    failed,
-                    ",".join(phases[i:]),
-                )
+    report_summary(ctx, cases, summary, raw)
     if post_rc:
         logger.error("ERROR: post_run failed (exit %s)", post_rc)
     if not summary.failures and not post_rc:
         if module.BUILD_PHASE not in phases:
             return 0
         runtime_provider = _RUNTIME_PROVIDER.get(provider, provider)
+        if provider == "e2b":
+            logger.info("Use replay.mode=exec_only with the stock E2B runtime (config/common/replay-exec-only.yaml).")
         logger.info(
             "Next: bench-core --provider %s --config <config> --scenario %s -n 8 --test-duration 600",
             runtime_provider,

@@ -13,9 +13,9 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from template_builder import runner
-from template_builder.providers.network import APT, docker_network, validate_network
 from template_builder.contracts import PhaseOutcome
 from template_builder.providers.common import ApiError, api_json, positive_int, save_json, valid_url, validate
+from template_builder.providers.network import APT, docker_network, validate_network
 
 logger = logging.getLogger(__name__)
 PHASES = DEFAULT_PHASES = ("pull", "build", "smoke", "push", "cube")
@@ -131,7 +131,7 @@ def cube_build(case, ctx):
     opts = ctx.options
     folder = ctx.build_dir / case.template
     if not ctx.dry_run:
-        if not runner.arch_ok(case.remote, ctx.arch):
+        if not runner.arch_ok(case.remote, ctx.arch, ctx.runner):
             raise ValueError("source architecture mismatch")
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "Dockerfile").write_text(DOCKERFILE, encoding="utf8")
@@ -172,7 +172,7 @@ def cube_smoke(case, ctx):
             log_path=ctx.log_path(case),
         )
 
-    if not ctx.dry_run and not runner.arch_ok(target, ctx.arch):
+    if not ctx.dry_run and not runner.arch_ok(target, ctx.arch, ctx.runner):
         raise ValueError("target architecture mismatch")
     cid = docker("create", "--network", "none", target).stdout.strip() or "<cid>"
     try:
@@ -230,29 +230,13 @@ def _cube_payload(case, options, source_image_ref):
     return payload
 
 
-def _matches_local(refs, repository, remote, sha, ctx):
-    if repository + "@" + sha in refs:
-        return True
-    for ref in refs:
-        name, _, parent = ref.partition("@")
-        if name != repository or not re.fullmatch(r"sha256:[0-9a-f]{64}", parent):
-            continue
-        try:
-            matches = runner.index_contains(ref, sha, ctx)
-        except runner.RegistryUnreachable:
-            if remote == repository:
-                raise
-            matches = runner.index_contains(remote + "@" + parent, sha, ctx)
-        if matches:
-            return True
-    return False
-
-
 def _digest(case, ctx):
     target = ctx.target(case)
     inspected = ctx.runner.run(
-        ["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", target], capture=True
+        ["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", target], capture=True, timeout=30
     )
+    if inspected.returncode == 124:
+        raise TimeoutError(f"docker image inspect timed out for {target}")
     repository = target.rsplit(":", 1)[0]
     insecure = ctx.options["registry_http"]
     prefix = ctx.options.get("cube_registry") or ctx.options.get("pull_registry")
@@ -262,7 +246,7 @@ def _digest(case, ctx):
         raise ValueError(f"no published image for {target}; run the push phase first{runner.registry_hint(ctx)}")
     if inspected.returncode == 0:
         refs = json.loads(inspected.stdout) or []
-        if not _matches_local(refs, repository, remote.rsplit(":", 1)[0], sha, ctx):
+        if not runner.matches_local(refs, repository, remote.rsplit(":", 1)[0], sha, ctx):
             raise ValueError(f"published digest differs from local {target}; verify tag or push again")
     elif tuple(ctx.phases) != (BUILD_PHASE,) and not (ctx.build_dir / case.template / "job.json").is_file():
         raise ValueError(f"missing local {target}; build and push the image first")
@@ -290,6 +274,22 @@ def _load_job(path):
     return job
 
 
+def _verify_submission(request_path, state):
+    """A saved POST without its matching acknowledgement may already have created a job."""
+    if not request_path.exists():
+        return
+    try:
+        pending = json.loads(request_path.read_text("utf8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"unreadable {request_path}; check CubeMaster before using --force") from exc
+    request_id = pending.get("requestID") if isinstance(pending, dict) else None
+    if not request_id or state is None or state["request"].get("requestID") != request_id:
+        raise ValueError(
+            f"unconfirmed CubeMaster submission in {request_path} (requestID={request_id}); "
+            "check the server, restore the matching job.json or explicitly resubmit with --force"
+        )
+
+
 def cube_template(case, ctx):
     url = _url(ctx)
     endpoint = "/cube/template/from-image"
@@ -315,9 +315,12 @@ def cube_template(case, ctx):
 
     if ctx.runner.cancelled.is_set():
         raise InterruptedError("build cancelled")
+    request_path = folder / "request.json"
     resumed = path.exists() and not ctx.force
+    state = _load_job(path) if resumed else None
+    if not ctx.force:
+        _verify_submission(request_path, state)
     if resumed:
-        state = _load_job(path)
         if state.get("target", ctx.target(case)) != ctx.target(case):
             raise ValueError("image target changed; submit with --force")
         if state["cube_url"] != url:
@@ -339,10 +342,15 @@ def cube_template(case, ctx):
     else:
         payload = _cube_payload(case, ctx.options, _digest(case, ctx))
         payload["requestID"] = str(uuid.uuid4())
-        save_json(folder / "request.json", payload)
         if ctx.runner.cancelled.is_set():
             raise InterruptedError("build cancelled")
-        result = request(endpoint, payload)
+        save_json(request_path, payload)
+        try:
+            result = request(endpoint, payload)
+        except (OSError, ValueError) as exc:
+            raise ValueError(
+                f"{exc}; check CubeMaster for requestID={payload['requestID']} before resubmitting"
+            ) from exc
         if not result.get("job_id"):
             raise ValueError("invalid CubeMaster job ID")
         state = {"target": ctx.target(case), "cube_url": url, "request": payload, "job_id": result["job_id"]}

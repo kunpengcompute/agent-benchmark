@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -153,3 +154,84 @@ def test_mapping_out_cannot_overwrite_source(tmp_path):
         == 2
     )
     assert json.loads(mapping.read_text()) == {"a.replay.json": "tpl"}
+
+
+@pytest.mark.parametrize("provider", ["cubesandbox", "e2b"])
+def test_retry_round_trip_preserves_explicit_options(tmp_path, provider, monkeypatch, caplog):
+    import shlex
+
+    from template_builder.pipeline import Failure, RunSummary
+    from template_builder.providers import cubesandbox, e2b
+
+    module = cubesandbox if provider == "cubesandbox" else e2b
+    monkeypatch.setattr(module, "preflight", lambda *_: [])
+    monkeypatch.setattr(module, "prepare", lambda *_: [], raising=False)
+    monkeypatch.setattr(module, "post_run", lambda *_: 0, raising=False)
+    monkeypatch.setenv("CUBE_API_KEY", "secret-test-key")
+
+    def fail(cases, ctx, mod, phases, jobs):
+        assert jobs == 2
+        ctx.runner._echo("hidden command")
+        return RunSummary({"tpl": "Failed"}, {"tpl": Failure(phases[1], "error")})
+
+    monkeypatch.setattr(cli, "run_pipeline", fail)
+    root = _scenario(tmp_path / "space dir")
+    flags = [
+        "--scenario",
+        "demo",
+        "--provider",
+        provider,
+        "--artifacts-root",
+        str(root),
+        "--registry",
+        "reg.invalid/ns",
+        "--pull-registry",
+        "pull.invalid/ns",
+        "--registry-http",
+        "--no-build-proxy",
+        "--jobs",
+        "2",
+        "--force",
+        "--image",
+        "other/img:v1",
+    ]
+    if provider == "cubesandbox":
+        flags += [
+            "--cube-url",
+            "http://cube.invalid",
+            "--cube-node",
+            "n1",
+            "--cube-node",
+            "n2",
+            "--template-timeout",
+            "70",
+            "--mapping-out",
+            str(root / "new map.json"),
+        ]
+    else:
+        flags += ["--image-source", "registry", "--local-config", "--preconfigured-image", "--e2b-api-version", "v2"]
+    assert cli.main(flags) == 1
+    assert "hidden command" not in caplog.text
+    command = next(r.message for r in caplog.records if r.message.startswith("Retry: "))
+    assert "secret-test-key" not in command
+    args = shlex.split(command)[2:]
+    parsed = cli.build_parser()[0].parse_args(args)
+    assert parsed.template == ["tpl"] and not parsed.force and parsed.jobs == 2
+    assert parsed.registry == "reg.invalid/ns" and parsed.pull_registry == "pull.invalid/ns"
+    assert not parsed.build_proxy and parsed.registry_http and parsed.image == "other/img:v1"
+    assert Path(parsed.artifacts_root).resolve() == root.resolve()
+    if provider == "cubesandbox":
+        assert parsed.phase == "build,smoke,push,cube" and parsed.timeout == 70 and parsed.cube_node == ["n1", "n2"]
+        assert (
+            parsed.cube_url == "http://cube.invalid" and Path(parsed.mapping_out) == (root / "new map.json").resolve()
+        )
+    else:
+        assert parsed.phase == "tag,push,e2b" and parsed.local_config and parsed.preconfigured_image
+        assert parsed.e2b_api_version == "v2" and parsed.image_source == "registry"
+    assert cli.main(args + ["--list"]) == 0
+
+
+def test_missing_registry_reports_actionable_setup(tmp_path, caplog):
+    root = _scenario(tmp_path)
+    assert cli.main(["--scenario", "demo", "--provider", "e2b", "--artifacts-root", str(root), "--check-config"]) == 1
+    assert "--registry" in caplog.text and "registry:2" in caplog.text

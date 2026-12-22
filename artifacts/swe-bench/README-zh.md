@@ -93,6 +93,6 @@ oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.
 
 - 预期：窗口覆盖轨迹录制时长后，每条轨迹都应 `success`。
 - 模板必须是 `image-map.json` 里的 55 个 `swb-*` 名字；manifest 是运行集唯一来源，不在其中的轨迹会被跳过。
-- 显式写 `replay.trajectory_dir` 会绕过场景。目录改为按场景分组后，写死的 `artifacts/traces/swe-bench/...` 是空池并会告警——删掉它，改用 `--scenario swe-bench`。
+- 显式写 `replay.trajectory_dir` 会覆盖场景的选池路径。目录改为按场景分组后，写死的 `artifacts/traces/swe-bench/...` 是空池并会告警——删掉它，改用 `--scenario swe-bench`。
 - 每个镜像必须包含任务对应的 `/testbed` 工作区；仓库自带 manifest 已满足。
 - 只验连通性时，可临时把 `replay.delay_scale` 改成 `0.02`，出真实数字前还原 `1.0`。

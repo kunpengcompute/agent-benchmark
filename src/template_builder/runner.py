@@ -222,21 +222,14 @@ def expected_arch_os(arch: str) -> str:
     return ARCHES[arch][1]
 
 
-def image_exists(ref: str) -> bool:
-    return (
-        subprocess.run(
-            ["docker", "image", "inspect", ref], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-        ).returncode
-        == 0
-    )
-
-
-def arch_ok(ref: str, arch: str) -> bool:
-    result = subprocess.run(
+def arch_ok(ref: str, arch: str, executor: Runner) -> bool:
+    result = executor.run(
         ["docker", "image", "inspect", "--format", "{{.Architecture}} {{.Os}}", ref],
-        capture_output=True,
-        text=True,
+        capture=True,
+        timeout=30,
     )
+    if result.returncode == 124:
+        raise TimeoutError(f"docker image inspect timed out for {ref}")
     return result.returncode == 0 and result.stdout.strip() == expected_arch_os(arch)
 
 
@@ -244,13 +237,18 @@ class RegistryUnreachable(ValueError):
     """A registry alias may be routable only from the backend."""
 
 
-def published_digest(publisher, backend, ctx):
+def published_digest(publisher, backend, ctx, expected_config=None):
+    def lookup(ref):
+        if expected_config is None:
+            return registry_digest(ref, ctx)
+        return registry_digest(ref, ctx, expected_config)
+
     if publisher == backend:
-        return registry_digest(backend, ctx)
+        return lookup(backend)
     verified = {}
     for ref in (backend, publisher):
         try:
-            verified[ref] = registry_digest(ref, ctx)
+            verified[ref] = lookup(ref)
         except RegistryUnreachable:
             logger.warning("Cannot reach %s from builder, checking alternate registry address", ref)
     if not verified:
@@ -343,7 +341,25 @@ def index_contains(ref, digest, ctx):
     return False
 
 
-def registry_digest(ref: str, ctx: BuildContext) -> str | None:
+def matches_local(refs, repository, remote, sha, ctx):
+    if repository + "@" + sha in refs:
+        return True
+    for ref in refs:
+        name, _, parent = ref.partition("@")
+        if name != repository or not re.fullmatch(r"sha256:[0-9a-f]{64}", parent):
+            continue
+        try:
+            matches = index_contains(ref, sha, ctx)
+        except RegistryUnreachable:
+            if remote == repository:
+                raise
+            matches = index_contains(remote + "@" + parent, sha, ctx)
+        if matches:
+            return True
+    return False
+
+
+def registry_digest(ref: str, ctx: BuildContext, expected_config: str | None = None) -> str | None:
     """Return a matching manifest digest, never infer architecture from a tag."""
     records = _registry_manifest(ref, ctx, verbose=True)
     if records is None:
@@ -355,12 +371,19 @@ def registry_digest(ref: str, ctx: BuildContext) -> str | None:
         descriptor = item.get("Descriptor", {})
         platform = descriptor.get("platform") or {}
         if platform.get("os") == os_name and platform.get("architecture") == cpu and descriptor.get("digest"):
+            if expected_config is not None:
+                manifest = item.get("SchemaV2Manifest") or item.get("OCIManifest")
+                if not manifest:
+                    pinned = ref.rsplit(":", 1)[0] + "@" + descriptor["digest"]
+                    manifest = _registry_manifest(pinned, ctx, verbose=False)
+                if not manifest or manifest.get("config", {}).get("digest") != expected_config:
+                    raise ValueError(f"published config differs from source {ref}; verify the tag and push again")
             return descriptor["digest"]
     raise ValueError(f"{ref} has no verified {os_name}/{cpu} manifest; check --arch or rebuild with --force")
 
 
 def pull_handler(case: TemplateCase, ctx: BuildContext) -> PhaseOutcome:
-    if not ctx.dry_run and not ctx.force and arch_ok(case.remote, ctx.arch):
+    if not ctx.dry_run and not ctx.force and arch_ok(case.remote, ctx.arch, ctx.runner):
         return PhaseOutcome(2)
     result = ctx.runner.run(
         ["docker", "pull", "--platform", platform_for(ctx.arch), case.remote],
@@ -371,10 +394,14 @@ def pull_handler(case: TemplateCase, ctx: BuildContext) -> PhaseOutcome:
 
 def tag_handler(case: TemplateCase, ctx: BuildContext) -> PhaseOutcome:
     target = ctx.target(case)
-    if not ctx.dry_run and not arch_ok(case.remote, ctx.arch):
+    if not ctx.dry_run and not arch_ok(case.remote, ctx.arch, ctx.runner):
         return PhaseOutcome(1, error=f"{case.remote}: expected {expected_arch_os(ctx.arch)}; run the pull phase first")
     if not ctx.dry_run and not ctx.force:
-        ids = ctx.runner.run(["docker", "image", "inspect", "--format", "{{.Id}}", case.remote, target], capture=True)
+        ids = ctx.runner.run(
+            ["docker", "image", "inspect", "--format", "{{.Id}}", case.remote, target], capture=True, timeout=30
+        )
+        if ids.returncode == 124:
+            raise TimeoutError(f"docker image inspect timed out for {target}")
         pair = ids.stdout.splitlines()
         if ids.returncode == 0 and len(pair) == 2 and pair[0] == pair[1]:
             return PhaseOutcome(2)
@@ -386,7 +413,7 @@ def tag_handler(case: TemplateCase, ctx: BuildContext) -> PhaseOutcome:
 
 
 def push_handler(case: TemplateCase, ctx: BuildContext) -> PhaseOutcome:
-    if not ctx.dry_run and not arch_ok(ctx.target(case), ctx.arch):
+    if not ctx.dry_run and not arch_ok(ctx.target(case), ctx.arch, ctx.runner):
         return PhaseOutcome(1, error="missing target or architecture mismatch")
     result = ctx.runner.run(
         ["docker", "push", ctx.target(case)],

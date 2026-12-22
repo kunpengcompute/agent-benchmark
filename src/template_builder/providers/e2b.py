@@ -9,20 +9,20 @@ import os
 import re
 import shlex
 import shutil
-import ssl
-import subprocess
-from concurrent.futures import ThreadPoolExecutor
 import sys
 import time
-import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
 
 from template_builder import runner
-from template_builder.providers.network import APT, docker_network, pull_ref, validate_network, PROXIES
 from template_builder.contracts import PhaseOutcome, TerminalCommand
+from template_builder.providers import e2b_images as images
 from template_builder.providers.common import ApiError, api_json, positive_int, save_json, valid_url, validate
+from template_builder.providers.e2b_config import _local_config, fetch_image_config, safe_image_env
+from template_builder.providers.e2b_images import build_image_ref
+from template_builder.providers.e2b_images import convert as _convert
+from template_builder.providers.e2b_images import validate_targets as validate_targets
+from template_builder.providers.network import validate_network
 
 logger = logging.getLogger(__name__)
 PHASES = ("pull", "tag", "push", "flatten", "prebake", "e2b")
@@ -50,14 +50,6 @@ DEFAULTS = dict(
 )
 SOURCES = ("flat", "e2bready", "remote", "registry")
 APPLY_METHOD = "workdir+user+profile.d/v1"
-PREBAKE_SCRIPT = (
-    APT
-    + """bash curl ca-certificates sudo procps systemd systemd-sysv openssh-server chrony linuxptp socat
-apt-get clean
-rm -f /etc/ssh/ssh_host_*_key*
-id user >/dev/null 2>&1 || useradd -m -s /bin/bash user
-"""
-)
 
 
 def add_cli_options(parser):
@@ -172,130 +164,7 @@ def check_config(cases, ctx):
     return []
 
 
-def _split_ref(ref):
-    repo, tag = ref.rsplit(":", 1)
-    host, sep, path = repo.partition("/")
-    if not sep or ("." not in host and ":" not in host and host != "localhost"):
-        path = repo if sep else "library/" + repo
-        host = "registry-1.docker.io"
-    return ("registry-1.docker.io" if host == "docker.io" else host), path, tag
-
-
-def fetch_image_config(remote, arch, registry_http=False):
-    host, repo, tag = _split_ref(remote)
-    headers = {
-        "Accept": ", ".join(
-            [
-                "application/vnd.docker.distribution.manifest.v2+json",
-                "application/vnd.docker.distribution.manifest.list.v2+json",
-                "application/vnd.oci.image.index.v1+json",
-                "application/vnd.oci.image.manifest.v1+json",
-            ]
-        )
-    }
-
-    scheme = "https"
-
-    def get(path):
-        nonlocal scheme
-        req = urllib.request.Request(f"{scheme}://{host}/v2/{repo}/{path}", headers={"Accept": headers["Accept"]})
-        if "Authorization" in headers:
-            req.add_unredirected_header("Authorization", headers["Authorization"])
-        try:
-            with urllib.request.urlopen(req, timeout=30) as response:
-                return json.load(response)
-        except HTTPError as exc:
-            if exc.code != 401 or "Authorization" in headers or scheme != "https":
-                raise
-            challenge = exc.headers.get("WWW-Authenticate", "")
-            params = dict(re.findall(r'(\w+)="([^"]*)"', challenge))
-            realm = params.get("realm", "")
-            if not realm.startswith("https://"):
-                raise
-            url = realm + "?" + urlencode({"service": params.get("service", host), "scope": f"repository:{repo}:pull"})
-            token = api_json(url, None)
-            headers["Authorization"] = "Bearer " + (token.get("token") or token["access_token"])
-            return get(path)
-        except URLError as exc:
-            # Only retry the initial anonymous request to an explicitly named registry.
-            if (
-                scheme != "https"
-                or path != "manifests/" + tag
-                or "Authorization" in headers
-                or host != remote.partition("/")[0]
-                or not isinstance(exc.reason, ssl.SSLError)
-                or getattr(exc.reason, "reason", None) != "WRONG_VERSION_NUMBER"
-            ):
-                raise
-            if not registry_http:
-                raise ValueError(f"{host} appears to use HTTP; pass --registry-http only if trusted") from exc
-            scheme = "http"
-            return get(path)
-
-    manifest = get("manifests/" + tag)
-    cpu = runner.platform_for(arch).split("/")[1]
-    if "manifests" in manifest:
-        digest = next(
-            (
-                x.get("digest")
-                for x in manifest["manifests"]
-                if (x.get("platform") or {}).get("architecture") == cpu and x["platform"].get("os") == "linux"
-            ),
-            None,
-        )
-        if not digest:
-            raise ValueError(f"{remote} has no linux/{cpu} manifest")
-        manifest = get("manifests/" + digest)
-    digest = manifest["config"]["digest"]
-    blob = get("blobs/" + digest)
-    if blob.get("architecture") != cpu or blob.get("os") != "linux":
-        raise ValueError("image architecture mismatch")
-    cfg = blob.get("config") or {}
-    return dict(
-        env=cfg.get("Env") or [], workdir=cfg.get("WorkingDir") or "/", user=cfg.get("User") or "root", digest=digest
-    )
-
-
-def _local_config(remote, arch):
-    try:
-        raw = subprocess.check_output(["docker", "image", "inspect", remote], timeout=30, stderr=subprocess.PIPE)
-    except subprocess.CalledProcessError as exc:
-        detail = runner.redact((exc.stderr or b"").decode(errors="replace")).strip()[-400:]
-        raise ValueError(
-            f"docker image inspect failed for {remote}: {detail}; check local image or use --phase pull,e2b"
-        ) from exc
-    record = json.loads(raw)[0]
-    if record["Os"] + "/" + record["Architecture"] != runner.platform_for(arch):
-        raise ValueError("wrong platform")
-    cfg = record.get("Config") or {}
-    return dict(
-        env=cfg.get("Env") or [],
-        workdir=cfg.get("WorkingDir") or "/",
-        user=cfg.get("User") or "root",
-        digest=record["Id"],
-    )
-
-
-def safe_image_env(entries):
-    """Never persist proxy settings or credentials from source image metadata."""
-    for item in entries:
-        key, sep, value = item.partition("=")
-        if (
-            not sep
-            or key.lower() in PROXIES
-            or re.search("TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|CREDENTIAL|ACCESS_?KEY", key, re.I)
-            or (
-                "AUTH" in key.upper()
-                and key.upper() not in {"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE", "AUTH_MODE"}
-            )
-        ):
-            continue
-        if re.search(r"://[^/\s]*@", value):
-            continue
-        yield item
-
-
-def _load_image_configs(cases, arch, cache, refresh, local=False, *, jobs=1, registry_http=False):
+def _load_image_configs(cases, arch, cache, refresh, local=False, *, jobs=1, registry_http=False, executor=None):
     configs = json.loads(cache.read_text("utf8")) if not local and cache.exists() else {}
     if not isinstance(configs, dict):
         raise ValueError("invalid E2B image config cache")
@@ -312,13 +181,19 @@ def _load_image_configs(cases, arch, cache, refresh, local=False, *, jobs=1, reg
         dirty = True
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             fetch = _local_config if local else fetch_image_config
-            kwargs = {"registry_http": True} if registry_http and not local else {}
+            kwargs = {"executor": executor} if local else ({"registry_http": True} if registry_http else {})
             tasks = {key: pool.submit(fetch, case.remote, arch, **kwargs) for key, case in pending.items()}
             for key, task in tasks.items():
                 configs.pop(key, None)
                 try:
                     cfg = task.result()
                     configs[key] = dict(cfg, env=list(safe_image_env(cfg["env"])))
+                except KeyboardInterrupt:
+                    for pending_task in tasks.values():
+                        pending_task.cancel()
+                    if executor is not None:
+                        executor.cancel_all()
+                    raise
                 except Exception as exc:
                     logger.warning(
                         "%s: image config unavailable (%s)",
@@ -337,9 +212,10 @@ def _configs(cases, ctx):
         cases,
         ctx.arch,
         ctx.images_dir / "cache" / "e2b" / ctx.arch / filename,
-        ctx.options["refresh_config"] or ctx.options["local_config"],
+        ctx.force or ctx.options["refresh_config"] or ctx.options["local_config"],
         ctx.options["local_config"],
         jobs=ctx.jobs,
+        executor=ctx.runner,
         registry_http=insecure,
     )
 
@@ -466,57 +342,6 @@ def _e2b_state(case, info, spec, marker_path, image_ref, options, digest=None, m
     return "ready"
 
 
-def build_image_ref(case, ctx):
-    if ctx.options["image_source"] == "remote":
-        return case.remote
-    target = pull_ref(ctx.target(case), ctx.options)
-    return {"flat": target + "-flat", "e2bready": target + "-e2bready", "registry": target}[ctx.options["image_source"]]
-
-
-def _convert(case, ctx, bake):
-    target = ctx.target(case)
-    source = target + "-flat" if bake else case.remote
-    dest = target + ("-e2bready" if bake else "-flat")
-    plat = runner.platform_for(ctx.arch)
-    if not ctx.dry_run:
-        if not ctx.force and runner.registry_digest(dest, ctx):
-            return 2
-        if bake and not runner.arch_ok(source, ctx.arch) and runner.registry_digest(source, ctx):
-            ctx.runner.run(["docker", "pull", "--platform", plat, source], check=True, log_path=ctx.log_path(case))
-        if not runner.arch_ok(source, ctx.arch):
-            raise ValueError("missing or wrong architecture: " + source)
-    log = ctx.log_path(case)
-    command = ["docker", "create", "--platform", plat]
-    env = {}
-    if bake:
-        net, env = docker_network(ctx.options, ctx.dry_run)
-        command.extend(net)
-        env["APT_BASE_ONLY"] = str(int(ctx.options.get("apt_base_only", False)))
-        env["APT_MIRROR"] = ctx.options.get("apt_mirror") or ""
-        env["DEBIAN_FRONTEND"] = "noninteractive"
-        for name in env:
-            command.extend(["-e", name])
-        command.extend(["--entrypoint", "", "--user", "root", source, "/bin/sh", "-ec", PREBAKE_SCRIPT])
-    else:
-        command.extend([source, "true"])
-    cid = ctx.runner.run(command, env=env, capture=True, check=True).stdout.strip() or "<cid>"
-    try:
-        if bake:
-            ctx.runner.run(
-                ["docker", "start", "-a", cid], check=True, log_path=log, timeout=ctx.options["prebake_timeout"]
-            )
-            code = ctx.runner.run(
-                ["docker", "inspect", "-f", "{{.State.ExitCode}}", cid], check=True, capture=True
-            ).stdout.strip()
-            if not ctx.dry_run and code != "0":
-                raise ValueError("prebake failed: " + code)
-        ctx.runner.pipe(["docker", "export", cid], ["docker", "import", "--platform", plat, "-", dest], log)
-    finally:
-        ctx.runner.run(["docker", "rm", "-f", cid], capture=True)
-    ctx.runner.run(["docker", "push", dest], check=True, log_path=log)
-    return 0
-
-
 def _marker(case, ctx):
     return ctx.images_dir / "state" / "e2b" / ctx.arch / (case.template + ".json")
 
@@ -570,25 +395,36 @@ def _build_one(path):
     return 0
 
 
-def _verified_image(case, ctx):
-    """Check the exact registry reference the backend will consume."""
+def _verified_image(case, ctx, cfg):
+    """Check the source and the exact platform manifest used by the backend."""
     source = ctx.options["image_source"]
-    if source == "remote" and not ctx.options.get("local_config"):
-        current = fetch_image_config(case.remote, ctx.arch, ctx.options.get("registry_http", False))["digest"]
-        cached = ctx.provider_state["configs"][f"{ctx.arch}|{case.remote}"]["digest"]
-        if cached != current:
-            raise ValueError("source tag changed; rerun with --refresh-config --force")
-        return current
     phase = {"remote": "pull", "registry": "push", "flat": "flatten", "e2bready": "prebake"}[source]
     ref = build_image_ref(case, ctx)
-    if source == "remote":
-        digest = runner.registry_digest(ref, ctx)
-    else:
-        publisher = ctx.target(case) + {"flat": "-flat", "e2bready": "-e2bready", "registry": ""}[source]
-        digest = runner.published_digest(publisher, ref, ctx)
-    if not digest:
+    digest = None
+    if source != "remote":
+        publisher = ctx.target(case) + images.SUFFIX[source]
+        digest = runner.published_digest(publisher, ref, ctx, cfg["digest"] if source == "registry" else None)
+    elif ctx.options.get("local_config"):
+        digest = runner.registry_digest(ref, ctx, cfg["digest"])
+    if not digest and (source != "remote" or ctx.options.get("local_config")):
         raise ValueError(f"missing {ref}; publish the source or run the {phase} phase first{runner.registry_hint(ctx)}")
+    if not ctx.options.get("local_config"):
+        current = fetch_image_config(case.remote, ctx.arch, ctx.options.get("registry_http", False), manifest_only=True)
+        if cfg["digest"] != current["digest"]:
+            raise ValueError("source tag changed; rerun with --refresh-config --force")
+        if source == "remote":
+            return current["manifest_digest"]
+    if source in ("flat", "e2bready"):
+        images.require_provenance(case, ctx, source, digest, origin=cfg["digest"])
     return digest
+
+
+def _checked_state(case, ctx, cfg, spec, info):
+    digest = _verified_image(case, ctx, cfg)
+    state = _e2b_state(
+        case, info, spec, _marker(case, ctx), build_image_ref(case, ctx), ctx.options, cfg["digest"], digest
+    )
+    return state, digest
 
 
 def build(case, ctx):
@@ -605,18 +441,15 @@ def build(case, ctx):
     # The pull phase can replace a mutable tag. Read local metadata only
     # after that phase and never share its snapshot with remote lookups.
     if ctx.options.get("local_config"):
-        cfg = _local_config(case.remote, ctx.arch)
+        cfg = _local_config(case.remote, ctx.arch, ctx.runner)
     else:
         cfg = ctx.provider_state["configs"].get(f"{ctx.arch}|{case.remote}")
     if not cfg:
         return PhaseOutcome(1, "no image config")
     spec = runtime_spec(cfg)
     marker = _marker(case, ctx)
-    manifest_digest = _verified_image(case, ctx)
-    if (
-        not ctx.force
-        and _e2b_state(case, info, spec, marker, image, ctx.options, cfg["digest"], manifest_digest) == "ready"
-    ):
+    state, manifest_digest = _checked_state(case, ctx, cfg, spec, info)
+    if not ctx.force and state == "ready":
         return 2
     payload = ctx.logs_dir / (case.template + ".payload.json")
     save_json(
@@ -625,11 +458,7 @@ def build(case, ctx):
             version=ctx.options["e2b_api_version"],
             preconfigured_image=ctx.options.get("preconfigured_image", False),
             template=case.template,
-            image=(
-                image.rsplit(":", 1)[0] + "@" + manifest_digest
-                if ctx.options.get("pull_registry") and ctx.options["image_source"] != "remote"
-                else image
-            ),
+            image=image.rsplit(":", 1)[0] + "@" + manifest_digest,
             spec=spec,
             cpu=ctx.options["cpu"],
             memory=ctx.options["memory"],
@@ -689,9 +518,13 @@ def _report(cases, ctx, status):
         spec = runtime_spec(cfg)
         if status:
             info = existing.get(case.template, {})
-            state = _e2b_state(
-                case, info, spec, _marker(case, ctx), build_image_ref(case, ctx), ctx.options, cfg["digest"]
-            )
+            state = info.get("buildStatus", "missing")
+            if state == "ready":
+                try:
+                    state, _ = _checked_state(case, ctx, cfg, spec, info)
+                except (ValueError, OSError, KeyError) as exc:
+                    logger.error("%s: cannot verify image: %s", case.template, runner.redact(exc))
+                    state = "unverified"
             logger.info("%s %s %s", state, case.template, info.get("templateID", ""))
             if state != "ready":
                 rc = 1

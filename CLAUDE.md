@@ -29,12 +29,12 @@ CLI flag wins) into the replay pointer keys, so a replay config runs out of the
 box. Datasets are organized per scenario under `artifacts/<scenario>/`
 (`traces/replays/` + `traces/image-map.json` + `traces/dataset.yaml`, plus
 `images/` and a `README.md` / `README-zh.md` runbook); the root is anchored at
-the repo root (not the CWD), the resolved pointers are absolute, and the applied
+an explicit artifacts root, AGENT_BENCH_ARTIFACTS_ROOT, the nearest matching
+checkout or the bundled repository, in that order. Resolved paths are absolute. The applied
 scenario is written back to `replay.scenario` so trial.yaml, `run_summary.json`
 and the sweep report record the data axis (`--reuse` refuses to cross scenarios).
-The legacy DIY escape hatch is unchanged: a YAML-explicit `replay.trajectory_dir`
-(optionally also `replay.template_manifest`) bypasses the scenario machinery
-entirely.
+An explicit `replay.trajectory_dir` supplies custom pool pointers. An explicit
+`replay.template_manifest` alone preserves scenario pool selection.
 
 Host-level resource collection is provided by the bundled **`vm_monitor`**
 package (`src/vm_monitor/`, registered as the `vm-monitor` CLI by

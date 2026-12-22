@@ -166,6 +166,11 @@ def load_cases(
         TemplateCase(template=template, replays=replays_by_template[template], remote=remote, arch=arch)
         for template, remote in sorted(by_template.items())
     ]
+    return select_cases(cases, templates, image)
+
+
+def select_cases(cases: list[TemplateCase], templates: list[str] | None, image: str | None) -> list[TemplateCase]:
+    all_cases = cases
     if templates:
         requested = list(dict.fromkeys(t.strip() for t in templates if t.strip()))
         known = {case.template for case in cases}
@@ -180,7 +185,7 @@ def load_cases(
             raise ValueError(f"--image requires selecting exactly one template (got {len(cases)})")
         _validate_image_ref(image, "--image")
         case = cases[0]
-        owner = seen_basenames.get(image.rsplit("/", 1)[-1])
+        owner = next((c.template for c in all_cases if c.remote.rsplit("/", 1)[-1] == image.rsplit("/", 1)[-1]), None)
         if owner and owner != case.template:
             raise ValueError(f"--image target conflicts with {owner}")
         cases = [TemplateCase(template=case.template, replays=case.replays, remote=image, arch=case.arch)]

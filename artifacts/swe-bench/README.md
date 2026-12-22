@@ -93,6 +93,6 @@ If `spoonlabs__gumtree-spoon-ast-diff-182` reports a missing `StaticLoggerBinder
 
 - Expected: every trajectory reaches `success` once the window covers its recorded duration.
 - Templates must be the 55 `swb-*` names from `image-map.json`; the manifest is authoritative and trajectories outside it are skipped.
-- An explicit `replay.trajectory_dir` bypasses the scenario. After the per-scenario layout move, a hard-coded `artifacts/traces/swe-bench/...` path is empty and warns — drop it and use `--scenario swe-bench`.
+- An explicit `replay.trajectory_dir` overrides the scenario's pool pointers. After the per-scenario layout move, a hard-coded `artifacts/traces/swe-bench/...` path is empty and warns — drop it and use `--scenario swe-bench`.
 - Each image must contain the task's `/testbed` workspace; the bundled manifest already satisfies this.
 - For a connectivity-only check, temporarily set `replay.delay_scale: 0.02` and restore `1.0` before collecting real numbers.

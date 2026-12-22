@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import logging
-import time
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
 
@@ -55,37 +55,36 @@ def _normalize(value) -> PhaseOutcome:
 def _invoke(handler, case: TemplateCase, ctx: BuildContext) -> PhaseOutcome:
     start = time.monotonic()
     try:
-        return _normalize(handler(case, ctx))
+        outcome = _normalize(handler(case, ctx))
     except subprocess.CalledProcessError as exc:
         detail = redact(exc.stderr or "")[-400:] or f"see {ctx.log_path(case)}"
-        return PhaseOutcome(1, error=f"{exc.cmd[0]} exited {exc.returncode}: {detail}")
+        outcome = PhaseOutcome(1, error=f"{exc.cmd[0]} exited {exc.returncode}: {detail}")
     except Exception as exc:  # noqa: BLE001 - per-case fail-soft
-        return PhaseOutcome(1, error=f"{type(exc).__name__}: {exc}")
-
-    finally:
-        logger.info("%s elapsed %.2fs", case.template, time.monotonic() - start)
+        outcome = PhaseOutcome(1, error=f"{type(exc).__name__}: {exc}")
+    return outcome, time.monotonic() - start
 
 
-def _apply_outcome(case, phase, outcome, ctx, failures, survived):
+def _apply_outcome(case, phase, result, ctx, failures, survived):
+    outcome, elapsed = result
     if outcome.error:
         outcome = replace(outcome, error=redact(outcome.error))
     ctx.record_outcome(case.template, phase, outcome)
-    if outcome.code == 0:
-        logger.info("  OK   %s [%s]", case.template, phase)
-        survived.append(case)
-    elif outcome.code == 2:
-        logger.info("  SKIP %s [%s]", case.template, phase)
+    label = {0: "OK", 1: "FAIL", 2: "SKIP"}[outcome.code]
+    message = f"{label} {case.template} [{phase}] {elapsed:.2f}s"
+    logger.info("%s", message)
+    if ctx.logs_dir and not ctx.dry_run and not outcome.log_path:
+        try:
+            path = ctx.log_path(case)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf8") as log:
+                log.write(message + (f": {outcome.error}" if outcome.error else "") + "\n")
+        except OSError as exc:
+            logger.warning("Could not append phase log: %s", redact(str(exc)))
+    if outcome.code != 1:
         survived.append(case)
     else:
-        logger.info("  FAIL %s [%s]: %s", case.template, phase, outcome.error)
-        if ctx.logs_dir and not ctx.dry_run and not outcome.log_path:
-            try:
-                path = ctx.log_path(case)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with path.open("a", encoding="utf8") as log:
-                    log.write(f"\n[{phase}] {outcome.error}\n")
-            except OSError as exc:
-                logger.warning("Could not append failure log: %s", redact(str(exc)))
+        if ctx.dry_run:
+            logger.error("%s: %s", case.template, outcome.error)
         failures.setdefault(
             case.template,
             Failure(phase, outcome.error, outcome.log_path or (str(ctx.log_path(case)) if ctx.logs_dir else None)),
@@ -114,16 +113,16 @@ def run_pipeline(
         logger.info("=== %s (%d) ===", phase, len(live))
         if jobs <= 1:
             for case in live:
-                outcome = _invoke(handler, case, ctx)
-                _apply_outcome(case, phase, outcome, ctx, failures, survived)
+                result = _invoke(handler, case, ctx)
+                _apply_outcome(case, phase, result, ctx, failures, survived)
         else:
             executor = ThreadPoolExecutor(max_workers=jobs)
             try:
                 futures = {executor.submit(_invoke, handler, case, ctx): case for case in live}
                 for future in as_completed(futures):
                     case = futures[future]
-                    outcome = future.result()
-                    _apply_outcome(case, phase, outcome, ctx, failures, survived)
+                    result = future.result()
+                    _apply_outcome(case, phase, result, ctx, failures, survived)
             except KeyboardInterrupt:
                 ctx.runner.cancel_all()
                 executor.shutdown(wait=False, cancel_futures=True)

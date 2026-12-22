@@ -53,7 +53,15 @@ def test_discover_scenarios_only_with_traces(tmp_path):
     assert scenario.discover_scenarios(tmp_path) == ["a"]
 
 
-def test_dataset_defaults_respect_runtime_overrides(tmp_path, monkeypatch):
+def test_shared_dataset_paths_ignore_runtime_options(tmp_path):
+    traces = tmp_path / "demo" / "traces"
+    (traces / "replays").mkdir(parents=True)
+    (traces / "dataset.yaml").write_text("replay:\n  custom: 123\n")
+    assert scenario.trajectory_dir("demo", "x86", tmp_path) == traces / "replays"
+    assert scenario.dataset_glob(traces) == "*.replay.json"
+
+
+def test_scenario_preserves_explicit_runtime_config(tmp_path, monkeypatch):
     from bench_core.bench_cli import _apply_scenario_override
 
     monkeypatch.setenv(scenario.ARTIFACTS_ROOT_ENV, str(tmp_path))
@@ -65,7 +73,7 @@ def test_dataset_defaults_respect_runtime_overrides(tmp_path, monkeypatch):
     _apply_scenario_override(raw, "demo", explicit=True)
     assert raw["replay"]["template_manifest"] == "/cube.json"
     assert raw["replay"]["workdir"] == "/override"
-    assert raw["replay"]["testbed_real_dir"] is False
+    assert "testbed_real_dir" not in raw["replay"]
     assert raw["replay"]["trajectory_dir"] == (traces / "replays").as_posix()
 
 
@@ -89,13 +97,15 @@ def test_unrelated_scenario_does_not_hide_bundled_pool(tmp_path, monkeypatch):
     assert scenario.scenario_dir("swe-bench") == unrelated / "swe-bench"
 
 
-def test_explicit_pool_bypasses_dataset_defaults(tmp_path, monkeypatch):
+def test_explicit_pool_preserves_custom_paths_and_workdir(tmp_path, monkeypatch):
     from bench_core.bench_cli import _apply_scenario_override
 
     monkeypatch.setenv(scenario.ARTIFACTS_ROOT_ENV, str(tmp_path))
     traces = tmp_path / "demo" / "traces"
     traces.mkdir(parents=True)
     (traces / "dataset.yaml").write_text("replay:\n  workdir: /from-dataset\n")
-    raw = {"replay": {"trajectory_dir": str(traces)}}
+    raw = {"replay": {"trajectory_dir": str(traces), "workdir": "/"}}
     _apply_scenario_override(raw, "demo", explicit=True)
-    assert "workdir" not in raw["replay"]
+    assert raw["replay"]["workdir"] == "/"
+    assert raw["replay"]["trajectory_dir"] == str(traces)
+    assert "template_manifest" not in raw["replay"]
