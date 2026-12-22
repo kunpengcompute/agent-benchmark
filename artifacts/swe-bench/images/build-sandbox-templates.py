@@ -25,10 +25,13 @@ work is detected and skipped.
 import argparse
 import csv
 import json
+import os
 import platform
 import subprocess
 import sys
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 ARCHES = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x86", "amd64": "x86"}
@@ -77,12 +80,41 @@ def docker_images() -> set:
     return {line.strip() for line in rc.stdout.splitlines() if line.strip()}
 
 
-def detect_node() -> str:
+def _kubeconfig_context(kubeconfig: str | None) -> str:
+    """current-context of the kubeconfig kubectl would use ('' when unreadable)."""
+    path = kubeconfig or os.environ.get("KUBECONFIG") or os.path.expanduser("~/.kube/config")
+    path = path.split(os.pathsep)[0]  # KUBECONFIG may be a list; take the first entry
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return str(yaml.safe_load(fh).get("current-context") or "")
+    except Exception:
+        return ""
+
+
+def detect_node(kubeconfig: str | None = None) -> str:
+    """The kind node container name.
+
+    Prefers the container matching the kubeconfig's current context
+    (``kind-<cluster>`` -> ``<cluster>-control-plane``); falls back to the only
+    control-plane container when there is exactly one. With several kind
+    clusters on the host and no matching context it refuses instead of picking
+    one at random (importing into the wrong cluster would be silent).
+    """
     rc = sh(["docker", "ps", "--format", "{{.Names}}"])
-    for line in rc.stdout.splitlines():
-        if "control-plane" in line:
-            return line.strip()
-    raise SystemExit("no kind control-plane container found; create the cluster first")
+    candidates = [line.strip() for line in rc.stdout.splitlines() if "control-plane" in line]
+    if not candidates:
+        raise SystemExit("no kind control-plane container found; create the cluster first")
+    context = _kubeconfig_context(kubeconfig)
+    if context.startswith("kind-"):
+        node = f"{context[len('kind-') :]}-control-plane"
+        if node in candidates:
+            return node
+    if len(candidates) == 1:
+        return candidates[0]
+    raise SystemExit(
+        f"multiple kind control-plane containers {candidates}; "
+        "pass --node <name> or a --kubeconfig whose context is kind-<cluster>"
+    )
 
 
 def node_images(node: str) -> set:
@@ -169,7 +201,7 @@ def main() -> None:
 
     # ---- phase 3: import into the kind node ----
     if not args.skip_import and not args.registry_names:
-        node = args.node or detect_node()
+        node = args.node or detect_node(args.kubeconfig)
         present = node_images(node)
         todo = [ref for ref in local if f"docker.io/library/{ref}" not in present]
         print(f"[import] {len(todo)} image(s) to import into node {node}")
