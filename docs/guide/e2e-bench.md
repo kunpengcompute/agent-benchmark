@@ -37,9 +37,9 @@ When the YAML does not set `replay.trajectory_dir`, the kernel resolves:
 - `replay.template_manifest` → `artifacts/<scenario>/traces/image-map.json`;
 - `replay.trajectory_glob` → the `glob` in `dataset.yaml`.
 
-An explicit `replay.trajectory_dir` bypasses the scenario entirely (custom-pool escape hatch).
+An explicit `replay.trajectory_dir` overrides the pool pointers (custom-pool escape hatch); the scenario's recording conditions (workdir / bootstrap) still apply when its dataset metadata is readable. For custom traces that do not use the scenario's workdir layout, set `replay.workdir: "/"` — that opts out of the dataset's coupled bootstrap/materialization defaults as well (same for `workdir_bootstrap_steps: 0`).
 
-`dataset.yaml` carries `glob` plus an optional `trajectory_dirs` map (architecture → pool directory; OSWorld ships `replays-arm` / `replays-x86`). `image-map.json` maps trajectory filename → template name and is the **authoritative run set**: a trajectory absent from it (or mapped to a non-string) is skipped, never defaulted to the provider template. Omit the manifest to fall back to the legacy single-template path.
+`dataset.yaml` carries `glob` plus an optional `trajectory_dirs` map (architecture → pool directory; OSWorld ships `replays-arm` / `replays-x86`) and an optional `replay:` block of scenario-specific recording-condition knobs (swe-bench declares its `/testbed` workdir, workdir bootstrap and hardlink bootstrap there; the key set is restricted, so a dataset can never tune the shared mode/profile settings). Scenario knobs sit beneath the config: an explicit config value always wins. `image-map.json` maps trajectory filename → template name and is the **authoritative run set**: a trajectory absent from it (or mapped to a non-string) is skipped, never defaulted to the provider template. Omit the manifest to fall back to the legacy single-template path.
 
 AENV needs a template per create: SWE-bench ships one per trajectory, WebArena and OSWorld one shared template. `fake` and `docker` need no templates.
 

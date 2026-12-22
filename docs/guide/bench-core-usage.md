@@ -227,7 +227,7 @@ bench-core --config <yaml> --provider {fake,e2b,docker,aenv,aenv-go,sandboxsched
 | `--provider` | `fake` (no SDK) / `e2b` / `docker` / `aenv` / `aenv-go` / `sandboxsched` / `cubesandbox` |
 | `-n, --total-count` | override sandbox count |
 | `--workflow-type` | `browser` / `coding` / `document` / `replay` |
-| `--scenario` | replay dataset scenario (`swe-bench` / `webarena` / `osworld`); CLI beats `replay.scenario`, and an explicit `replay.trajectory_dir` bypasses the scenario |
+| `--scenario` | replay dataset scenario (`swe-bench` / `webarena` / `osworld`); CLI beats `replay.scenario`; an explicit `replay.trajectory_dir` overrides the pool pointers (the scenario's recording conditions still apply) |
 | `-bm, --benchmark-mode` | `fixed` / `round_robin` |
 | `--round-count` / `--round-size` / `--test-duration` / `--benchmark-percent` | override benchmark params |
 | `--create-only` | create + ready-check + persist IDs, then exit (keep running) |
@@ -491,8 +491,9 @@ bench-core --provider aenv --config config/common/replay.yaml -n 768
 - **Trajectory pool and scenarios.** The repo ships three E2E scenarios (SWE-bench / WebArena /
   OSWorld). For the directory layout, selection precedence (`--scenario` > `replay.scenario` >
   default `swe-bench`) and the `dataset.yaml` / `image-map.json` semantics, see
-  [E2E Bench](e2e-bench.md). An explicit `replay.trajectory_dir` bypasses the scenario entirely
-  (an empty pool replays zero steps); the oversub driver inherits the same resolution from the
+  [E2E Bench](e2e-bench.md). An explicit `replay.trajectory_dir` overrides the pool pointers
+  (an empty pool replays zero steps); the scenario's recording conditions (workdir / bootstrap)
+  still apply (`replay.workdir: "/"` opts out of the dataset's workdir block). The oversub driver inherits the same resolution from the
   sweep's `base_config` / `scenario`.
 - The loader (`src/bench_core/payload/replay_payload.py`) expects each trajectory JSON to be
   `{instance_id, environment, trajectory: [{action, delay_time}, …]}` (`environment`

@@ -198,7 +198,7 @@ bench-core --config <yaml> --provider {fake,e2b,docker,aenv,aenv-go,sandboxsched
 | `--provider` | `fake`(无 SDK)/ `e2b` / `docker` / `aenv` / `aenv-go` / `sandboxsched` / `cubesandbox` |
 | `-n, --total-count` | 覆盖沙箱总数 |
 | `--workflow-type` | `browser` / `coding` / `document` / `replay` |
-| `--scenario` | replay 数据集场景（`swe-bench` / `webarena` / `osworld`）；CLI 优先于 `replay.scenario`，显式 `replay.trajectory_dir` 则完全绕过 |
+| `--scenario` | replay 数据集场景（`swe-bench` / `webarena` / `osworld`）；CLI 优先于 `replay.scenario`，显式 `replay.trajectory_dir` 仅覆盖池指针（场景录制条件仍生效） |
 | `-bm, --benchmark-mode` | `fixed` / `round_robin` |
 | `--round-count` / `--round-size` / `--test-duration` / `--benchmark-percent` | 覆盖压测参数 |
 | `--create-only` | 只创建+就绪检查+存 ID,然后退出(沙箱保留) |
@@ -425,8 +425,9 @@ bench-core --provider aenv --config config/common/replay.yaml -n 768
 - **轨迹池与场景。** 仓库自带三套 E2E 场景(SWE-bench / WebArena / OSWorld),目录约定、
   选择优先级(`--scenario` > `replay.scenario` > 默认 `swe-bench`)、`dataset.yaml` 与
   `image-map.json` 的语义见 [E2E Bench 指南](e2e-bench-zh.md)。显式写 `replay.trajectory_dir`
-  会完全绕过场景(池子为空 = 回放 0 步);oversub driver 从 sweep 配置的 `base_config` /
-  `scenario` 继承同一份解析。
+  只覆盖池指针(池子为空 = 回放 0 步)，场景的录制条件(workdir / bootstrap)仍会生效(`replay.workdir: "/"`
+  可同时跳过数据集的 workdir 组合默认值);oversub driver 从
+  sweep 配置的 `base_config` / `scenario` 继承同一份解析。
 - bench-core 的 loader 期望每个轨迹 JSON 为
   `{instance_id, environment, trajectory:[{action, delay_time}, ...]}`,在首个
   `submit/finish/done` 处截断(见 `src/bench_core/payload/replay_payload.py`)。若你的轨迹是别的

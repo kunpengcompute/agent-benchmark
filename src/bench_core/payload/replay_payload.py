@@ -90,14 +90,14 @@ def classify_action(action: str) -> str:
 # swaps it for replay.target_host (in-memory) when one is configured.
 _PLACEHOLDER_HOST = "127.0.0.1"
 
-# swe-bench bootstrap symlink: ``ln -sfn /<repo> /testbed``. By default the
-# loader rewrites it to a hardlink copy so /testbed is a real directory
-# (find/ls resolve through it); set replay.testbed_real_dir=false to keep the
-# recorded symlink. Captures the repo path.
-_TESTBED_LINK_RE = re.compile(r"ln -sfn (/\S+) /testbed")
+# The recorded bootstrap may create the workdir as a symlink to the repo
+# (``ln -sfn /<repo> <workdir>``). replay.workdir_real_dir rewrites that
+# command in memory to a hardlink copy so the workdir is a real directory
+# (find/ls resolve through it) and each replay stays self-contained and
+# repeatable. None = keep the recorded command verbatim.
 
 
-def load_trajectory(path: Path, target_host: str | None = None, testbed_real_dir: bool = True) -> Trajectory:
+def load_trajectory(path: Path, target_host: str | None = None, workdir_real_dir: str | None = None) -> Trajectory:
     """Load one trajectory JSON, truncating at the first terminal action.
 
     The terminal action (``submit``/``finish``/``done``) marks "agent
@@ -107,6 +107,10 @@ def load_trajectory(path: Path, target_host: str | None = None, testbed_real_dir
     raised.
 
     ``instance_id`` falls back to the filename stem when absent.
+
+    ``workdir_real_dir`` names a workdir whose recorded bootstrap symlink
+    (``ln -sfn <repo> <workdir>``) should become a hardlink copy; None keeps
+    the actions exactly as recorded.
     """
     path = Path(path)
     with open(path, encoding="utf-8") as handle:
@@ -116,13 +120,23 @@ def load_trajectory(path: Path, target_host: str | None = None, testbed_real_dir
     instance_id = raw.get("instance_id") or path.stem
     raw_steps = raw.get("trajectory") or []
 
+    link_re = None
+    if workdir_real_dir:
+        # Tail boundary so a longer path merely sharing the prefix (/testbed2,
+        # /testbed-old, /testbed/sub) is NOT rewritten as if it were the
+        # workdir itself -- that would destroy the workdir.
+        link_re = re.compile(rf"ln -sfn (/\S+) {re.escape(workdir_real_dir)}(?=\s|$|&&|;|\|)")
+
     steps: list[ReplayStep] = []
     for idx, entry in enumerate(raw_steps):
         action = entry.get("action") or ""
         if target_host is not None and target_host != _PLACEHOLDER_HOST:
             action = action.replace(_PLACEHOLDER_HOST, target_host)
-        if testbed_real_dir:
-            action = _TESTBED_LINK_RE.sub(r"rm -rf /testbed && cp -al \1 /testbed", action)
+        if link_re is not None:
+            action = link_re.sub(
+                lambda match: f"rm -rf {workdir_real_dir} && cp -al {match.group(1)} {workdir_real_dir}",
+                action,
+            )
         action_type = classify_action(action)
         if action_type in _TERMINAL_ACTIONS:
             break  # truncate; terminal action + its delay_time discarded
@@ -217,7 +231,8 @@ def _pool_cache_key(rcfg: ReplayConfig) -> tuple[str, str, str, str, str, str]:
         str(rcfg.replay_template_manifest or ""),
         str(rcfg.replay_trajectory_limit or ""),
         str(rcfg.replay_running_concurrency or ""),
-        str(rcfg.replay_target_host or "") + ("|tbreal" if rcfg.replay_testbed_real_dir else ""),
+        str(rcfg.replay_target_host or "")
+        + (f"|real:{rcfg.replay_workdir}" if rcfg.replay_workdir_real_dir else ""),
     )
 
 
@@ -247,10 +262,10 @@ def _build_pool(rcfg: ReplayConfig, cache_key: tuple[str, str, str, str, str, st
     # subprocess per trial, so per-file WARNINGs repeat across every ratio).
     skipped_manifest: list[tuple[str, str]] = []
     target_host = rcfg.replay_target_host
-    testbed_real_dir = rcfg.replay_testbed_real_dir
+    workdir_real_dir = rcfg.replay_workdir if rcfg.replay_workdir_real_dir else None
     for path in find_trajectories(Path(directory), glob):
         try:
-            traj = load_trajectory(path, target_host, testbed_real_dir)
+            traj = load_trajectory(path, target_host, workdir_real_dir)
         except (json.JSONDecodeError, OSError, KeyError) as exc:
             logger.warning(f"[replay] skipping unparseable trajectory {path.name}: {type(exc).__name__}: {exc}")
             continue
