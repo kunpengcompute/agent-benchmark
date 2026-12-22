@@ -11,7 +11,7 @@ Two tiers:
   NEVER merge (older series files carry ``round_id=None`` throughout; they
   predate per-pass stamping and still parse). Sums, ``avg_slice``,
   ``elapsed_sec`` and ``requested_delay_sec`` are computed WITHIN that one run;
-  this is the kernel-emit-raw-facts layer that downstream consumers (the oversub
+  this is the engine-emitted raw-facts layer that downstream consumers (the oversub
   driver's ``trajectory-detail.csv``, the obs sheet) expand into per-run rows.
 - :func:`aggregate_trajectories` -- the per-trajectory aggregate across runs.
   Durations/counts -> median (p50; p90/p95/mean carried); ``success_rate`` -> mean;

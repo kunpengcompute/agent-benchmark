@@ -19,6 +19,9 @@ base_config: config/common/replay.yaml
 
 provider: aenv-go
 
+scenario: swe-bench           # replay dataset under artifacts/<scenario>/traces/; written into
+                              # every trial's replay.scenario. Sweep via this file to switch datasets.
+
 # N is the ratio basis; per-trial running_concurrency = k*N for lifecycle
 # (full-scale: all k*N sandboxes pause/resume concurrently), N for exec modes.
 # PIN running_concurrency so both archs use the same N (same RAM -> same
@@ -30,9 +33,10 @@ ratios: [1, 2, 3, 4, 5, 6]   # k values: total_count = k * N per trial
 modes: [lifecycle]            # pause/resume only exist in lifecycle; exec_sec
                               # is a breakdown column within it. Add exec_only
                               # as a pure-CPU-oversub baseline if desired.
-repeats: 3                    # medians across repeats for stable cross-arch deltas
+repeats: 1                    # repeats per (mode, ratio)
+pause_after_delay_sec: 0      # 0 = normal pause every step; >0 skips pauses for short think delays
 
-test_duration: 600           # hard ceiling per trial (sec); a trial ends when
+test_duration: 60000         # hard ceiling per trial (sec); a trial ends when
                               # the k*N fleet drains (round_count=1) or at this
                               # stall cap. null = inherit base test.duration.
 failure_tolerance: 0.0       # max failure_rate for a trial to count as valid
@@ -40,11 +44,11 @@ cooldown_sec: 30             # settle time between trials
 cleanup_between_trials: on   # pre-trial teardown of leftovers so they don't
                               # corrupt the ratio
 # trial_timeout_sec: 0         # omit -> inherits the 6h built-in default
-                                # (defense-in-depth backstop so a hung kernel
+                                # (defense-in-depth backstop so a hung engine
                                 # subprocess cannot block the sweep). 0 = off.
 # output_root: null           # null = results/oversub/oversub-N{N}-{timestamp}/
 
 reuse: false                  # skip completed-valid trials (restart safety)
 stop_on_failure: false       # halt on first invalid trial
 no_vm_monitor: false         # pass --no-vm-monitor through to bench-core
-bench_core_bin: [bench-core] # kernel subprocess command (tests point at a stub)
+bench_core_bin: [bench-core] # engine subprocess command (tests point at a stub)

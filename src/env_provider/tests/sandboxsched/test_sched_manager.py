@@ -26,11 +26,11 @@ from threading import Event
 
 import pytest
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.workflow_registry import ensure_workflow_registered
 
 # The workflow registry self-registers at task_runner module import; trigger
-# the browser workflow's registration so KernelConfig.validate() passes when
+# the browser workflow's registration so EngineConfig.validate() passes when
 # these tests run in isolation (mirrors the e2b manager test's implicit import
 # chain when the full suite runs).
 ensure_workflow_registered("coding")
@@ -193,10 +193,10 @@ class _FakeManagerCls:
 
 # -------------------------------------------------------------------- fixtures
 @pytest.fixture
-def kernel_config():
-    cfg = KernelConfig()
+def engine_config():
+    cfg = EngineConfig()
     cfg.total_count = 3
-    cfg.create_batch_size = 0
+    cfg.create_batch_size = None
     # coding/replay probe = uname -a until non-empty stdout; the fake commands
     # run returns a uname-shaped string, so the ready-check passes immediately
     # (browser would poll ports for READY_MAX_WAIT=300s -> test hang).
@@ -246,9 +246,9 @@ def patched_sdk(monkeypatch):
 
 # -------------------------------------------------------------------- create / cleanup
 class TestCreateAndCleanup:
-    def test_create_all_creates_handles(self, kernel_config, sched_config, patched_sdk):
+    def test_create_all_creates_handles(self, engine_config, sched_config, patched_sdk):
         fake_sandbox, _ = patched_sdk
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         states = mgr.create_all()
         assert len(states) == 3
         assert len(fake_sandbox.created) == 3
@@ -260,9 +260,9 @@ class TestCreateAndCleanup:
         for image, extensions, _ in fake_sandbox.created:
             assert extensions == {"sandboxGroup": "sg-1u1g"}
 
-    def test_missing_sandbox_group_fails_create(self, kernel_config, patched_sdk):
+    def test_missing_sandbox_group_fails_create(self, engine_config, patched_sdk):
         cfg = Config(sandbox_group="", template="python:3.11")
-        mgr = SandboxManager(kernel_config, cfg, Event())
+        mgr = SandboxManager(engine_config, cfg, Event())
         states = mgr.create_all()
         # all 3 failed, no SDK create calls
         assert len(mgr_mod.Sandbox.created) == 0
@@ -272,28 +272,28 @@ class TestCreateAndCleanup:
             assert state.creation_metrics.status == BackendSandboxStatus.FAILED
             assert "sandbox_group is required" in state.creation_metrics.error_msg
 
-    def test_cleanup_all_kills_each(self, kernel_config, sched_config, patched_sdk):
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+    def test_cleanup_all_kills_each(self, engine_config, sched_config, patched_sdk):
+        mgr = SandboxManager(engine_config, sched_config, Event())
         mgr.create_all()
         mgr.cleanup_all()
         for state in mgr._states.values():
             assert state.sandbox_obj.killed is True
             assert state.torn_down is True
 
-    def test_create_stamps_ownership_metadata(self, kernel_config, sched_config, patched_sdk):
+    def test_create_stamps_ownership_metadata(self, engine_config, sched_config, patched_sdk):
         # cleanup/detect scope their listing by this tag: without it,
         # bench-core --cleanup on a shared OpenSandbox server would kill every
         # RUNNING/PAUSED sandbox on the server, other users' fleets included
         fake_sandbox, _ = patched_sdk
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         mgr.create_all()
         for _, _, sbx in fake_sandbox.created:
             assert sbx.metadata[METADATA_MANAGED_BY] == "bench-core"
             assert sbx.metadata[METADATA_SANDBOX_GROUP] == "sg-1u1g"
 
-    def test_create_caller_metadata_survives_but_cannot_override_tag(self, kernel_config, sched_config, patched_sdk):
+    def test_create_caller_metadata_survives_but_cannot_override_tag(self, engine_config, sched_config, patched_sdk):
         fake_sandbox, _ = patched_sdk
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         states = mgr.create_all()
         state = next(iter(states.values()))
         # the ephemeral path forwards caller metadata (trajectory_id) through
@@ -304,10 +304,10 @@ class TestCreateAndCleanup:
         assert sbx.metadata["trajectory_id"] == "t-1"
         assert sbx.metadata[METADATA_MANAGED_BY] == "bench-core"
 
-    def test_cleanup_existing_lists_only_own_fleet(self, kernel_config, sched_config, patched_sdk):
+    def test_cleanup_existing_lists_only_own_fleet(self, engine_config, sched_config, patched_sdk):
         fake_sandbox, fake_manager = patched_sdk
         fake_manager.list_pages = [_PagedInfos([_SandboxInfo("p-1")])]
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         mgr.cleanup_existing()
         # the list query itself carries the ownership filter -- the server
         # returns only this config's sandboxes, so nothing else is killable
@@ -317,10 +317,10 @@ class TestCreateAndCleanup:
             METADATA_SANDBOX_GROUP: "sg-1u1g",
         }
 
-    def test_detect_existing_lists_only_own_fleet(self, kernel_config, sched_config, patched_sdk):
+    def test_detect_existing_lists_only_own_fleet(self, engine_config, sched_config, patched_sdk):
         fake_sandbox, fake_manager = patched_sdk
         fake_manager.list_pages = [_PagedInfos([_SandboxInfo("x")])]
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         mgr.detect_existing()
         assert fake_manager.list_filters[0].metadata == {
             METADATA_MANAGED_BY: "bench-core",
@@ -330,63 +330,63 @@ class TestCreateAndCleanup:
 
 # -------------------------------------------------------------------- detect / list
 class TestDetectAndList:
-    def test_list_flattens_pages(self, kernel_config, sched_config, patched_sdk):
+    def test_list_flattens_pages(self, engine_config, sched_config, patched_sdk):
         _, fake_manager = patched_sdk
         fake_manager.list_pages = [
             _PagedInfos([_SandboxInfo("a"), _SandboxInfo("b")], has_next_page=True),
             _PagedInfos([_SandboxInfo("c")], has_next_page=False),
         ]
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         listed = mgr._list_existing()
         assert [i.id for i in listed] == ["a", "b", "c"]
 
-    def test_detect_existing_attaches(self, kernel_config, sched_config, patched_sdk):
+    def test_detect_existing_attaches(self, engine_config, sched_config, patched_sdk):
         fake_sandbox, fake_manager = patched_sdk
         fake_manager.list_pages = [_PagedInfos([_SandboxInfo("x"), _SandboxInfo("y")])]
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         states = mgr.detect_existing()
         assert len(states) == 2
         assert fake_sandbox.connected == ["x", "y"]
 
-    def test_detect_from_file_matches_ids(self, kernel_config, sched_config, patched_sdk, tmp_path):
+    def test_detect_from_file_matches_ids(self, engine_config, sched_config, patched_sdk, tmp_path):
         fake_sandbox, fake_manager = patched_sdk
         fake_manager.list_pages = [_PagedInfos([_SandboxInfo("keep-1"), _SandboxInfo("skip-2")])]
         ids_file = tmp_path / "ids.txt"
         ids_file.write_text("keep-1\nskip-2-doesnt-match\n")
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         states = mgr.detect_from_file(str(ids_file))
         assert len(states) == 1
         assert fake_sandbox.connected == ["keep-1"]
 
-    def test_detect_from_file_lists_unfiltered(self, kernel_config, sched_config, patched_sdk, tmp_path):
+    def test_detect_from_file_lists_unfiltered(self, engine_config, sched_config, patched_sdk, tmp_path):
         # the file names explicit ids the user owns -- matching by id is the
         # ownership claim, so the listing must NOT scope to the metadata tag
         _, fake_manager = patched_sdk
         fake_manager.list_pages = [_PagedInfos([_SandboxInfo("keep-1")])]
         ids_file = tmp_path / "ids.txt"
         ids_file.write_text("keep-1\n")
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         mgr.detect_from_file(str(ids_file))
         assert fake_manager.list_filters[0].metadata is None
 
-    def test_detect_from_file_recovers_templates(self, kernel_config, sched_config, patched_sdk, tmp_path):
+    def test_detect_from_file_recovers_templates(self, engine_config, sched_config, patched_sdk, tmp_path):
         fake_sandbox, fake_manager = patched_sdk
         fake_manager.list_pages = [_PagedInfos([_SandboxInfo("keep-1")])]
         ids_file = tmp_path / "ids.txt"
         ids_file.write_text("keep-1\tubuntu-22-04-custom\nother-9\n")
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         states = mgr.detect_from_file(str(ids_file))
         assert len(states) == 1
         # the file's "<id>\t<template>" binding survives the create->detect
         # boundary so template-affinity routing keeps working after a restart
         assert mgr._slot_templates[1] == "ubuntu-22-04-custom"
 
-    def test_list_states_counts_by_status(self, kernel_config, sched_config, patched_sdk):
+    def test_list_states_counts_by_status(self, engine_config, sched_config, patched_sdk):
         _, fake_manager = patched_sdk
         fake_manager.list_pages = [
             _PagedInfos([_SandboxInfo("a"), _SandboxInfo("b", state="Paused"), _SandboxInfo("c")])
         ]
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         # SDK info carries status.state; the _state_of override normalizes it
         assert mgr.list_states() == {"running": 2, "paused": 1}
 
@@ -409,8 +409,8 @@ class _StubEnvd:
 
 
 class TestExecProbe:
-    def test_exec_probe_routes_through_envd(self, kernel_config, sched_config, patched_sdk, monkeypatch):
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+    def test_exec_probe_routes_through_envd(self, engine_config, sched_config, patched_sdk, monkeypatch):
+        mgr = SandboxManager(engine_config, sched_config, Event())
         states = mgr.create_all()
         handle = mgr._handle_of(next(iter(states.values())))
         envd = _StubEnvd()
@@ -420,22 +420,22 @@ class TestExecProbe:
         assert "Linux sandbox" in out
         assert envd.commands == ["uname -a"]
 
-    def test_check_alive_true_on_healthy_envd(self, kernel_config, sched_config, patched_sdk, monkeypatch):
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+    def test_check_alive_true_on_healthy_envd(self, engine_config, sched_config, patched_sdk, monkeypatch):
+        mgr = SandboxManager(engine_config, sched_config, Event())
         states = mgr.create_all()
         state = next(iter(states.values()))
         monkeypatch.setattr(mgr, "_envd_client_for", lambda h: _StubEnvd(healthy=True))
         assert mgr.check_alive(state) is True
 
-    def test_check_alive_false_on_unhealthy_envd(self, kernel_config, sched_config, patched_sdk, monkeypatch):
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+    def test_check_alive_false_on_unhealthy_envd(self, engine_config, sched_config, patched_sdk, monkeypatch):
+        mgr = SandboxManager(engine_config, sched_config, Event())
         states = mgr.create_all()
         state = next(iter(states.values()))
         monkeypatch.setattr(mgr, "_envd_client_for", lambda h: _StubEnvd(healthy=False))
         assert mgr.check_alive(state) is False
 
-    def test_resume_and_kill_invalidate_envd_urls(self, kernel_config, sched_config, patched_sdk):
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+    def test_resume_and_kill_invalidate_envd_urls(self, engine_config, sched_config, patched_sdk):
+        mgr = SandboxManager(engine_config, sched_config, Event())
         states = mgr.create_all()
         state = next(iter(states.values()))
         sid = state.sandbox_obj.id
@@ -459,10 +459,10 @@ class TestStateGating:
     state: resume skips the POST when the sandbox is already up, pause skips it
     when already Paused, and both wait for the transition to land."""
 
-    def test_resume_skips_post_when_already_running(self, kernel_config, sched_config, patched_sdk):
+    def test_resume_skips_post_when_already_running(self, engine_config, sched_config, patched_sdk):
         fake_sandbox, fake_manager = patched_sdk
         fake_manager.states["sbx-0001"] = "Running"
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         handle = mgr.resume_handle("sbx-0001")
         # resuming a Running sandbox is an invalid transition server-side:
         # the gate re-attaches with connect instead of POSTing
@@ -470,33 +470,33 @@ class TestStateGating:
         assert fake_sandbox.connected == ["sbx-0001"]
         assert handle.id == "sbx-0001"
 
-    def test_resume_posts_when_paused_and_waits_for_running(self, kernel_config, sched_config, patched_sdk):
+    def test_resume_posts_when_paused_and_waits_for_running(self, engine_config, sched_config, patched_sdk):
         fake_sandbox, fake_manager = patched_sdk
         fake_manager.states["sbx-0001"] = "Paused"
         # first get_sandbox_info (the gate) sees Paused; after the POST the
         # wait polls consume resuming -> running
         fake_manager.transitions["sbx-0001"] = ["paused", "resuming", "running"]
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         handle = mgr.resume_handle("sbx-0001")
         assert fake_sandbox.resumed == ["sbx-0001"]
         assert handle.id == "sbx-0001"
 
-    def test_pause_skips_post_when_already_paused(self, kernel_config, sched_config, patched_sdk):
+    def test_pause_skips_post_when_already_paused(self, engine_config, sched_config, patched_sdk):
         fake_sandbox, fake_manager = patched_sdk
         fake_manager.states["sbx-0001"] = "Paused"
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         handle = _FakeSandboxSync("sbx-0001")
         mgr.pause_handle(SandboxState(sandbox_id=1, sandbox_obj=handle))
         # pausing a Paused sandbox is an invalid transition server-side: no POST
         assert handle.paused is False
 
-    def test_pause_posts_and_waits_for_paused(self, kernel_config, sched_config, patched_sdk):
+    def test_pause_posts_and_waits_for_paused(self, engine_config, sched_config, patched_sdk):
         fake_sandbox, fake_manager = patched_sdk
         fake_manager.states["sbx-0001"] = "running"
         # first get_sandbox_info (the gate) sees running; after the POST the
         # wait polls consume pausing -> paused
         fake_manager.transitions["sbx-0001"] = ["running", "pausing", "paused"]
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         handle = _FakeSandboxSync("sbx-0001")
         mgr.pause_handle(SandboxState(sandbox_id=1, sandbox_obj=handle))
         assert handle.paused is True  # POST happened
@@ -520,8 +520,8 @@ class TestExecTimeoutMapping:
     the replay runner buckets the step and continues instead of stranding the
     sandbox mid-slice."""
 
-    def test_timeout_with_partial_output_maps_to_124(self, kernel_config, sched_config, patched_sdk, monkeypatch):
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+    def test_timeout_with_partial_output_maps_to_124(self, engine_config, sched_config, patched_sdk, monkeypatch):
+        mgr = SandboxManager(engine_config, sched_config, Event())
         states = mgr.create_all()
         state = next(iter(states.values()))
         monkeypatch.setattr(mgr, "_envd_client_for", lambda h: _PartialTimeoutEnvd())
@@ -529,8 +529,8 @@ class TestExecTimeoutMapping:
         assert code == 124
         assert out == "partial output"
 
-    def test_transport_error_without_output_propagates(self, kernel_config, sched_config, patched_sdk, monkeypatch):
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+    def test_transport_error_without_output_propagates(self, engine_config, sched_config, patched_sdk, monkeypatch):
+        mgr = SandboxManager(engine_config, sched_config, Event())
         states = mgr.create_all()
         state = next(iter(states.values()))
 
@@ -542,11 +542,11 @@ class TestExecTimeoutMapping:
         with pytest.raises(EnvdError):
             mgr.envd_exec(state, "cmd", timeout=5)
 
-    def test_silent_timeout_with_zero_output_maps_to_124(self, kernel_config, sched_config, patched_sdk, monkeypatch):
+    def test_silent_timeout_with_zero_output_maps_to_124(self, engine_config, sched_config, patched_sdk, monkeypatch):
         # a hung command (blocked I/O, sleep) raises TimeoutError with NO output:
         # still bucketed timed_out, so the slice continues and the sandbox is
         # not stranded
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         states = mgr.create_all()
         state = next(iter(states.values()))
 
@@ -566,8 +566,8 @@ class TestTruncationMapping:
     own exit code (125) instead of 124, so replay statistics can tell "the
     command ran too long" apart from "the output was cut"."""
 
-    def test_truncation_with_partial_output_maps_to_125(self, kernel_config, sched_config, patched_sdk, monkeypatch):
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+    def test_truncation_with_partial_output_maps_to_125(self, engine_config, sched_config, patched_sdk, monkeypatch):
+        mgr = SandboxManager(engine_config, sched_config, Event())
         states = mgr.create_all()
         state = next(iter(states.values()))
 
@@ -583,8 +583,8 @@ class TestTruncationMapping:
         assert code != TIMEOUT_EXIT_CODE
         assert out == "partial output"
 
-    def test_truncation_with_zero_output_maps_to_125(self, kernel_config, sched_config, patched_sdk, monkeypatch):
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+    def test_truncation_with_zero_output_maps_to_125(self, engine_config, sched_config, patched_sdk, monkeypatch):
+        mgr = SandboxManager(engine_config, sched_config, Event())
         states = mgr.create_all()
         state = next(iter(states.values()))
 
@@ -599,18 +599,18 @@ class TestTruncationMapping:
 
 
 class TestHandleLifecycle:
-    def test_kill_closes_the_handle(self, kernel_config, sched_config, patched_sdk):
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+    def test_kill_closes_the_handle(self, engine_config, sched_config, patched_sdk):
+        mgr = SandboxManager(engine_config, sched_config, Event())
         states = mgr.create_all()
         state = next(iter(states.values()))
         mgr._kill_one(state)
         # kill() does not release the handle's transport; close() must run
         assert state.sandbox_obj.closed is True
 
-    def test_cleanup_existing_kills_paused_without_connect(self, kernel_config, sched_config, patched_sdk):
+    def test_cleanup_existing_kills_paused_without_connect(self, engine_config, sched_config, patched_sdk):
         fake_sandbox, fake_manager = patched_sdk
         fake_manager.list_pages = [_PagedInfos([_SandboxInfo("p-1"), _SandboxInfo("p-2")])]
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         killed = mgr.cleanup_existing()
         assert killed == 2
         # control-plane kill (needs no endpoint): works for a PAUSED fleet
@@ -619,10 +619,10 @@ class TestHandleLifecycle:
         # sandbox and then fail, leaking the fleet
         assert fake_sandbox.connected == []
 
-    def test_submit_bounds_hung_bridge_calls(self, kernel_config, patched_sdk, monkeypatch):
+    def test_submit_bounds_hung_bridge_calls(self, engine_config, patched_sdk, monkeypatch):
         monkeypatch.setattr(mgr_mod, "_SUBMIT_TIMEOUT_MARGIN", 0.2)
         cfg = Config(sandbox_group="sg-1", ready_timeout=0)  # submit bound = 0.2s
-        mgr = SandboxManager(kernel_config, cfg, Event())
+        mgr = SandboxManager(engine_config, cfg, Event())
 
         async def _hang():
             await asyncio.sleep(30)
@@ -630,9 +630,9 @@ class TestHandleLifecycle:
         with pytest.raises(TimeoutError):
             mgr.submit(_hang())
 
-    def test_shutdown_closes_info_manager_and_stops_loop(self, kernel_config, sched_config, patched_sdk):
+    def test_shutdown_closes_info_manager_and_stops_loop(self, engine_config, sched_config, patched_sdk):
         _, fake_manager = patched_sdk
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         mgr.create_all()  # starts the bridge loop
         assert mgr._loop_thread is not None
         thread = mgr._loop_thread._thread
@@ -645,15 +645,15 @@ class TestHandleLifecycle:
         # idempotent: a second call is a no-op
         mgr.shutdown()
 
-    def test_shutdown_without_bridge_is_noop(self, kernel_config, sched_config):
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+    def test_shutdown_without_bridge_is_noop(self, engine_config, sched_config):
+        mgr = SandboxManager(engine_config, sched_config, Event())
         mgr.shutdown()  # never talked to the SDK: nothing to tear down
         assert mgr._loop_thread is None
 
-    def test_submit_after_shutdown_raises(self, kernel_config, sched_config):
+    def test_submit_after_shutdown_raises(self, engine_config, sched_config):
         # a call landing on a torn-down manager is a caller bug: raise
         # instead of silently reviving a bridge loop nothing will ever stop
-        mgr = SandboxManager(kernel_config, sched_config, Event())
+        mgr = SandboxManager(engine_config, sched_config, Event())
         mgr.shutdown()
         coro = asyncio.sleep(0)
         coro.close()  # never submitted; closing avoids the never-awaited warning

@@ -90,38 +90,50 @@ class ReplayTaskRunner(ReplayBaseRunner):
 
         if self.cfg.replay_mode == "exec_ephemeral":
             # exec_ephemeral: ephemeral (create_one/kill_one per trajectory via
-            # _run_trajectory) with NO create_all, so state.template is None --
-            # derive this worker's template from its shell index (template_at)
-            # and affinity-filter to its sub-pool, then cycle the sub-pool by
-            # within-template rank to total_count trajectories. The cursor never
-            # leaves my_pool, so the issue SET stays fixed (count_t per
-            # template) across ratios. round_robin (not fixed) is the oversub
-            # linearity path; fixed keeps the same invariant so direct runs
-            # don't drift the pool either.
-            my_tpl = template_at(pool, self.state.index)
-            my_pool = [t for t in pool if t.template == my_tpl]
-            if not my_pool:
-                logger.warning(
-                    f"[Sandbox{self.state.index}] template {my_tpl!r} "
-                    f"has no trajectory in the pool; skipping (orphan)"
-                )
-                self.state.replay_metrics.record_orphan_skip()
-                return
-            # M (replay.multiplier) sets a per-sandbox trajectory count: each of
-            # the N running slots runs exactly M trajectories, then this loop
-            # exits (the bench spine's stop-when-done waits on all slots). Falls
-            # back to total_count when M is unset (backward compat).
-            target = self.cfg.replay_multiplier or self.config.total_count
-            run = 0
-            cursor = within_template_rank(pool, self.state.index) % len(my_pool)
-            while not self.stop_event.is_set() and self._slot_continuable() and run < target:
-                traj = my_pool[cursor]
-                try:
-                    self._run_trajectory(traj)
-                except ShutdownInterrupted:
-                    break
-                cursor = (cursor + 1) % len(my_pool)
-                run += 1
+            # _run_trajectory) with NO create_all, so state.template is None.
+            # With replay.multiplier the spine supplies ONE shared work queue:
+            # a shell that finishes early refills at once, so the fleet stays
+            # at full concurrency until the work is gone. Without it
+            # (multiplier unset) the legacy static assignment applies: derive
+            # this worker's template from its shell index (template_at),
+            # affinity-filter to its sub-pool, then cycle it by within-template
+            # rank -- the cursor never leaves my_pool, so the issue set stays
+            # fixed across ratios.
+            if self._trajectory_queue is not None:
+                while not self.stop_event.is_set() and self._slot_continuable():
+                    next_traj = self._trajectory_queue.claim()
+                    if next_traj is None:
+                        break  # fleet work exhausted
+                    traj = next_traj
+                    try:
+                        self._run_trajectory(traj)
+                    except ShutdownInterrupted:
+                        break
+            else:
+                my_tpl = template_at(pool, self.state.index)
+                my_pool = [t for t in pool if t.template == my_tpl]
+                if not my_pool:
+                    logger.warning(
+                        f"[Sandbox{self.state.index}] template {my_tpl!r} has no trajectory in the pool; skipping (orphan)"
+                    )
+                    self.state.replay_metrics.record_orphan_skip()
+                    return
+                # M (replay.multiplier) sets a per-sandbox trajectory count: each
+                # of the N running slots runs exactly M trajectories, then this
+                # loop exits (the bench spine's stop-when-done waits on all
+                # slots). Falls back to total_count when M is unset (backward
+                # compat).
+                target = self.cfg.replay_multiplier or self.config.total_count
+                run = 0
+                cursor = within_template_rank(pool, self.state.index) % len(my_pool)
+                while not self.stop_event.is_set() and self._slot_continuable() and run < target:
+                    traj = my_pool[cursor]
+                    try:
+                        self._run_trajectory(traj)
+                    except ShutdownInterrupted:
+                        break
+                    cursor = (cursor + 1) % len(my_pool)
+                    run += 1
         else:
             # Non-ephemeral (exec_only / lifecycle): affinity-filter the pool so
             # this sandbox only runs trajectories matching its template. Legacy
@@ -133,6 +145,9 @@ class ReplayTaskRunner(ReplayBaseRunner):
                     f"has no trajectory in the pool; skipping (orphan)"
                 )
                 self.state.replay_metrics.record_orphan_skip()
+                return
+            if not self._ensure_slot_sandbox():
+                logger.warning(f"[Sandbox{self.state.index}] lifecycle sandbox unavailable; skipping")
                 return
             self._init_lifecycle()
             # Start cursor at the sandbox's within-template rank (k // T), not
@@ -156,17 +171,22 @@ class ReplayTaskRunner(ReplayBaseRunner):
         self.state.replay_metrics._mark_attempt()
         prev_slice_end = time.perf_counter()
         aborted = False
-        for step in traj.steps:
+        for step_position, step in enumerate(traj.steps):
             if self.stop_event.is_set() or not self.state.is_alive:
+                self._pause_running_sandbox(traj.instance_id)
                 return
             self._sleep_delay(step)
             if self.stop_event.is_set():
+                self._pause_running_sandbox(traj.instance_id)
                 return
+            next_delay_sec = (
+                traj.steps[step_position + 1].delay_time_sec if step_position + 1 < len(traj.steps) else None
+            )
             slice_start = time.perf_counter()
             actual_delay = slice_start - prev_slice_end
             timed_out = False
             try:
-                sr = self._run_slice(step, trajectory_id=traj.instance_id)
+                sr = self._run_slice(step, trajectory_id=traj.instance_id, next_delay_sec=next_delay_sec)
             except Exception as e:
                 msg = str(e).lower()
                 timed_out = "timed out" in msg or "context deadline exceeded" in msg
@@ -188,6 +208,7 @@ class ReplayTaskRunner(ReplayBaseRunner):
                 if self.consecutive_errors >= 3:
                     self.state.is_alive = False
                     logger.warning(f"[Sandbox{self.state.index}] Marked offline (3 consecutive replay failures)")
+                    self._pause_running_sandbox(traj.instance_id)
                     return
                 if self.cfg.replay_stop_on_error:
                     aborted = True
@@ -195,6 +216,7 @@ class ReplayTaskRunner(ReplayBaseRunner):
             else:
                 self.consecutive_errors = 0
 
+        self._pause_running_sandbox(traj.instance_id)
         if not aborted and not self.stop_event.is_set():
             # Ran every step to the end -> mark one completion.
             self.state.replay_metrics._mark_completion()
@@ -271,6 +293,9 @@ class ReplayRoundRunner(ReplayBaseRunner):
             traj = my_pool[idx]
             logger.info(f"[Sandbox{self.state.index}] Replay round {self.round_id}: trajectory {traj.instance_id}")
             try:
+                if not self._ensure_slot_sandbox():
+                    logger.warning(f"[Sandbox{self.state.index}] lifecycle sandbox unavailable; skipping round")
+                    return
                 self._init_lifecycle()
                 self._replay_round_loop(traj)
             except ShutdownInterrupted:
@@ -282,17 +307,22 @@ class ReplayRoundRunner(ReplayBaseRunner):
         self.state.replay_metrics._mark_attempt()
         prev_slice_end = time.perf_counter()
         aborted = False
-        for step in traj.steps:
+        for step_position, step in enumerate(traj.steps):
             if self.stop_event.is_set():
+                self._pause_running_sandbox(traj.instance_id)
                 return
             self._sleep_delay(step)
             if self.stop_event.is_set():
+                self._pause_running_sandbox(traj.instance_id)
                 return
+            next_delay_sec = (
+                traj.steps[step_position + 1].delay_time_sec if step_position + 1 < len(traj.steps) else None
+            )
             slice_start = time.perf_counter()
             actual_delay = slice_start - prev_slice_end
             timed_out = False
             try:
-                sr = self._run_slice(step, trajectory_id=traj.instance_id)
+                sr = self._run_slice(step, trajectory_id=traj.instance_id, next_delay_sec=next_delay_sec)
             except Exception as e:
                 msg = str(e).lower()
                 timed_out = "timed out" in msg or "context deadline exceeded" in msg
@@ -312,6 +342,7 @@ class ReplayRoundRunner(ReplayBaseRunner):
                 aborted = True
                 break
 
+        self._pause_running_sandbox(traj.instance_id)
         if not aborted and not self.stop_event.is_set():
             self.state.replay_metrics._mark_completion()
 

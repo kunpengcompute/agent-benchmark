@@ -294,7 +294,7 @@ def test_load_pool_trajectory_limit_caps_per_template(tmp_path):
 
 def test_load_pool_limit_clamped_to_fleet_share(tmp_path):
     """Oversub linearity clamp: 3 templates, trajectory_limit=N=6, running_concurrency=6.
-    The kernel clamps N to N//T = 6//3 = 2 (the ratio-1 per-template fleet share)
+    The engine clamps N to N//T = 6//3 = 2 (the ratio-1 per-template fleet share)
     so count_t <= fleet_t(ratio 1) and the issue set stays fixed across ratios.
     Without the clamp each template would keep 6 but only 2 run at ratio 1
     (drifting with ratio until k>=T)."""
@@ -434,7 +434,7 @@ def test_load_pool_ratio_invariant_under_clamp(tmp_path):
     used total_count//T (ratio-dependent) would make the pools differ and fail."""
     import json
 
-    from bench_core.config import KernelConfig
+    from bench_core.config import EngineConfig
     from bench_core.payload.replay_payload import load_pool, reset_pool_cache
     from bench_core.task_runner.replay import ReplayConfig
 
@@ -452,7 +452,7 @@ def test_load_pool_ratio_invariant_under_clamp(tmp_path):
     pools = {}
     for k in (1, 2, 3):
         reset_pool_cache()
-        cfg = KernelConfig(
+        cfg = EngineConfig(
             workflow_type="replay",
             total_count=k * n,  # the oversub variable (concurrency)
             benchmark_mode="fixed",
@@ -488,12 +488,12 @@ def _cfg_for_manifest(
     glob: str = "*.replay.json",
     limit: int | None = None,
     rc: int | None = None,
-) -> KernelConfig:
-    """Minimal KernelConfig for manifest tests; all other fields use defaults."""
-    from bench_core.config import KernelConfig
+) -> EngineConfig:
+    """Minimal EngineConfig for manifest tests; all other fields use defaults."""
+    from bench_core.config import EngineConfig
     from bench_core.task_runner.replay import ReplayConfig
 
-    return KernelConfig(
+    return EngineConfig(
         workflow_type="replay",
         total_count=2,
         benchmark_mode="fixed",

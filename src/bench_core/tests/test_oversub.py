@@ -62,7 +62,7 @@ def _base_yaml() -> dict:
         "workflow_type": "replay",
         "sandbox": {"total_count": 384},
         "replay": {"running_concurrency": 384, "mode": "lifecycle"},
-        "create_batch": {"size": 96, "interval": 1},
+        "create_batch": {"size": 96, "interval_sec": 0.2},
         "test": {"duration": 3600, "round_size": 384, "round_count": 1, "benchmark_mode": "round_robin"},
         "report": {"output_dir": "results/replay", "filename_prefix": "replay_bench", "format": "both"},
         "aenv": {"template": "t", "env": {"E2B_API_URL": "http://x"}},
@@ -103,7 +103,7 @@ def test_build_trial_config_overrides_and_preserves_base():
     assert cfg["report"]["filename_prefix"] == "replay_bench"
     # Base fields preserved (backend block, create_batch pass through).
     assert cfg["aenv"]["template"] == "t"
-    assert cfg["create_batch"] == {"size": 96, "interval": 1}
+    assert cfg["create_batch"] == {"size": 96, "interval_sec": 0.2}
     # The base dict is not mutated (deep copy).
     assert base["sandbox"]["total_count"] == 384
     assert base["replay"]["mode"] == "lifecycle"
@@ -112,7 +112,7 @@ def test_build_trial_config_overrides_and_preserves_base():
 def test_build_trial_config_carries_scenario_into_the_config():
     """The dataset is a trial input: trial.yaml (and every shard config derived
     from it) carries replay.scenario, so no --scenario argv passthrough is needed
-    and the kernel records it in run_summary."""
+    and the engine records it in run_summary."""
     cfg = build_trial_config(
         _base_yaml(),
         mode="exec_only",
@@ -133,7 +133,7 @@ def test_build_trial_config_carries_scenario_into_the_config():
 
 def test_build_trial_config_lifecycle_running_concurrency_scales():
     """Lifecycle oversub runs the FULL fleet: rc == total_count == k*N so the
-    kernel builds no running-slot cap and all k*N sandboxes pause/resume
+    engine builds no running-slot cap and all k*N sandboxes pause/resume
     concurrently. The admission-free exec modes keep rc = N (the ratio basis
     for the payload issue-set clamp + trial reporting)."""
     base = _base_yaml()
@@ -146,6 +146,32 @@ def test_build_trial_config_lifecycle_running_concurrency_scales():
     for mode in ("exec_only", "exec_ephemeral"):
         ex = build_trial_config(base, mode=mode, ratio=8, n=384, test_duration=600, trial_dir="out", prefix="rb")
         assert ex["replay"]["running_concurrency"] == 384  # N basis (admission-free anyway)
+
+
+def test_build_trial_config_pause_after_delay_sec_lifecycle_only():
+    base = _base_yaml()
+    lc = build_trial_config(
+        base,
+        mode="lifecycle",
+        ratio=2,
+        n=384,
+        test_duration=600,
+        trial_dir="out",
+        prefix="rb",
+        pause_after_delay_sec=5.0,
+    )
+    assert lc["replay"]["pause_after_delay_sec"] == 5.0
+    ex = build_trial_config(
+        base,
+        mode="exec_ephemeral",
+        ratio=2,
+        n=384,
+        test_duration=600,
+        trial_dir="out",
+        prefix="rb",
+        pause_after_delay_sec=5.0,
+    )
+    assert "pause_after_delay_sec" not in ex["replay"]
 
 
 def test_build_trial_config_round_yaml_round_trips():
@@ -319,7 +345,7 @@ def test_build_trial_config_no_multiplier_keeps_benchmark_mode():
 
 def test_build_trial_config_multiplier_zero_clears_base_multiplier():
     """--multiplier 0 explicitly disables M: a base carrying replay.multiplier must
-    have it cleared (popped) so the kernel's stop_when_done triple
+    have it cleared (popped) so the engine's stop_when_done triple
     (fixed+exec_ephemeral+replay_multiplier) cannot fire on the stray base value,
     and the driver must not force benchmark_mode=fixed. replay.multiplier=0 in the
     trial would otherwise trip replay_config's ``must be >= 1`` validator."""

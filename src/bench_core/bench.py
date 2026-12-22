@@ -12,7 +12,7 @@ become provider calls:
 
 The wave-based warmup path (e2b's >100-sandbox create-in-waves optimisation) is
 out of scope here: it belongs to the batch scheduler, which is a follow-on phase.
-The kernel creates all sandboxes in one ``provider.create_all()`` call -- a
+The engine creates all sandboxes in one ``provider.create_all()`` call -- a
 provider that needs to batch does so inside that method.
 
 ``main()`` is the host-agnostic smoke entry (``--provider fake``); real entries
@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.observability.lifecycle_series import LifecycleSeriesWriter
 from bench_core.observability.monitor import MonitorController
 from bench_core.observability.snapshot_scanner import SnapshotSizeScanner
@@ -82,7 +82,7 @@ def provider_vmm_type(name: str) -> str | None:
     guard their SDK imports, so reading the class attribute is side-effect-free.
     A consumer that holds no provider handle -- the oversub driver, which runs
     the host collector for a whole sharded trial -- needs this to honour
-    ``monitor.vmm: auto`` exactly as the kernel would.
+    ``monitor.vmm: auto`` exactly as the engine would.
     """
     module_path, class_name = _PROVIDERS[name]
     return getattr(getattr(importlib.import_module(module_path), class_name, None), "vmm_type", None)
@@ -106,9 +106,9 @@ def _capability_hint(protocol_cls: type) -> str:
 
 
 def _promote(instances: dict[int, SandboxInstance], workflow_type: str) -> dict[int, BenchSandbox]:
-    """Promote each provider :class:`SandboxInstance` to a kernel state.
+    """Promote each provider :class:`SandboxInstance` to the engine's working state.
 
-    The provider returns lean lifecycle instances; the kernel attaches the
+    The provider returns lean lifecycle instances; the engine attaches the
     workflow metrics + runtime counters it reads. ``from_instance`` copies the
     lifecycle fields generically, so the provider stays unaware of ``BenchSandbox``.
     """
@@ -141,7 +141,7 @@ def _make_sigterm_handler(stop_event: threading.Event, sigterm_flag: list[bool] 
 
     Limitation: cooperative unwinding only happens when SIGTERM is received on
     the main thread mid-run. A SECOND SIGTERM during the ``finally``
-    partial-flush cannot be cooperatively handled -- the kernel writes each
+    partial-flush cannot be cooperatively handled -- the engine writes each
     artifact atomically (temp file + ``os.replace``), so a mid-flush kill
     leaves a previously fully-written artifact intact rather than torn.
     Completion is not guaranteed under a hard kill; integrity of
@@ -158,7 +158,7 @@ def _make_sigterm_handler(stop_event: threading.Event, sigterm_flag: list[bool] 
     return _handler
 
 
-def _replay_template_map(config: KernelConfig) -> dict[int, str | None] | None:
+def _replay_template_map(config: EngineConfig) -> dict[int, str | None] | None:
     """Round-robin the pool's distinct templates over total_count slots.
 
     Returns None when no manifest is configured (legacy single-template path)
@@ -185,7 +185,7 @@ def _replay_template_map(config: KernelConfig) -> dict[int, str | None] | None:
     return template_fleet(pool, config.total_count)
 
 
-def _print_header(config: KernelConfig, provider: EnvironmentProvider) -> None:
+def _print_header(config: EngineConfig, provider: EnvironmentProvider) -> None:
     """Print the run configuration banner (host-agnostic)."""
     lines = ["=" * 80, "Sandbox Bench - Performance Test", "=" * 80]
     lines.append(f"  Backend:   {provider.name}")
@@ -226,11 +226,13 @@ def _print_header(config: KernelConfig, provider: EnvironmentProvider) -> None:
     elif config.workflow_type != "browser":
         raise ValueError(f"Unsupported workflow_type: {config.workflow_type}")
 
-    if config.create_batch_size:
-        lines.append(
-            f"  Create Batch: {config.create_batch_count} x {config.create_batch_size} "
-            f"(interval {config.create_batch_interval}s)"
-        )
+    if config.create_batch_size or config.create_batch_interval_sec:
+        parts = []
+        if config.create_batch_size:
+            parts.append(f"max concurrent {config.create_batch_size}")
+        if config.create_batch_interval_sec:
+            parts.append(f"launch interval {config.create_batch_interval_sec}s")
+        lines.append(f"  Create Batch: {', '.join(parts)}")
     else:
         lines.append("  Create Batch: Full concurrent creation")
     if not config.create_only:
@@ -283,7 +285,7 @@ def _percentile_section(title: str, values: list[float], desc: str) -> list[str]
     ]
 
 
-def _create_only_report(config: KernelConfig, instances: dict[int, SandboxInstance]) -> str:
+def _create_only_report(config: EngineConfig, instances: dict[int, SandboxInstance]) -> str:
     """Build the creation-timing report for create-only mode.
 
     Create-only exits before the stats collector starts, so it gets its own
@@ -385,11 +387,11 @@ def _preflight_replay_sites(rcfg: ReplayConfig) -> None:
             ) from e
     logger.info(f"[Preflight] All webArena sites on {host} reachable.")
 
-def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[str, Any]:
+def run_benchmark(config: EngineConfig, provider: EnvironmentProvider) -> dict[str, Any]:
     """Run the host-agnostic single-test benchmark flow.
 
     Args:
-        config: Kernel configuration (host-agnostic fields).
+        config: Engine configuration (host-agnostic fields).
         provider: The sandbox backend, already constructed.
 
     Returns:
@@ -463,20 +465,30 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
     stop_event = threading.Event()
 
     # 2. Create or detect sandboxes. exec_ephemeral skips create_all (each
-    # trajectory creates/kills its own sandbox in-runner); build N lightweight
-    # shells the workers fill per trajectory. detect mode is incompatible with
-    # it (no persistent pool to detect).
-    if rcfg is not None and rcfg.replay_mode == "exec_ephemeral":
-        if config.detect_existing:
+    # trajectory creates/kills its own sandbox in-runner); lifecycle streaming
+    # does the same for each slot's persistent sandbox (create_one -> immediate
+    # pause/resume workload), paced by the shared create_batch gate. build N
+    # lightweight shells the runners fill; create_only / warmup_only / detect
+    # keep the pre-created-fleet paths.
+    lazy_lifecycle = (
+        rcfg is not None
+        and rcfg.replay_mode == "lifecycle"
+        and not (config.detect_existing or config.create_only or config.warmup_only)
+        and isinstance(provider, EphemeralCapable)
+    )
+    if rcfg is not None and (rcfg.replay_mode == "exec_ephemeral" or lazy_lifecycle):
+        if config.detect_existing and rcfg.replay_mode == "exec_ephemeral":
             logger.info(f"\n[Phase 1] detect mode incompatible with {rcfg.replay_mode} mode; building shells.")
-        logger.info(f"\n[Phase 1] {rcfg.replay_mode} mode: {config.total_count} worker shells (no pre-create).")
+        logger.info(f"\n[Phase 1] {rcfg.replay_mode} mode: {config.total_count} worker shells (streaming create/run).")
+        templates = _replay_template_map(config) if config.workflow_type == "replay" else None
         instances = {
             i: SandboxInstance(
                 id=f"traj-shell-{i}",
                 index=i,
-                ready=True,  # the shell is "ready" to host trajectories
+                ready=True,  # the shell is "ready" to host trajectory work
                 is_alive=True,
                 creation_metrics=CreationMetrics(status=SandboxStatus.PENDING),
+                template=(templates or {}).get(i - 1),
             )
             for i in range(1, config.total_count + 1)
         }
@@ -517,7 +529,7 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
         provider.save_ids(instances)
         return {"report": report, "filepath": None}
 
-    # Promote to the kernel's working state (attaches workflow metrics).
+    # Promote to the engine's working state (attaches workflow metrics).
     states = _promote(instances, config.workflow_type)
 
     # 4. Warmup-only: warm sandboxes and leave them running for a later run.
@@ -573,7 +585,8 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
 
     # P2.6: Admission controllers (lifecycle-only). Construct only when a knob
     # is set; thread through both managers into the replay runners.
-    from bench_core.admission import Admission, LaunchPacer, QpsRateLimiter, RunningSlotScheduler
+    from bench_core.admission import Admission, QpsRateLimiter, RunningSlotScheduler
+    from env_provider._pace import CreateGate
 
     admission: Admission | None = None
     admission_snapshot: dict | None = None
@@ -618,12 +631,32 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
                 f"qps={admission_snapshot['qps']}, inflight_cap={admission_snapshot['inflight_cap']}"
             )
 
-    # G5: shared no-catch-up launch pacer (one per fleet). Paces per-trajectory
-    # create_one starts so multiple workers don't burst-create in the same
-    # instant. The pacer's lock + deadline cell are shared across all workers (a
-    # per-runner field would let each read its own 0.0 and burst). None outside
-    # exec_ephemeral (the only mode left with a per-trajectory create).
-    trajectory_launch_pacer = LaunchPacer() if (rcfg is not None and rcfg.replay_mode == "exec_ephemeral") else None
+    # Shared create gate (one per fleet; exec_ephemeral + streaming
+    # lifecycle). The same create_batch config governs any pre-create path in
+    # BaseSandboxManager: interval_sec paces create starts (no-catch-up), size
+    # caps creates in flight.
+    create_gate = (
+        CreateGate(config.create_batch_interval_sec or 0.0, config.create_batch_size)
+        if (rcfg is not None and (rcfg.replay_mode == "exec_ephemeral" or lazy_lifecycle))
+        else None
+    )
+
+    # Fixed+exec_ephemeral+M: ONE fleet-wide work queue (a shell that finishes
+    # early refills immediately). Built here like the launch pacer because the
+    # queue is shared state.
+    # ponytail: process-scoped -- a sharded trial gives each shard its own queue
+    # over its N-slot fleet; a cross-process cursor only if shard imbalance ever
+    # measures material.
+    trajectory_queue = None
+    if rcfg is not None and config.stop_when_done:
+        from bench_core.payload.replay_payload import load_pool
+        from bench_core.task_runner.replay_queue import TrajectoryQueue
+
+        trajectory_queue = TrajectoryQueue.from_pool(load_pool(config), config.total_count, rcfg.replay_multiplier)
+        logger.info(
+            f"  Trajectory queue: {len(trajectory_queue)} trajectories "
+            f"({config.total_count} shells x multiplier={rcfg.replay_multiplier}), work-conserving"
+        )
 
     # Install a cooperative SIGTERM handler so a driver-initiated terminate
     # (oversub _run_subprocess) unwinds into the finally below for a partial
@@ -651,7 +684,7 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
                 provider,
                 series=series_writer,
                 admission=admission,
-                launch_pacer=trajectory_launch_pacer,
+                create_gate=create_gate,
                 scanner=snapshot_scanner,
             )
             round_robin.run()
@@ -665,19 +698,21 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
                 provider,
                 series=series_writer,
                 admission=admission,
-                launch_pacer=trajectory_launch_pacer,
+                create_gate=create_gate,
+                trajectory_queue=trajectory_queue,
                 scanner=snapshot_scanner,
             )
             task_manager.start_all()
             if config.stop_when_done:
-                # Fixed+exec_ephemeral: each running slot runs M trajectories
-                # (replay.multiplier) then exits; block until all done or the
-                # test_duration safety ceiling -- not a plain timed sleep.
+                # Fixed+exec_ephemeral: the fleet runs M trajectories per shell
+                # of work (replay.multiplier) from the shared queue, then the
+                # shells exit; block until all done or the test_duration safety
+                # ceiling -- not a plain timed sleep.
                 wf = config.workflow_config
                 m = getattr(wf, "replay_multiplier", None)
                 logger.info(
-                    f"\n[Phase 5] stop-when-done active: each slot runs multiplier={m} "
-                    f"trajectories (safety ceiling {config.test_duration}s)..."
+                    f"\n[Phase 5] stop-when-done active: {m} trajectories per shell, shared queue "
+                    f"(safety ceiling {config.test_duration}s)..."
                 )
                 try:
                     finished = task_manager.wait_for_completion(config.test_duration)
@@ -732,7 +767,7 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
         if series_writer is not None:
             series_writer.close()
 
-        # Only tear down sandboxes the kernel created; detect mode leaves them running.
+        # Only tear down sandboxes the engine created; detect mode leaves them running.
         if not config.detect_existing:
             provider.cleanup_all()
             _cleaned_up = True
@@ -807,7 +842,7 @@ def run_benchmark(config: KernelConfig, provider: EnvironmentProvider) -> dict[s
 
         # Oversub driver contract: machine-readable run summary (replay only).
         # Raw facts only; the driver computes experiment validity. Wrapped so a
-        # writer failure never breaks the kernel's primary report flow.
+        # writer failure never breaks the engine's primary report flow.
         if config.workflow_type == "replay":
             try:
                 from bench_core.observability.run_summary import write_run_summary

@@ -23,8 +23,8 @@ import os
 import threading
 from pathlib import Path
 
-from bench_core.config import KernelConfig
-from env_provider import SandboxInstance
+from bench_core.config import EngineConfig
+from env_provider import SandboxCreateUnconfirmed, SandboxInstance
 from env_provider.aenv._ccl import bind_ccl_affinity
 from env_provider.aenv._snapshot import scan_snapshot_sizes
 from env_provider.e2b import E2BProvider
@@ -81,10 +81,10 @@ except ImportError:
             return MockSandbox()
 
 
-def build_provider(config: KernelConfig, raw_config: dict) -> AenvProvider:
-    """Construct an AenvProvider from a raw YAML dict (kernel smoke path).
+def build_provider(config: EngineConfig, raw_config: dict) -> AenvProvider:
+    """Construct an AenvProvider from a raw YAML dict (engine smoke path).
 
-    Mirrors ``env_provider.e2b.build_provider``: the kernel's KernelConfig is
+    Mirrors ``env_provider.e2b.build_provider``: the ``EngineConfig`` is
     already built; the e2b-style Config is rebuilt here from the ``aenv:``
     block (same shape as ``e2b:``, with ``E2B_API_URL`` pointing at the AENV
     server).
@@ -145,13 +145,13 @@ class AenvProvider(E2BProvider):
         the firecracker under a new pid (AENV pause kills the process; resume
         takes a fresh one from the warm pool), so the pid is unstable and
         re-binding per resume would block the stress path (post-resume commands
-        depend on the binding). Read the replay mode off the kernel's workflow
+        depend on the binding). Read the replay mode off the engine's workflow
         view; a missing/non-replay config skips (backward compat: ``ccl_bind``
         is a no-op outside exec_only / exec_ephemeral).
         """
         if not getattr(self._config, "ccl_bind", False):
             return False
-        wf = getattr(self._kernel_config, "workflow_config", None)
+        wf = getattr(self._engine_config, "workflow_config", None)
         mode = getattr(wf, "replay_mode", None)
         if mode not in ("exec_only", "exec_ephemeral"):
             logger.warning(
@@ -167,7 +167,7 @@ class AenvProvider(E2BProvider):
     def _bind_ccl(self, state) -> None:
         """Pin one sandbox's firecracker to its CCL. Best-effort; never raises.
 
-        ``state.sandbox_id`` is the 1-based kernel sequence; the CCL index is
+        ``state.sandbox_id`` is the 1-based engine sequence; the CCL index is
         0-based (``sandbox_id - 1``), matching the reference's ``index - 1``
         convention. Failed/no-handle states have ``sandbox_obj is None`` ->
         empty sandbox_id -> the bind helper skips with a warning.
@@ -233,7 +233,7 @@ class AenvProvider(E2BProvider):
     ) -> SandboxInstance:
         """Create a single sandbox on demand (exec_ephemeral mode, EphemeralCapable).
 
-        Mirrors the single-sandbox path of ``_create_batch_concurrent``: build a
+        Mirrors the single-sandbox path of ``create_all``: build a
         state, run ``_create_single`` (forwarding ``metadata`` + ``template``),
         populate ``_slot_templates`` so ``_to_instance`` stamps the resolved
         template onto ``SandboxInstance.template``, run the base readiness
@@ -247,14 +247,14 @@ class AenvProvider(E2BProvider):
 
         mgr = self.manager
         state = mgr._new_state(index)
-        mgr._states[index] = state
+        mgr._replace_tracked_state(index, state)
         result = mgr._create_single(state, metadata=metadata, template=template)
         label = f"{mgr._noun}{index}"
         if result["success"]:
             mgr._slot_templates[index] = result.get("template")
             ready = mgr._ready_checker().check(
                 mgr._handle_of(state),
-                self._kernel_config.workflow_type,
+                self._engine_config.workflow_type,
                 label,
             )
             mgr._apply_ready(state, ready, create_elapsed=result["create_elapsed"])
@@ -270,6 +270,12 @@ class AenvProvider(E2BProvider):
             state.creation_metrics.status = BackendSandboxStatus.FAILED
             state.creation_metrics.error_msg = result["error"]
             state.is_alive = False
+            if result.get("unconfirmed"):
+                # The server may still finish this launch (create is
+                # cancellation-safe); the slot must not create again.
+                raise SandboxCreateUnconfirmed(
+                    f"create_one({index}) outcome unconfirmed: {result['error']}"
+                )
             raise RuntimeError(f"create_one({index}) failed: {result['error']}")
         return self._to_instance(state)
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 import threading
 import time
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.payload.replay_payload import ReplayStep
 from bench_core.schemas import BenchSandbox
 from bench_core.task_runner.replay import ReplayBaseRunner, ReplayConfig
@@ -32,7 +32,7 @@ def test_slice_exec_verbatim_with_cwd_and_env():
             return CommandResult(exit_code=0, stdout="ok\n", stderr="")
 
     spy = _SpyProvider(count=1)
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(replay_workdir="/testbed", replay_env={"PAGER": "cat"}),
     )
@@ -69,7 +69,7 @@ def test_bootstrap_steps_skip_cwd_then_apply_workdir():
             return CommandResult(exit_code=0, stdout="", stderr="")
 
     spy = _SpyProvider(count=1)
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(
             replay_workdir="/testbed",
@@ -92,7 +92,7 @@ def test_warmup_loads_pool_and_probes_exec():
     from bench_core.task_runner.replay import ReplayWarmupRunner
 
     reset_pool_cache()
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(
             replay_trajectory_dir=str(__import__("pathlib").Path(__file__).parent.parent / "fixtures" / "replay"),
@@ -112,7 +112,7 @@ def test_fixed_runner_replays_pool_and_advances_cursor():
     from bench_core.task_runner.replay import ReplayTaskRunner
 
     reset_pool_cache()
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(
             replay_trajectory_dir=str(__import__("pathlib").Path(__file__).parent.parent / "fixtures" / "replay"),
@@ -152,7 +152,7 @@ def test_fixed_runner_stop_on_error_advances_to_next_trajectory():
         def exec(self, inst, command, *, timeout=None, cwd=None, env=None):
             return CommandResult(exit_code=1, stdout="", stderr="boom")
 
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(
             replay_trajectory_dir=str(__import__("pathlib").Path(__file__).parent.parent / "fixtures" / "replay"),
@@ -185,7 +185,7 @@ def test_round_runner_replays_one_trajectory_per_round():
     from bench_core.task_runner.replay import ReplayRoundRunner
 
     reset_pool_cache()
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(
             replay_trajectory_dir=str(__import__("pathlib").Path(__file__).parent.parent / "fixtures" / "replay"),
@@ -209,7 +209,7 @@ def test_round_runner_index_rotation_picks_different_trajectory():
     from bench_core.task_runner.replay import ReplayRoundRunner
 
     reset_pool_cache()
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(
             replay_trajectory_dir=str(__import__("pathlib").Path(__file__).parent.parent / "fixtures" / "replay"),
@@ -231,7 +231,7 @@ def test_round_runner_index_rotation_picks_different_trajectory():
 def test_run_slice_p1_noop_hooks_measure_near_zero():
     """P1 baseline: no-op _resume/_pause add no lifecycle overhead; slice ~= exec."""
 
-    config = KernelConfig(workflow_type="replay", workflow_config=ReplayConfig())
+    config = EngineConfig(workflow_type="replay", workflow_config=ReplayConfig())
     state = _make_state()
     stop_event = threading.Event()
     provider = FakeProvider(count=1)
@@ -264,7 +264,7 @@ def test_run_slice_p2_override_flows_timing_through_hooks():
             time.sleep(self.PAUSE_DUR)
             return 0.0, 0.0, time.perf_counter() - t
 
-    config = KernelConfig(workflow_type="replay", workflow_config=ReplayConfig())
+    config = EngineConfig(workflow_type="replay", workflow_config=ReplayConfig())
     state = _make_state()
     stop_event = threading.Event()
     provider = FakeProvider(count=1)
@@ -298,7 +298,7 @@ def test_fixed_exec_ephemeral_multiplier_runs_exactly_m():
     from bench_core.task_runner.replay import ReplayTaskRunner
 
     reset_pool_cache()
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(
             replay_trajectory_dir=str(Path(__file__).parent.parent / "fixtures" / "replay"),
@@ -341,7 +341,7 @@ def test_fixed_exec_ephemeral_passes_stay_distinct_run_rows():
     from bench_core.task_runner.replay import ReplayTaskRunner
 
     reset_pool_cache()
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="replay",
         workflow_config=ReplayConfig(
             replay_trajectory_dir=str(Path(__file__).parent.parent / "fixtures" / "replay"),
@@ -383,3 +383,190 @@ def test_fixed_exec_ephemeral_passes_stay_distinct_run_rows():
         assert r["create_sec"] > 0.0  # its OWN create, not the doubled sum
         # elapsed = create + kill + stress, exact to the rounding boundary.
         assert abs(r["elapsed_sec"] - (r["create_sec"] + r["kill_sec"] + r["stress_sec"])) < 1e-4
+
+
+def test_trajectory_queue_from_pool_preserves_work_set():
+    """The shared queue holds the static per-shell assignment's work: every
+    trajectory appears the same number of times, balanced across templates."""
+    from collections import Counter
+    from pathlib import Path
+
+    from bench_core.payload.replay_payload import Trajectory
+    from bench_core.task_runner.replay_queue import TrajectoryQueue
+
+    def _traj(template: str, name: str) -> Trajectory:
+        return Trajectory(path=Path(name), instance_id=name, environment="main", steps=(), template=template)
+
+    pool = (_traj("a", "a1"), _traj("a", "a2"), _traj("b", "b1"), _traj("b", "b2"))
+    queue = TrajectoryQueue.from_pool(pool, total_count=4, multiplier=2)
+
+    assert len(queue) == 8
+    claimed = [queue.claim().instance_id for _ in range(len(queue))]
+    # Balanced fleet: 4 shells -> 2 per template, 2 passes each -> 2 per trajectory.
+    assert Counter(claimed) == {"a1": 2, "a2": 2, "b1": 2, "b2": 2}
+    assert queue.claim() is None, "work is claimed exactly once, then the queue is empty"
+
+    assert len(TrajectoryQueue.from_pool((), total_count=4, multiplier=2)) == 0
+
+
+def test_exec_ephemeral_shared_queue_keeps_fleet_work_total():
+    """Shells claim from ONE queue built by the spine: whichever finishes first
+    takes the next trajectory, and the fleet still runs exactly
+    total_count*multiplier trajectories in total."""
+    from pathlib import Path
+
+    from bench_core.payload.replay_payload import load_pool, reset_pool_cache
+    from bench_core.task_runner.replay import ReplayTaskRunner
+    from bench_core.task_runner.replay_queue import TrajectoryQueue
+
+    reset_pool_cache()
+    config = EngineConfig(
+        workflow_type="replay",
+        total_count=2,
+        workflow_config=ReplayConfig(
+            replay_trajectory_dir=str(Path(__file__).parent.parent / "fixtures" / "replay"),
+            replay_trajectory_glob="no_terminal.json",  # one trajectory, 2 steps
+            replay_delay_scale=0.0,
+            replay_mode="exec_ephemeral",
+            replay_multiplier=3,
+        ),
+    )
+    queue = TrajectoryQueue.from_pool(load_pool(config), config.total_count, config.workflow_config.replay_multiplier)
+    assert len(queue) == 6
+
+    provider = FakeProvider(count=2)
+    states = [BenchSandbox(id=f"fake-{i}", index=i, workflow_type="replay", ready=True) for i in (1, 2)]
+    runners = [
+        ReplayTaskRunner(
+            RunContext(
+                state=state,
+                config=config,
+                stop_event=threading.Event(),
+                provider=provider,
+                trajectory_queue=queue,
+            )
+        )
+        for state in states
+    ]
+    for runner in runners:
+        runner.start()
+    for runner in runners:
+        runner.join(timeout=10)
+
+    assert sum(s.replay_metrics.trajectory_completions for s in states) == 6
+    assert queue.claim() is None
+
+
+def test_exec_ephemeral_kill_retry_recovers():
+    """A transient DELETE failure (the slow-teardown signature: 502/timeout) is
+    retried in-slot; the sandbox is confirmed gone before the slot moves on."""
+    from pathlib import Path
+
+    from bench_core.task_runner.replay import ReplayTaskRunner
+
+    config = EngineConfig(
+        workflow_type="replay",
+        total_count=1,
+        workflow_config=ReplayConfig(
+            replay_trajectory_dir=str(Path(__file__).parent.parent / "fixtures" / "replay"),
+            replay_trajectory_glob="no_terminal.json",
+            replay_delay_scale=0.0,
+            replay_mode="exec_ephemeral",
+            replay_multiplier=1,
+            replay_lifecycle_retries=1,
+        ),
+    )
+
+    class _FlakyKillProvider(FakeProvider):
+        kill_attempts = 0
+
+        def kill_one(self, inst):
+            type(self).kill_attempts += 1
+            if type(self).kill_attempts == 1:
+                raise RuntimeError("504 Gateway Timeout")
+            return super().kill_one(inst)
+
+    provider = _FlakyKillProvider(count=1)
+    state = _make_state()
+    runner = ReplayTaskRunner(
+        RunContext(state=state, config=config, stop_event=threading.Event(), provider=provider)
+    )
+    runner.run()
+
+    assert type(provider).kill_attempts == 2, "kill was retried after the transient 504"
+    assert state.replay_metrics.trajectory_completions == 1
+    assert runner._slot_unsafe is False
+
+
+def test_exec_ephemeral_unconfirmed_kill_retires_slot():
+    """If the DELETE never confirms, the slot must stop creating: a slot whose
+    previous sandbox may still be alive cannot take another trajectory without
+    pushing the live sandbox count past the slot count (the oversub ratio)."""
+    from pathlib import Path
+
+    from bench_core.task_runner.replay import ReplayTaskRunner
+
+    config = EngineConfig(
+        workflow_type="replay",
+        total_count=1,
+        workflow_config=ReplayConfig(
+            replay_trajectory_dir=str(Path(__file__).parent.parent / "fixtures" / "replay"),
+            replay_trajectory_glob="no_terminal.json",
+            replay_delay_scale=0.0,
+            replay_mode="exec_ephemeral",
+            replay_multiplier=3,
+            replay_lifecycle_retries=0,  # one attempt: fail fast for the test
+        ),
+    )
+
+    class _DeadKillProvider(FakeProvider):
+        def kill_one(self, inst):
+            raise RuntimeError("504 Gateway Timeout")
+
+    provider = _DeadKillProvider(count=1)
+    state = _make_state()
+    runner = ReplayTaskRunner(
+        RunContext(state=state, config=config, stop_event=threading.Event(), provider=provider)
+    )
+    runner.run()
+
+    # One attempt, then the slot retired -- it did NOT run the remaining M-1.
+    assert state.replay_metrics.trajectory_attempts == 1
+    assert runner._slot_unsafe is True
+    assert state.is_alive is False
+
+
+def test_exec_ephemeral_unconfirmed_create_retires_slot():
+    """A create whose server-side outcome cannot be confirmed may still produce
+    a running sandbox; the slot must not create another (live count would pass
+    the slot count)."""
+    from pathlib import Path
+
+    from bench_core.task_runner.replay import ReplayTaskRunner
+    from env_provider import SandboxCreateUnconfirmed
+
+    class _UnconfirmedCreateProvider(FakeProvider):
+        def create_one(self, index, **kwargs):
+            raise SandboxCreateUnconfirmed("create outcome unconfirmed")
+
+    config = EngineConfig(
+        workflow_type="replay",
+        total_count=1,
+        workflow_config=ReplayConfig(
+            replay_trajectory_dir=str(Path(__file__).parent.parent / "fixtures" / "replay"),
+            replay_trajectory_glob="no_terminal.json",
+            replay_delay_scale=0.0,
+            replay_mode="exec_ephemeral",
+            replay_multiplier=3,
+        ),
+    )
+    provider = _UnconfirmedCreateProvider(count=1)
+    state = _make_state()
+    runner = ReplayTaskRunner(
+        RunContext(state=state, config=config, stop_event=threading.Event(), provider=provider)
+    )
+    runner.run()
+
+    assert state.replay_metrics.trajectory_attempts == 1
+    assert runner._slot_unsafe is True
+    assert state.is_alive is False

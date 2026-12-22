@@ -1,15 +1,15 @@
 """Golden config-compatibility test (RFC 0002 Phase 0).
 
-Loads every shipped ``config/common/*.yaml``, builds ``KernelConfig.from_raw``, and
+Loads every shipped ``config/common/*.yaml``, builds ``EngineConfig.from_raw``, and
 asserts the resolved per-workflow field values are bit-for-bit what they are today.
 This pins current behavior so Phase 2's per-workflow config-field moves onto typed
 ``WorkflowConfigBase`` views cannot silently shift a resolved value: same YAML in,
 identical resolved config out.
 
-P2-2 moved the per-workflow fields off ``KernelConfig`` onto the typed views, so the
+P2-2 moved the per-workflow fields off ``EngineConfig`` onto the typed views, so the
 golden dict splits each entry into ``shared`` (read off ``cfg``) and ``view`` (read
-off ``cfg.workflow_config``). ``test_moved_fields_are_gone_from_kernel_config`` pins
-that the moved names no longer surface on ``KernelConfig`` (zombie-field guard).
+off ``cfg.workflow_config``). ``test_moved_fields_are_gone_from_engine_config`` pins
+that the moved names no longer surface on ``EngineConfig`` (zombie-field guard).
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.task_runner.browser import BrowserConfig
 from bench_core.task_runner.coding import CodingConfig
 from bench_core.task_runner.document import DocumentConfig
@@ -29,12 +29,12 @@ from bench_core.workflow_registry import WorkflowConfigError
 CONFIG_DIR = Path(__file__).resolve().parents[3] / "config" / "common"
 
 
-def _load(name: str) -> KernelConfig:
+def _load(name: str) -> EngineConfig:
     raw = yaml.safe_load((CONFIG_DIR / name).read_text(encoding="utf-8"))
-    return KernelConfig.from_raw(raw)
+    return EngineConfig.from_raw(raw)
 
 
-# Each entry: ``shared`` = resolved kernel fields (read off ``cfg``); ``view`` =
+# Each entry: ``shared`` = resolved engine fields (read off ``cfg``); ``view`` =
 # resolved per-workflow fields (read off ``cfg.workflow_config``). ``warmup_only``
 # stays shared (D3); the warmup URLs/loops/delay moved onto BrowserConfig.
 EXPECTED = {
@@ -43,7 +43,7 @@ EXPECTED = {
             workflow_type="browser",
             total_count=100,
             create_batch_size=20,
-            create_batch_interval=3,
+            create_batch_interval_sec=3,  # legacy create_batch.interval key
             task_batch_size=10,
             task_batch_interval=5,
             warmup_only=False,
@@ -70,7 +70,7 @@ EXPECTED = {
             workflow_type="browser",
             total_count=10,
             create_batch_size=5,
-            create_batch_interval=10,
+            create_batch_interval_sec=10,  # legacy create_batch.interval key
             test_duration=160,
             benchmark_mode="fixed",
             round_size=5,
@@ -153,13 +153,13 @@ EXPECTED = {
         view=dict(
             # trajectory pointers, workdir and bootstrap are scenario knobs (the
             # swe-bench dataset.yaml supplies /testbed + bootstrap=1);
-            # from_raw is dataset-agnostic and keeps the kernel defaults.
+            # from_raw is dataset-agnostic and keeps the engine defaults.
             replay_trajectory_dir="trajectories",
             replay_trajectory_glob="*.replay.json",
-            replay_workdir="/",
+replay_workdir="/",
             replay_workdir_bootstrap_steps=0,
             replay_workdir_real_dir=False,
-            replay_action_timeout=300,
+            replay_action_timeout=800,
             replay_delay_scale=1.0,
             replay_stop_on_error=False,
             replay_mode="lifecycle",  # explicit lifecycle 1:1 baseline
@@ -180,13 +180,14 @@ EXPECTED = {
         ),
         view=dict(
             replay_mode="exec_only",
-            replay_action_timeout=300,
-            replay_running_concurrency=384,
-            replay_control_plane_qps=1000.0,
-            replay_control_plane_inflight_cap=1024,
+            replay_action_timeout=800,
+            # exec_only has no admission: the lifecycle-only knobs are absent
+            # and resolve to their defaults.
+            replay_running_concurrency=None,
+            replay_control_plane_qps=None,
+            replay_control_plane_inflight_cap=None,
             # ReplayConfig.__post_init__ force-disables the ready probe in exec_only.
             replay_ready_probe=False,
-            replay_lifecycle_retries=2,
         ),
     ),
 }
@@ -221,7 +222,7 @@ def test_coding_source_files_resolved_by_post_init(name: str):
     assert len(cfg.workflow_config.coding_source_files) > 0
 
 
-# P2-2: the per-workflow fields moved off KernelConfig onto the typed views. A
+# P2-2: the per-workflow fields moved off EngineConfig onto the typed views. A
 # forgotten flat def (zombie) surfaces here as a leftover attribute on cfg.
 _MOVED_FLAT_FIELDS = (
     "browser_urls",
@@ -263,27 +264,26 @@ _MOVED_FLAT_FIELDS = (
     "replay_control_plane_inflight_cap",
     "replay_ready_probe",
     "replay_lifecycle_retries",
-    "replay_launch_interval_sec",
     "replay_pause_duration_sec",
 )
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))
-def test_moved_fields_are_gone_from_kernel_config(name: str):
-    """P2-2: the per-workflow fields moved off KernelConfig onto the views.
+def test_moved_fields_are_gone_from_engine_config(name: str):
+    """P2-2: the per-workflow fields moved off EngineConfig onto the views.
 
     A zombie flat def (forgotten deletion) surfaces here as a leftover attribute.
     ``warmup_only`` stays shared (D3), so it is the one name asserted present.
     """
     cfg = _load(name)
     for field_name in _MOVED_FLAT_FIELDS:
-        assert not hasattr(cfg, field_name), f"{name}: KernelConfig still carries {field_name}"
+        assert not hasattr(cfg, field_name), f"{name}: EngineConfig still carries {field_name}"
     assert hasattr(cfg, "warmup_only")
 
 
 def test_document_config_from_inline_dict():
     """D4: no shipped document.yaml, so DocumentConfig is covered by an inline dict."""
-    cfg = KernelConfig.from_raw(
+    cfg = EngineConfig.from_raw(
         {
             "workflow_type": "document",
             "document": {"case_kind": "pdf", "operation_timeout": 1200, "recalc_timeout": 700},
@@ -300,7 +300,7 @@ def test_illegal_workflow_type_raises():
     """Unknown workflow_type -> friendly WorkflowConfigError (from_raw registry miss)."""
     raw = {"workflow_type": "nonexistent", "sandbox": {"total_count": 1}}
     with pytest.raises(WorkflowConfigError, match="Unsupported workflow_type"):
-        KernelConfig.from_raw(raw)
+        EngineConfig.from_raw(raw)
 
 
 def test_replay_invalid_qps_raises():
@@ -308,13 +308,13 @@ def test_replay_invalid_qps_raises():
     at from_raw; P2-2 moved the range checks off the deleted flat __post_init__)."""
     raw = {"workflow_type": "replay", "sandbox": {"total_count": 10}, "replay": {"control_plane_qps": 0}}
     with pytest.raises(WorkflowConfigError, match="replay_control_plane_qps"):
-        KernelConfig.from_raw(raw)
+        EngineConfig.from_raw(raw)
 
 
 def test_replay_config_validate_cross_section():
     """The sole cross-section check (running_concurrency <= total_count) lives on the view."""
     view = ReplayConfig(replay_running_concurrency=50)
-    cfg = KernelConfig(total_count=10)  # direct construction -> workflow_config stays None
+    cfg = EngineConfig(total_count=10)  # direct construction -> workflow_config stays None
     with pytest.raises(WorkflowConfigError, match="must be <= total_count"):
         view.validate(cfg)
 

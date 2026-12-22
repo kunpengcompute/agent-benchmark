@@ -39,37 +39,49 @@ python artifacts/swe-bench/images/build_template.py             # 校验架构 -
 
 ## 4. 配置
 
-三个 profile 共用同一份数据（`scenario: swe-bench`，默认值）：
+两种模式共用同一份数据（`scenario: swe-bench`，默认值）：
 
-| 配置 | `replay.mode` | 用途 |
+| 模式 | 配置文件 | 用途 |
 |---|---|---|
-| `config/common/replay-ephemeral.yaml` | `exec_ephemeral` | 每轮 create → exec → kill 的临时模型；日常吞吐 / 超分默认 |
-| `config/common/replay-exec-only.yaml` | `exec_only` | 长驻沙箱、只 exec；纯回放开销基线 |
-| `config/common/replay.yaml` | `lifecycle` | 长驻沙箱 + pause / resume；1:1 基线 |
+| `lifecycle` | `config/common/replay.yaml` | 长驻沙箱 + pause / resume；1:1 基线 |
+| `exec_ephemeral`（ephemeral） | `config/common/replay-ephemeral.yaml` | 每轮 create → exec → kill 的临时模型；日常吞吐 / 超分默认 |
+
+扫描 profile（统一走 `oversub-bench --sweep-config` 入口；都已内置 `scenario: swe-bench`）：
+
+| 扫描配置 | base 配置 | 用途 |
+|---|---|---|
+| `config/oversub/exec-ephemeral-1to3.yaml` | `config/common/replay-ephemeral.yaml` | `exec_ephemeral` 1:1 / 1:2 / 1:3，`multiplier: 2` |
+| `config/oversub/lifecycle-1to6.yaml` | `config/common/replay.yaml` | `lifecycle` 1:1 到 1:6 |
+| `config/oversub/template.yaml` | `config/common/replay.yaml` | 新增扫描的通用起点 |
 
 ## 5. 跑法
 
 ```bash
-# 1) 连通性 / 小规模：8 个槽位、10 分钟窗口
-bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8 --test-duration 600
+# 统一入口：oversub-bench --sweep-config（已默认 scenario: swe-bench）
+# lifecycle —— 配置文件 config/common/replay.yaml，扫描配置 config/oversub/lifecycle-1to6.yaml
+oversub-bench --sweep-config config/oversub/lifecycle-1to6.yaml
+# ephemeral —— 配置文件 config/common/replay-ephemeral.yaml，扫描配置 config/oversub/exec-ephemeral-1to3.yaml
+oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml
 
-# 2) 逐条验证：replay.multiplier: 1，每条轨迹各跑一次
-bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 55
+# 命令行覆盖单个旋钮（CLI 优先于 sweep 配置）
+oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml \
+  --ratios 1,2 --multiplier 1 --test-duration 3600
 
-# 3) 超分扫描
-oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.yaml
+# 可选：单次冒烟 / 逐条验证（直接 bench-core）
+bench-core --provider aenv-go --config config/common/replay-ephemeral.yaml -n 8 --test-duration 600   # 8 槽位、10 分钟窗口
+bench-core --provider aenv-go --config config/common/replay-ephemeral.yaml -n 55                      # multiplier: 1，每条轨迹各跑一次
 ```
 
-配置是 `config/common/replay-ephemeral.yaml`。常改的键：
+ephemeral 配置是 `config/common/replay-ephemeral.yaml`（lifecycle 用 `config/common/replay.yaml`）。常改的键：
 
 - `replay.delay_scale` —— 保持 `1.0`（出厂默认）。只有连通性快速检查可以临时改成 `0.02`（思考时间压缩 50 倍），出真实数字前必须还原。
 - `replay.multiplier` —— `1` 表示每个槽位只跑一条轨迹（逐条全覆盖），`2`（出厂默认）用于吞吐。
 - `test.duration` —— 时间窗，必须覆盖一条轨迹的录制时长（scale 1.0 下最短约 3.5 分钟、中位约 20 分钟）。
-- `sandbox.total_count` —— 优先用 `-n`：它在配置校验之后生效，所以出厂 384 也能 `-n 8`。如果直接改 YAML 的 `total_count`，要同时把 `replay.running_concurrency` 降到 ≤ 它（exec_ephemeral 不用它，但校验仍会检查）。
+- `sandbox.total_count` —— 优先用 `-n`：它在配置校验之后生效，所以出厂 384 也能 `-n 8`。直接改 YAML 的 `total_count` 也可以（exec_ephemeral 忽略 `replay.running_concurrency`）。
 
 标准的 1:1 超分基线是 **384 个沙箱**（1.5 TiB 主机 / 每沙箱 4 GiB），即 ratio k 时 `total_count = k × 384`。sweep 从 base profile 继承 N=384，不需要加 `--running-concurrency`。
 
-扫描配置复制 `config/oversub/exec-ephemeral-1to3.yaml`，改 `ratios`（k 值）、`multiplier`（M）、`test_duration`、`provider`。`running_concurrency`（N）默认取 base profile 的 384——不改基线就不用写。CLI 覆盖是 `--ratios 1,2,3 --multiplier 2 --test-duration 3600`（只有要改基线时才加 `--running-concurrency <N>`）。
+扫描直接改 `config/oversub/exec-ephemeral-1to3.yaml`（或复制后用 `--sweep-config` 指向副本）：`ratios`（k 值）、`multiplier`（M）、`test_duration`、`provider`、`scenario`。`running_concurrency`（N）在 profile 里固定为 384——只有要改基线时才在 YAML 改或加 `--running-concurrency <N>`。CLI 覆盖是 `--ratios 1,2,3 --multiplier 2 --test-duration 3600`。
 
 短跑必须加 `-n`：这些 profile 默认声明 384 个沙箱。默认 `multiplier: 2` 时每个槽位连跑两条轨迹，`-n 14` 的 distinct 覆盖约 14 条；逐条验证请用 `multiplier: 1`。窗口短于一条轨迹时会继续执行步骤，但 `success = 0`——是「没跑完」，不是「没跑起来」。
 

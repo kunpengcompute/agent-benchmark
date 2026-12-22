@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from bench_core.admission import Admission, QpsRateLimiter, RunningSlotScheduler, ShutdownInterrupted
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.observability.lifecycle_series import LifecycleSeriesWriter
 from bench_core.payload.replay_payload import ReplayStep, Trajectory
 from bench_core.schemas import BenchSandbox
@@ -24,7 +24,7 @@ def _series_events(tmp_path: Path) -> list[dict]:
 
 class TestRetryEvents:
     def _runner(self, tmp_path, *, retries=2, qps=100.0, stop=None):
-        cfg = KernelConfig(
+        cfg = EngineConfig(
             workflow_type="replay",
             workflow_config=ReplayConfig(
                 replay_mode="lifecycle",
@@ -133,7 +133,7 @@ class TestRetryEvents:
 
 class TestAdmissionEvents:
     def _runner(self, tmp_path, *, mode="lifecycle", admission=True):
-        cfg = KernelConfig(
+        cfg = EngineConfig(
             workflow_type="replay", workflow_config=ReplayConfig(replay_mode=mode, replay_ready_probe=False)
         )
         provider = FakeLifecycleProvider(count=1)
@@ -272,7 +272,7 @@ class TestTrajectoryEvents:
                 self.killed.append(inst.index)
                 super().kill_one(inst)
 
-        cfg = KernelConfig(
+        cfg = EngineConfig(
             workflow_type="replay",
             total_count=1,
             workflow_config=ReplayConfig(
@@ -314,7 +314,7 @@ class TestTrajectoryEvents:
             def create_one(self, index, *, template=None, metadata=None):
                 raise RuntimeError("create boom")
 
-        cfg = KernelConfig(
+        cfg = EngineConfig(
             workflow_type="replay",
             total_count=1,
             workflow_config=ReplayConfig(
@@ -358,7 +358,7 @@ class TestTrajectoryEvents:
             def kill_one(self, inst):
                 raise RuntimeError("kill boom")
 
-        cfg = KernelConfig(
+        cfg = EngineConfig(
             workflow_type="replay",
             total_count=1,
             workflow_config=ReplayConfig(

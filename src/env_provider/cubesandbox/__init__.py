@@ -1,15 +1,15 @@
 """CubeSandbox :class:`EnvironmentProvider` adapter.
 
 Wraps :class:`env_provider.cubesandbox.manager.CubesandboxManager` behind the
-kernel's :class:`env_provider.EnvironmentProvider` contract. The manager owns
+engine's :class:`env_provider.EnvironmentProvider` contract. The manager owns
 the CubeSandbox SDK handles (``CubeSandboxState.cube_sandbox``); the adapter
 translates those into host-agnostic :class:`SandboxInstance` objects and routes
-``exec`` calls back through the manager's handle table -- the kernel never sees
+``exec`` calls back through the manager's handle table -- the engine never sees
 an SDK type.
 
-This is the only cube-specific code the kernel ever loads. It is lazy-imported
+This is the only cube-specific code the engine ever loads. It is lazy-imported
 by ``bench_core.bench._build_provider``, so ``bench_core`` itself never depends
-on the cubesandbox SDK -- the layering rule (kernel must not import provider
+on the cubesandbox SDK -- the layering rule (engine must not import provider
 packages) holds.
 
 Full surface (Phase 2): create / detect / check_alive / cleanup / exec /
@@ -29,7 +29,7 @@ import threading
 from typing import Any
 from collections.abc import Mapping
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider import (
     CommandResult,
     CreationMetrics,
@@ -60,9 +60,9 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-# CubeSandboxStatus (shared BackendSandboxStatus from _base) -> kernel
+# CubeSandboxStatus (shared BackendSandboxStatus from _base) -> engine
 # SandboxStatus. PORT_READY / PORT_FAILED are workflow-neutralised to READY /
-# READY_FAILED: the kernel report renders the workflow-specific label ("port"
+# READY_FAILED: the engine report renders the workflow-specific label ("port"
 # for browser, "command" for coding), so the status name itself stays
 # host-agnostic. Keyed by the enum's value string (not by member identity) so
 # the lookup stays correct when the enum class is re-bound across the
@@ -83,11 +83,11 @@ _STATUS_MAP: dict[str, SandboxStatus] = {
 class CubesandboxProvider(EnvironmentProvider):
     """EnvironmentProvider backed by a :class:`CubesandboxManager`.
 
-    The adapter holds the kernel's :class:`KernelConfig` (shared stress params)
+    The adapter holds the engine's :class:`EngineConfig` (shared stress params)
     plus the cube :class:`Config` (for env-var setup, the IDs-file path, idle
     TTL) plus the stop event. The :class:`CubesandboxManager` is constructed
-    lazily on first use -- so the kernel can run host-side preflight and fail
-    before any SDK client is built. The kernel never sees the manager or SDK
+    lazily on first use -- so the engine can run host-side preflight and fail
+    before any SDK client is built. The engine never sees the manager or SDK
     types directly.
     """
 
@@ -103,22 +103,29 @@ class CubesandboxProvider(EnvironmentProvider):
     # ``--provider cubesandbox`` (MonitorController reads this hint).
     vmm_type = "cubesandbox"
 
-    def __init__(self, kernel_config: KernelConfig, config: Config, stop_event: threading.Event) -> None:
-        self._kernel_config = kernel_config
+    def __init__(self, engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> None:
+        self._engine_config = engine_config
         self._config = config
         self._stop_event = stop_event
         self._manager: CubesandboxManager | None = None
+        # First access is concurrent under exec_ephemeral (create_one runs on
+        # every runner thread); unlocked, each racer builds its own manager and
+        # the last assignment wins, losing handles created by the earlier ones.
+        self._manager_lock = threading.Lock()
 
     @property
     def manager(self) -> CubesandboxManager:
         """The wrapped CubesandboxManager, constructed on first access.
 
-        Lazy so the kernel's preflight / prepare_env / header-print can run (and
+        Lazy so the engine's preflight / prepare_env / header-print can run (and
         fail) before any SDK client is built. Tests inject a mock by setting
-        ``_manager`` directly.
+        ``_manager`` directly. The double-checked lock makes construction
+        single-instance under concurrent first access.
         """
         if self._manager is None:
-            self._manager = CubesandboxManager(self._kernel_config, self._config, self._stop_event)
+            with self._manager_lock:
+                if self._manager is None:
+                    self._manager = CubesandboxManager(self._engine_config, self._config, self._stop_event)
         return self._manager
 
     # ------------------------------------------------------------------ lifecycle
@@ -176,7 +183,7 @@ class CubesandboxProvider(EnvironmentProvider):
         if state is None or state.cube_sandbox is None:
             raise RuntimeError(f"No CubeSandbox handle for sandbox index {inst.index}")
         # Only forward kwargs the cube SDK accepts; user/cwd/envs are passed
-        # through when the kernel sets them (it currently sets only timeout).
+        # through when the engine sets them (it currently sets only timeout).
         kwargs: dict[str, Any] = {"user": "root"}
         if timeout is not None:
             kwargs["timeout"] = timeout
@@ -217,7 +224,7 @@ class CubesandboxProvider(EnvironmentProvider):
         if not ids:
             logger.warning(f"No ready sandbox IDs to save to {path}")
             return
-        # Overwrite: each kernel run owns the file (wave-append is a
+        # Overwrite: each engine run owns the file (wave-append is a
         # batch-scheduler concern, deferred to a follow-on phase).
         with open(path, "w") as handle:
             for sid in ids:
@@ -293,14 +300,14 @@ class CubesandboxProvider(EnvironmentProvider):
 
         mgr = self.manager
         state = mgr._new_state(index)
-        mgr._states[index] = state
+        mgr._replace_tracked_state(index, state)
         result = mgr._create_single(state, metadata=metadata, template=template)
         label = f"{mgr._noun}{index}"
         if result["success"]:
             mgr._slot_templates[index] = result.get("template")
             ready = mgr._ready_checker().check(
                 mgr._handle_of(state),
-                self._kernel_config.workflow_type,
+                self._engine_config.workflow_type,
                 label,
             )
             mgr._apply_ready(state, ready, create_elapsed=result["create_elapsed"])
@@ -365,22 +372,22 @@ class CubesandboxProvider(EnvironmentProvider):
         )
 
 
-def from_config(kernel_config: KernelConfig, config: Config, stop_event: threading.Event) -> CubesandboxProvider:
-    """Build a :class:`CubesandboxProvider` from a KernelConfig + cube Config.
+def from_config(engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> CubesandboxProvider:
+    """Build a :class:`CubesandboxProvider` from an EngineConfig + cube Config.
 
     The CubesandboxManager is constructed lazily on first use, so this is cheap
     and does not talk to the cube SDK yet.
     """
-    return CubesandboxProvider(kernel_config, config, stop_event)
+    return CubesandboxProvider(engine_config, config, stop_event)
 
 
-def build_provider(config: KernelConfig, raw_config: dict) -> CubesandboxProvider:
-    """Construct a :class:`CubesandboxProvider` from a raw YAML dict (kernel smoke path).
+def build_provider(config: EngineConfig, raw_config: dict) -> CubesandboxProvider:
+    """Construct a :class:`CubesandboxProvider` from a raw YAML dict (engine smoke path).
 
-    ``config`` is the already-built :class:`KernelConfig` (shared stress params
-    from :meth:`KernelConfig.from_raw`); the cube backend Config is rebuilt here
+    ``config`` is the already-built :class:`EngineConfig` (shared stress params
+    from :meth:`EngineConfig.from_raw`); the cube backend Config is rebuilt here
     from the ``cubesandbox:`` block of the same raw dict. Both are passed to the
-    provider: the kernel drives ``config``, the manager reads backend knobs
+    provider: the engine drives ``config``, the manager reads backend knobs
     from the cube Config.
     """
     stop_event = threading.Event()

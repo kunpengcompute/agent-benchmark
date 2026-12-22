@@ -4,7 +4,7 @@ Agent 负载压测套件：同一份压力配置通过 `--provider` 在 fake / d
 
 | 目录 | 内容 |
 | --- | --- |
-| `src/` | `bench-core`（压测引擎）+ `oversub-bench`（超分扫描驱动） |
+| `src/` | `bench-core`（基准引擎(benchmark engine)）+ `oversub-bench`（超分扫描驱动） |
 | `artifacts/` | SWE-bench / WebArena / OSWorld 三套 E2E 负载：轨迹、镜像脚本、场景 runbook |
 | `docs/guide/` | 使用指南（中英文） |
 | `agent_replay/` | 早期回放实现，保留仅供参考，后续 deprecate |
@@ -63,11 +63,11 @@ bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8 --t
 
 场景由 `--scenario`（CLI 优先）或 `replay.scenario` 选择，解析到 `artifacts/<scenario>/traces/`。每个场景的完整步骤见对应 runbook：
 
-| 场景 | 负载 | 规模 | 配置 | 一条命令 | Runbook |
+| 场景 | 负载 | 规模 | 配置 | 统一入口（oversub-bench --sweep-config） | Runbook |
 | --- | --- | --- | --- | --- | --- |
-| `swe-bench` | 代码 Agent 任务 | 55 条 | `config/common/replay-ephemeral.yaml` | `bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8` | [swe-bench](artifacts/swe-bench/README-zh.md) |
-| `webarena` | GitLab + Magento 浏览器任务 | 28 条 / 410 步 | `config/common/webarena-replay.yaml` | `REPLAY_TARGET_HOST=<站点IP> bench-core --provider aenv --config config/common/webarena-replay.yaml -n 8` | [webarena](artifacts/webarena/README-zh.md) |
-| `osworld` | 桌面 GUI 任务 | 18 条 / 每条 342 步 | `replay-ephemeral.yaml --scenario osworld` | `bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario osworld -n 18` | [osworld](artifacts/osworld/README-zh.md) |
+| `swe-bench` | 代码 Agent 任务 | 55 条 | lifecycle `replay.yaml` / ephemeral `replay-ephemeral.yaml` | `oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml`（lifecycle 用 `lifecycle-1to6.yaml`） | [swe-bench](artifacts/swe-bench/README-zh.md) |
+| `webarena` | GitLab + Magento 浏览器任务 | 28 条 / 410 步 | `config/common/webarena-replay.yaml` | `REPLAY_TARGET_HOST=<站点IP> oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml --config config/common/webarena-replay.yaml --scenario webarena` | [webarena](artifacts/webarena/README-zh.md) |
+| `osworld` | 桌面 GUI 任务 | 18 条 / 每条 342 步 | 共享 profile + `--scenario osworld` | `oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml --scenario osworld` | [osworld](artifacts/osworld/README-zh.md) |
 
 AENV 上跑之前，先把对应镜像灌成模板（`fake` / `docker` 不需要）：
 
@@ -116,7 +116,7 @@ MicroBench 不走 `replay` 工作流：没有轨迹池、没有模板清单，�
 oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.yaml
 ```
 
-sweep 配置里改 `ratios` 调超分比，改 `test_duration` 调每轮时间窗（真实曲线至少 2 小时）。先加 `--dry-run` 可以只看它生成什么、不创建沙箱。WebArena 有现成的 `config/oversub/webarena-exec-ephemeral-1to3.yaml`。五步说明见 [oversub-bench 指南 §1.1](docs/guide/oversub-bench-usage-zh.md)。
+sweep 配置里改 `ratios` 调超分比，改 `test_duration` 调每轮时间窗（真实曲线至少 2 小时）。先加 `--dry-run` 可以只看它生成什么、不创建沙箱。WebArena 用共享扫描配置加 `--config config/common/webarena-replay.yaml --scenario webarena`。五步说明见 [oversub-bench 指南 §1.1](docs/guide/oversub-bench-usage-zh.md)。
 
 ## bench-core
 

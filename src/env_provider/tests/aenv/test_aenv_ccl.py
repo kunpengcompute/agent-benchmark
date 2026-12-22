@@ -27,7 +27,7 @@ import threading
 import pytest
 
 import bench_core.task_runner.replay  # noqa: F401 -- registers the replay workflow
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.task_runner.replay_config import ReplayConfig
 from env_provider.aenv import AenvProvider
 from env_provider.aenv import _ccl as ccl_mod
@@ -113,7 +113,7 @@ def _make_provider(monkeypatch, *, ccl_bind=False, total_count=1, replay_mode="e
     """
     monkeypatch.setattr("env_provider.e2b.manager.Sandbox", _FakeSandboxCls())
     wf = ReplayConfig(replay_mode=replay_mode) if replay_mode is not None else None
-    cfg = KernelConfig(workflow_type="replay", total_count=total_count, workflow_config=wf)
+    cfg = EngineConfig(workflow_type="replay", total_count=total_count, workflow_config=wf)
     return AenvProvider(cfg, Config(ccl_bind=ccl_bind), threading.Event())
 
 

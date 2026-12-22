@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 from bench_core.bench import _replay_template_map, run_benchmark
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.payload.replay_payload import reset_pool_cache
 from bench_core.task_runner.replay import ReplayConfig
 from env_provider.fake import FakeProvider
@@ -45,7 +45,7 @@ def test_replay_template_map_round_robin(tmp_path):
     """Round-robin the pool's templates over total_count slots."""
     manifest = _seed_pool(tmp_path)
     reset_pool_cache()
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=4,
         benchmark_mode="fixed",
@@ -65,7 +65,7 @@ def test_replay_template_map_round_robin(tmp_path):
 def test_replay_template_map_none_when_no_manifest(tmp_path):
     """No manifest -> None (legacy single-template path)."""
     reset_pool_cache()
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=4,
         benchmark_mode="fixed",
@@ -82,7 +82,7 @@ def test_replay_template_map_none_when_no_manifest(tmp_path):
 
 def test_replay_template_map_none_for_non_replay(tmp_path):
     """Non-replay workflow -> None (guard; bench.py skips the call anyway)."""
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="browser",
         total_count=4,
         benchmark_mode="fixed",
@@ -101,7 +101,7 @@ def test_replay_template_map_none_for_non_replay(tmp_path):
 def test_run_benchmark_passes_template_map_to_create_all(tmp_path):
     manifest = _seed_pool(tmp_path)
     reset_pool_cache()
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=4,
         benchmark_mode="fixed",
@@ -151,9 +151,9 @@ def _seed_grouped_pool(tmp_path: Path, specs: dict[str, int]) -> Path:
     return m
 
 
-def _mt_cfg(tmp_path: Path, manifest: Path, total_count: int) -> KernelConfig:
-    """Minimal replay KernelConfig wired to the grouped pool at ``total_count``."""
-    return KernelConfig(
+def _mt_cfg(tmp_path: Path, manifest: Path, total_count: int) -> EngineConfig:
+    """Minimal replay EngineConfig wired to the grouped pool at ``total_count``."""
+    return EngineConfig(
         workflow_type="replay",
         total_count=total_count,
         benchmark_mode="fixed",
@@ -272,7 +272,7 @@ def test_oversub_per_issue_scales_linearly(tmp_path):
     by_ratio: dict[int, dict[str, int]] = {}
     for k in (1, 2, 3):
         reset_pool_cache()
-        cfg = KernelConfig(
+        cfg = EngineConfig(
             workflow_type="replay",
             total_count=k * n,  # the oversub variable (concurrency)
             benchmark_mode="round_robin",
@@ -330,7 +330,7 @@ def test_oversub_issue_set_fixed_indivisible(tmp_path):
     sets: dict[int, set[str]] = {}
     for k in (1, 2, 3):
         reset_pool_cache()
-        cfg = KernelConfig(
+        cfg = EngineConfig(
             workflow_type="replay",
             total_count=k * n,
             benchmark_mode="round_robin",
@@ -386,7 +386,7 @@ def test_exec_ephemeral_selection_linearity_1_based(tmp_path):
     by_ratio: dict[int, dict[str, int]] = {}
     for k in (1, 2, 3):
         reset_pool_cache()
-        cfg = KernelConfig(
+        cfg = EngineConfig(
             workflow_type="replay",
             total_count=k * n,
             benchmark_mode="round_robin",
@@ -437,7 +437,7 @@ def test_exec_ephemeral_fixed_runner_issue_pool_fixed(tmp_path):
     n = 6
     for k in (1, 2, 3):
         reset_pool_cache()
-        cfg = KernelConfig(
+        cfg = EngineConfig(
             workflow_type="replay",
             total_count=k * n,
             benchmark_mode="fixed",

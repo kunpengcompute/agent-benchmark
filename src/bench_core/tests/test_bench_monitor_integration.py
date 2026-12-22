@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import bench_core.bench as bench_mod
 from bench_core.bench import run_benchmark
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.task_runner.browser import BrowserConfig
 from env_provider.fake import FakeProvider
 
@@ -39,7 +39,7 @@ def test_run_benchmark_brackets_monitor_around_stress(monkeypatch, tmp_path):
     # Replace the MonitorController NAME AS BOUND IN bench's module namespace.
     monkeypatch.setattr(bench_mod, "MonitorController", _FakeMC)
 
-    config = KernelConfig(
+    config = EngineConfig(
         workflow_type="browser",
         total_count=2,
         benchmark_mode="fixed",

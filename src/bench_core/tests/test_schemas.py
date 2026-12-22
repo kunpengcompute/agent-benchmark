@@ -85,7 +85,7 @@ class TestBenchSandbox:
         assert s.creation_metrics.status == SandboxStatus.PENDING
 
     def test_is_a_sandbox_instance(self):
-        # Liskov: the kernel's working type subclasses the contract type.
+        # Liskov: the engine's working type subclasses the contract type.
         s = BenchSandbox(id="sbx-1", index=0)
         assert isinstance(s, SandboxInstance)
 

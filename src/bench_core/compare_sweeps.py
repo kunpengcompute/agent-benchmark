@@ -6,7 +6,7 @@ comparison manifest, joins them on ``(mode, ratio, trajectory_id)``, and
 emits delta CSVs + an xlsx workbook with cross-series charts.
 
 Sibling to ``oversub.py`` -- imports only ``bench_core.oversub`` column
-constants + ``setup_logging``; no kernel data-path internals. The manifest
+constants + ``setup_logging``; no engine data-path internals. The manifest
 declares what each sweep dir represents (arch, freq/L3 caps, ...); host-level
 caps are set outside the benchmark (BIOS / cpufreq / l3cat / boot), so this
 tool never sniffs them -- the user declares them.
@@ -68,7 +68,7 @@ TRAJECTORY_METRIC_COLS = [
 
 # The component set the user wants dissected (exec / resume / pause / wait).
 # create/kill are omitted: in lifecycle/exec_only they are not per-trajectory
-# (create happens once at create_all, kill at cleanup; the kernel records 0.0
+# (create happens once at create_all, kill at cleanup; the engine records 0.0
 # per step in those modes), so the heatmap would carry only flat
 # zeros. They remain in the tidy CSV for drill-down if a per-step create/kill
 # comparison ever needs them. "wait" surfaces as slot_contention_wait_sec --
@@ -94,7 +94,7 @@ OPTIONAL_METRIC_COLS = frozenset({"stress_sec"})
 # per-command exec time (exec_sec / n_steps) -- the "average cmd duration per
 # ratio" view without opening each trial's obs workbook. Runs with failed
 # steps are excluded (NaN): a failed run's truncated exec drags the mean
-# down, the same rule as the kernel's per-action latency stats.
+# down, the same rule as the engine's per-action latency stats.
 DERIVED_METRIC_COLS = ["cmd_exec_sec"]
 
 # (stat column, its degradation-vs-k=1 column) in ratio-summary. median_sec /

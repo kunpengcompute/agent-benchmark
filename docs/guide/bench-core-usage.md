@@ -5,21 +5,21 @@
 > New here? The repo [README](../../README.md) has the one-command quick start (fake → docker →
 > aenv); this guide picks up from there.
 >
-> The host-agnostic stress-test kernel. It drives e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / fake
+> The host-agnostic benchmark engine. It drives e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / fake
 > backends through the `EnvironmentProvider` abstraction. It coexists with — and shares no code
 > with — the frozen legacy `e2b_bench/` and `docker_bench/`. Adding a backend means one new
-> `env_provider` submodule; the kernel and the contract stay untouched.
+> `env_provider` submodule; the engine and the contract stay untouched.
 
 ## Overview
 
-`bench_core` decouples the stress flow from the sandbox implementation: the kernel issues
+`bench_core` decouples the stress flow from the sandbox implementation: the engine issues
 every command through a single `exec()` primitive, and a sandbox backend (e2b / docker /
 aenv / aenv-go / sandboxsched / cubesandbox / future kata …) only has to run that command inside a sandbox and return the
 result. Swapping a backend is therefore just `--provider` — **the same stress profile runs the
 same load curve on any backend**.
 
-- `src/bench_core/` — the kernel: `run_benchmark` spine, stats / round-robin / task
-  runners, `KernelConfig`. It never statically imports a backend SDK.
+- `src/bench_core/` — the engine: `run_benchmark` spine, stats / round-robin / task
+  runners, `EngineConfig`. It never statically imports a backend SDK.
 - `src/env_provider/` — the contract (`EnvironmentProvider` ABC + `SandboxInstance`) and
   the e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / fake provider impls (opt-in submodules; the contract
   itself stays SDK-free).
@@ -35,7 +35,7 @@ same load curve on any backend**.
 python3 -m venv venv && source venv/bin/activate
 pip install -e .
 
-# 1) kernel smoke — no backend SDK, a few seconds
+# 1) engine smoke — no backend SDK, a few seconds
 bench-core --provider fake --config config/common/browser.yaml --create-only -n 1
 
 # 2) a real backend: keep the fleet tiny for a first run (AgentENV is the main path)
@@ -92,7 +92,7 @@ pip install -e .
 ```
 
 `pip install -e .` pulls the core deps declared in `pyproject.toml` (`e2b`, `psutil`, `paramiko`,
-`flask`, `PyYAML`, `pandas`, `openpyxl`, …) — `requirements.txt` is not needed for the kernel.
+`flask`, `PyYAML`, `pandas`, `openpyxl`, …) — `requirements.txt` is not needed for the engine.
 `e2b` is a **core** dependency (both `--provider e2b` and `--provider aenv` ride it), pinned to
 `2.46.0` on purpose: the AENV server speaks the E2B-compatible API of 2.46.x, and 2.47+ changed the
 `Sandbox.create` request shape (AENV answers `405`, every create fails, `total=0`). Never float it
@@ -121,7 +121,7 @@ A missing binary is a **hard error, no e2b fallback** — the point of aenv-go i
 against the e2b SDK.
 
 > Verify in one command (no SDK): `bench-core --provider fake --config config/common/browser.yaml --create-only -n 1`
-> — if it runs, the kernel + CLI + config parse are all ready.
+> — if it runs, the engine + CLI + config parse are all ready.
 
 ---
 
@@ -147,16 +147,16 @@ docker:                       # --provider docker reads this block
   cpu_limit: 2.0
   memory_limit: "2g"
 
-# === shared stress sections (every backend reads -> KernelConfig) ===
+# === shared stress sections (every backend reads -> EngineConfig) ===
 sandbox:      { total_count: 100, ... }
-create_batch: { size: 20, interval: 3 }
+create_batch: { size: 20, interval_sec: 0.15 }   # max in-flight creates / global launch spacing (s)
 task_batch:   { size: 10, interval: 5 }
 browser:      { urls: [...], warmup_urls: [...], ... }
 test:         { duration: 160, benchmark_mode: "round_robin", ... }
 report:       { output_dir: "results/browser", filename_prefix: "browser_bench" }
 ```
 
-`KernelConfig.from_raw` is the **single reader** of the shared sections
+`EngineConfig.from_raw` is the **single reader** of the shared sections
 (`workflow_type` + `sandbox` / `create_batch` / `task_batch` / `browser` / `coding` /
 `document` / `replay` / `test` / `report` / `monitor`); each backend's own `Config.from_raw`
 reads only its block. `--provider` picks the block, so **the same stress profile runs on
@@ -182,7 +182,7 @@ The MicroBench families (coding / document / browser) are described in
 
 ### 2.3 Why the coding configs are so thin
 
-All three coding configs **omit `source_files`** — `KernelConfig.__post_init__` auto-fills
+All three coding configs **omit `source_files`** — `CodingConfig.__post_init__` auto-fills
 the canonical replacement pairs from `CODING_LANGUAGE_DEFAULT_SOURCE_FILES[language]`
 (6 pairs per language, drawn from real SWE-bench instances): ts → vuejs/core, go →
 gohugoio/hugo, python → django/django. The pairs live in
@@ -209,8 +209,8 @@ a backend knob** — driven by `src/env_provider/_ready.py` (`ReadyChecker`), wi
 - replay → reuses the coding probe
 
 Constants `READY_MAX_WAIT = 300`, `READY_INTERVAL = 5`. **No `port_check` / timing knobs
-appear in any `config/common/*.yaml`** — they are kernel constants. (The legacy
-`config/docker/docker_bench.yaml` still ships a `port_check:` block, but the kernel's
+appear in any `config/common/*.yaml`** — they are engine constants. (The legacy
+`config/docker/docker_bench.yaml` still ships a `port_check:` block, but the engine's
 docker `Config.from_raw` never reads it.)
 
 ---
@@ -250,7 +250,7 @@ Validate tier-by-tier — create → reuse+warmup → short benchmark → cleanu
 locates the phase immediately. `--create-only` and `--detect` both leave sandboxes running,
 so finish with `--cleanup`.
 
-### Tier 0 — fake (zero deps, validates the kernel)
+### Tier 0 — fake (zero deps, validates the engine)
 
 No SDK, no daemon, seconds. Validates the full `run_benchmark` spine + report generation:
 
@@ -321,7 +321,7 @@ its own `sandbox_ids_file` (`sandboxs.txt` / `sandboxs_ts.txt` / `sandboxs_go.tx
 
 Every run is stamped into its own subdirectory so outputs never overwrite a previous run:
 `<output_dir>/<filename_prefix>_<run_stamp>/` (run_stamp = `%Y%m%d-%H%M%S`). Defaults:
-`output_dir = "results/kernel"`, `filename_prefix = "bench"` (both set in the `report:`
+`output_dir = "results/engine"`, `filename_prefix = "bench"` (both set in the `report:`
 YAML section; `-o` overrides `output_dir`). Inside that subdir:
 
 | File | When |
@@ -346,10 +346,10 @@ phase.
 
 ```python
 from bench_core.bench import run_benchmark, load_config
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider.fake import FakeProvider
 
-# 1) load from YAML (KernelConfig reads shared sections; raw is passed through to the backend)
+# 1) load from YAML (EngineConfig reads shared sections; raw is passed through to the backend)
 config, raw = load_config("config/common/browser.yaml")
 
 # 2) build a provider (e2b/docker/aenv build_provider also take (config, raw))
@@ -363,8 +363,8 @@ print(result["admission_snapshot"])  # replay admission snapshot (None outside l
 ```
 
 Signatures:
-- `load_config(path) -> tuple[KernelConfig, dict]` — opens the YAML, calls
-  `KernelConfig.from_raw(raw)`, returns `(config, raw_dict)`.
+- `load_config(path) -> tuple[EngineConfig, dict]` — opens the YAML, calls
+  `EngineConfig.from_raw(raw)`, returns `(config, raw_dict)`.
 - `run_benchmark(config, provider) -> dict` — returns `{"report", "filepath",
   "admission_snapshot"}` on the full path; early-exit paths (`--create-only`,
   `--warmup-only`, `--cleanup`) return only `{"report", "filepath"}`; returns `{}` if no
@@ -415,8 +415,8 @@ The modes differ by **sandbox lifecycle**, not by "whether a rate limiter is att
 | mode | sandbox lifecycle | per step | concurrency / oversubscription | when to use |
 |------|-------------------|----------|-------------------------------|-------------|
 | `exec_only` | pre-created, **long-lived**; no create/kill across the run | exec only | none | pure exec-replay cost baseline; backends without lifecycle/ephemeral capability (e2b/docker/fake) |
-| `lifecycle` | pre-created, **long-lived**; not killed across the run | resume → exec → pause (step granularity) | full-scale: `k×N` sandboxes all pause/resume **concurrently** (`running_concurrency = total_count`; a running-slot cap applies only when set below `total_count`) | pause/resume snapshot overhead + concurrent-resume load; needs `LifecycleCapable` (aenv) |
-| `exec_ephemeral` | **ephemeral**; create_one → … → kill_one per trajectory | exec only (no pause/resume) | none (admission-free `k×N` concurrent; `launch_interval_sec` paces the per-round `create_one` burst) | frequent create/kill overhead; needs `EphemeralCapable` (aenv); `replay.multiplier` M runs exactly M trajectories per sandbox |
+| `lifecycle` | created per slot (streamed via `create_batch`), **long-lived** once created; not killed across the run | resume → exec → pause (step granularity) | full-scale: `k×N` sandboxes all pause/resume **concurrently** (`running_concurrency = total_count`; a running-slot cap applies only when set below `total_count`) | pause/resume snapshot overhead + concurrent-resume load; needs `LifecycleCapable` (aenv) |
+| `exec_ephemeral` | **ephemeral**; create_one → … → kill_one per trajectory | exec only (no pause/resume) | none (admission-free `k×N` concurrent; shared `create_batch.interval_sec` paces the per-round `create_one` burst, `create_batch.size` caps in-flight creates) | frequent create/kill overhead; needs `EphemeralCapable` (aenv); `replay.multiplier` M adds M trajectories per shell of work, claimed from one fleet-shared queue (early finishers refill immediately) |
 
 **exec_only vs exec_ephemeral** — the difference is *not* "a rate limiter":
 
@@ -424,10 +424,11 @@ The modes differ by **sandbox lifecycle**, not by "whether a rate limiter is att
   exec, **no create/kill, no pause/resume**.
 - exec_ephemeral sandboxes are **ephemeral**: each trajectory does `create_one` → run →
   `kill_one`; between rounds the sandbox is killed and recreated fresh.
-- `launch_interval_sec` is exec_ephemeral-only because **frequent per-trajectory creates need
-  pacing**; exec_only pre-creates once and reuses, so it has no launch pacing. "exec_ephemeral
-  adds a limiter" is just the surface symptom — the root difference is sandbox lifecycle
-  (long-lived reuse vs. ephemeral create/kill).
+- `create_batch.interval_sec` paces **create starts** in every replay mode: streaming
+  lifecycle / exec_ephemeral per-slot `create_one` (each sandbox starts its workload
+  immediately after creation — no wait for the full fleet) and the exec_only pre-create
+  fleet (`create_all`). "exec_ephemeral adds a limiter" is just the surface symptom — the
+  root difference is sandbox lifecycle (long-lived reuse vs. ephemeral create/kill).
 
 **lifecycle vs exec_ephemeral** — the lifecycle models differ:
 
@@ -441,12 +442,23 @@ The modes differ by **sandbox lifecycle**, not by "whether a rate limiter is att
   It runs admission-free at `k×N` concurrent; bounding the fleet is supply-side (create/call
   rate), not pause-to-free-memory.
 
-> `launch_interval_sec` (float seconds, per-sandbox create pacing) applies only to the
-> ephemeral `exec_ephemeral` mode. `create_batch.size` / `create_batch.interval` (integer
-> seconds) pace the initial fleet `create_all` for the long-lived modes (lifecycle **and**
-> exec_only); exec_ephemeral skips `create_all` entirely (each trajectory calls
-> `create_one` directly). Sub-second per-sandbox pacing is therefore only available in
-> exec_ephemeral mode.
+> **Create dispatch config is unified under `create_batch`** (shared by every mode):
+> `interval_sec` (float seconds) is the global spacing between consecutive create starts
+> (no catch-up; `0`/unset = unlimited), and `size` (optional) caps concurrent in-flight
+> creates (`unset` = `total_count`). Lifecycle and exec_ephemeral both stream creates
+> through their per-slot `create_one` (workload starts as each sandbox is ready);
+> exec_only (and lifecycle `--create-only` / `--warmup-only`) pre-creates via
+> `BaseSandboxManager.create_all` using the same keys.
+> swe-bench replay configs ship `total_count: 384` with `create_batch.interval_sec: 0.2`
+> (0.2 s per sandbox = 5 creates/s), so lifecycle and exec_ephemeral ramp identically.
+> Legacy `replay.launch_interval_sec` and `create_batch.interval` are mapped with a
+> deprecation warning.
+>
+> **Lifecycle pause skipping** is opt-in via `replay.pause_after_delay_sec` (default `0` =
+> normal: pause after every step). When set `>0` (e.g. `5`), think delays below the
+> threshold keep the sandbox running (next step skips resume); longer delays wait the
+> threshold then pause and sleep the remainder; the sandbox always pauses at trajectory
+> exit. Set it in the base config or with `oversub-bench --pause-after-delay-sec <sec>`.
 
 ### 8.2 lifecycle memory oversubscription: ratio configuration
 
@@ -649,7 +661,7 @@ it is the dominant non-productive term at 1:1, so `interaction_total` ≫ `slice
 The full guide for sweeping a set of ratios (`oversub-bench`) and comparing the resulting sweeps
 (`oversub-compare`) lives in the standalone doc
 [oversub-bench-usage.md](oversub-bench-usage.md)([zh](oversub-bench-usage-zh.md)) — invocation,
-sweep-config keys, process sharding, the `run_summary.json` (kernel → driver contract), validity,
+sweep-config keys, process sharding, the `run_summary.json` (engine → driver contract), validity,
 outputs (incl. the `trajectory-detail.csv` columns), trial order / reuse / interruption,
 cross-architecture comparison, and troubleshooting. Sweep configs live in `config/oversub/*.yaml`
 (`template.yaml` is the annotated template).

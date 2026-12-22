@@ -34,7 +34,7 @@ try:
     )
 except ImportError:  # the provider lands in its own PR/commit
     GoBridge = GoClientError = GoSandboxAPI = GoTransportError = binary_path = None
-from bench_core.config import KernelConfig  # noqa: E402
+from bench_core.config import EngineConfig  # noqa: E402
 
 _PROVIDER_AVAILABLE = GoBridge is not None
 
@@ -348,7 +348,9 @@ class _StubGoApi:
         self.closed = False
 
     # -- SandboxManager seam surface (create/list/connect via the shim) --
-    def create_sandbox(self, *, template=None, metadata=None, timeout=86400, allow_internet_access=True):
+    def create_sandbox(
+        self, *, template=None, metadata=None, timeout=86400, request_timeout=120, allow_internet_access=True
+    ):
         self.calls.append(("create", template, allow_internet_access))
         sid = f"sbx{len(self.sandboxes) + 1:04d}"
         # GoSandbox reads data["sandboxID"] -- the worker's row shape.
@@ -441,7 +443,7 @@ class AenvGoProviderWiringTests(unittest.TestCase):
             patch.object(aenv_go, "binary_metadata", return_value={"client": "go", "protocol": 2}),
             patch.object(aenv_go, "GoSandboxAPI", lambda binary: stub),
         ):
-            provider = aenv_go.build_provider(KernelConfig(workflow_type="replay"), raw)
+            provider = aenv_go.build_provider(EngineConfig(workflow_type="replay"), raw)
             # Force the lazy worker build NOW (inside the patch context) so the
             # stub binds; also validates the manager lazily wires the shim.
             _ = provider.manager

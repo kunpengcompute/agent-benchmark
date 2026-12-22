@@ -1,11 +1,11 @@
 """CubeSandbox backend state (SDK handle + backend lifecycle).
 
-The kernel works on host-agnostic :class:`bench_core.schemas.BenchSandbox` (built
+The engine works on host-agnostic :class:`bench_core.schemas.BenchSandbox` (built
 fresh via ``BenchSandbox.from_instance`` from the lean contract
 :class:`env_provider.SandboxInstance`); the cube manager + adapter keep the SDK
 handle here and translate out of it. Workflow task metrics (browser/coding/
 document), step-order constants, and the batch-scheduler types live in
-:mod:`bench_core.schemas` (the kernel) -- not duplicated here.
+:mod:`bench_core.schemas` (the engine) -- not duplicated here.
 
 The backend status enum + creation metrics are shared with e2b/docker via
 :mod:`env_provider._base` (byte-identical); this module re-exports them under
@@ -32,11 +32,11 @@ class CubeSandboxState:
 
     Carries the SDK handle (``cube_sandbox``) + backend lifecycle flags +
     creation timing. Workflow task metrics (browser/coding/document), per-step
-    timing, and round-robin tab state live on the kernel's
+    timing, and round-robin tab state live on the engine's
     :class:`bench_core.schemas.BenchSandbox`, not here: the adapter translates a
     ``CubeSandboxState`` into a handle-free :class:`env_provider.SandboxInstance`,
-    then the kernel rebuilds its own metrics state via
-    ``BenchSandbox.from_instance``. The kernel never sees a
+    then the engine rebuilds its own metrics state via
+    ``BenchSandbox.from_instance``. The engine never sees a
     ``CubeSandboxState``.
 
     ``sandbox_id`` is the 1-based sequence number (the bench-core index), NOT
@@ -48,7 +48,7 @@ class CubeSandboxState:
     cube_sandbox: object | None = None  # CubeSandbox Sandbox object (handle)
     batch_id: int = -1  # Batch ID
 
-    workflow_type: str = "browser"  # Ready-check strategy (set from kernel_config)
+    workflow_type: str = "browser"  # Ready-check strategy (set from engine_config)
 
     creation_metrics: CreationMetrics = field(default_factory=CreationMetrics)
 

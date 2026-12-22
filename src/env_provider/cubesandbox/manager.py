@@ -215,7 +215,7 @@ class CubesandboxManager(BaseSandboxManager):
     """CubeSandbox lifecycle: SDK seams over the shared lifecycle template.
 
     Shared stress params (total_count, create_batch_*, workflow_type) are read
-    from ``kernel_config``; backend knobs (template, timeout, ids_file) from
+    from ``engine_config``; backend knobs (template, timeout, ids_file) from
     ``cube_config``. Readiness is delegated to :class:`ReadyChecker` via the
     base (provider-transparent ``_ready_config`` -- no cube readiness knobs).
     """
@@ -226,8 +226,8 @@ class CubesandboxManager(BaseSandboxManager):
     # Keep the original creation status for stats; don't overwrite with KILLED.
     _set_killed_on_cleanup = False
 
-    def __init__(self, kernel_config: Any, cube_config: Config, stop_event: Event) -> None:
-        super().__init__(kernel_config, stop_event)
+    def __init__(self, engine_config: Any, cube_config: Config, stop_event: Event) -> None:
+        super().__init__(engine_config, stop_event)
         self.config = cube_config
 
     # --------------------------------------------------------- subclass seams
@@ -241,7 +241,7 @@ class CubesandboxManager(BaseSandboxManager):
         return CubeSandboxState(
             sandbox_id=index,
             batch_id=batch_id,
-            workflow_type=self.kernel_config.workflow_type,
+            workflow_type=self.engine_config.workflow_type,
         )
 
     def _create_single(
@@ -252,7 +252,7 @@ class CubesandboxManager(BaseSandboxManager):
         Records submit->create timing; the base runs the readiness probe after
         this returns success and maps the result onto ``creation_metrics``.
         ``metadata`` is forwarded to the SDK for operator visibility (labels
-        only, not an idempotency key -- spec G3 deferred). ``template`` overrides
+        only; create idempotency is deferred). ``template`` overrides
         the config default (exec_ephemeral-mode multi-template routing).
 
         v1 passes no ``envs``: CubeSandbox NUMA binding is host-level
@@ -491,7 +491,7 @@ class CubesandboxManager(BaseSandboxManager):
         ``SandboxNotFoundError`` (HTTP 404) when the sandbox is gone; a broad
         ``Exception`` catch mirrors the e2b manager's defensive liveness probe
         and treats any failure as not-alive (so a transient control-plane blip
-        does not crash the kernel).
+        does not crash the engine).
         """
         sbx = state.cube_sandbox
         if not sbx or not state.is_alive:

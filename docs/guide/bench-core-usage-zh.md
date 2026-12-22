@@ -3,17 +3,17 @@
 > 第一次用先看仓库 [README](../../README.md) 的「快速开始」(fake → docker → aenv 三档);
 > 本文覆盖其后的一切细节。
 >
-> 主机无关的压测内核,通过 `EnvironmentProvider` 抽象驱动 e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / fake。
+> 主机无关的基准引擎(benchmark engine),通过 `EnvironmentProvider` 抽象驱动 e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / fake。
 > 与冻结的 legacy `e2b_bench/`、`docker_bench/` 并存,互不影响(共享零代码)。
-> 加一个后端 = 新增一个 `env_provider` 子模块,内核和契约都不用动。
+> 加一个后端 = 新增一个 `env_provider` 子模块,引擎和契约都不用动。
 
 ## 概述
 
-`bench_core` 把压测流程从沙箱实现里解耦:内核只通过一个 `exec()` 原语下发命令,
+`bench_core` 把压测流程从沙箱实现里解耦:引擎只通过一个 `exec()` 原语下发命令,
 沙箱后端(e2b / docker / aenv / aenv-go / sandboxsched / cubesandbox / 未来的 kata)只负责把命令送进沙箱并返回结果。
 因此切换后端只需 `--provider`,**同一份压测配置在任一后端上跑同一套压力曲线**。
 
-- `src/bench_core/` — 内核:`run_benchmark` 脊柱、stats/round_robin/task_runner、KernelConfig
+- `src/bench_core/` — 引擎:`run_benchmark` 脊柱、stats/round_robin/task_runner、EngineConfig
 - `src/env_provider/` — 契约(`EnvironmentProvider` ABC + `SandboxInstance`)+ e2b/docker/aenv/aenv-go/sandboxsched/cubesandbox/fake 实现
 - `config/common/` — 后端无关的工作流配置(每个文件带它涉及的后端块:browser/coding/document 是
   `e2b:` + `docker:`;replay 另外还有 `aenv:` / `aenv_go:` / `sandboxsched:` / `cubesandbox:`),`--provider` 决定读哪块
@@ -26,7 +26,7 @@
 python3 -m venv venv && source venv/bin/activate
 pip install -e .
 
-# 1)内核冒烟 —— 不需要任何后端 SDK,几秒钟
+# 1)引擎冒烟 —— 不需要任何后端 SDK,几秒钟
 bench-core --provider fake --config config/common/browser.yaml --create-only -n 1
 
 # 2)真实后端:第一次跑把集群压小(主路径是 AgentENV)
@@ -78,7 +78,7 @@ pip install -e .
 ```
 
 `pip install -e .` 会按 `pyproject.toml` 拉取核心依赖(`e2b`、`psutil`、`paramiko`、
-`flask`、`PyYAML`、`pandas`、`openpyxl` 等),内核不需要 `requirements.txt`。
+`flask`、`PyYAML`、`pandas`、`openpyxl` 等),引擎不需要 `requirements.txt`。
 `e2b` 是**核心**依赖(`--provider e2b` 和 `--provider aenv` 都靠它),**故意 pin 在 `2.46.0`**:
 AENV 服务端对齐的是 2.46.x 的 E2B-compatible API,而 2.47+ 改了 `Sandbox.create` 的请求形状
 (AENV 回 `405`,所有沙箱创建失败、`total=0`)。不要把版本浮动越过这个 pin,e2b 云端不受影响。
@@ -105,7 +105,7 @@ worker 路径可用 `AGENT_BENCHMARK_GO_BIN` 覆盖,或写在 `aenv_go:` 块的 
 该 provider **硬报错不回落 e2b**——aenv-go 的定位就是和 e2b SDK 做客户端对比。
 
 > 验证安装:`bench-core --provider fake --config config/common/browser.yaml --create-only -n 1`
-> 能跑通即内核 + CLI + 配置解析全部就绪(fake 不需要任何 SDK)。
+> 能跑通即引擎 + CLI + 配置解析全部就绪(fake 不需要任何 SDK)。
 
 ---
 
@@ -131,16 +131,16 @@ docker:                       # --provider docker 读这一块
   cpu_limit: 2.0
   memory_limit: "2g"
 
-# === 共享压力段(两个后端都读,→ KernelConfig)===
+# === 共享压力段(两个后端都读,→ EngineConfig)===
 sandbox:      { total_count: 100, ... }
-create_batch: { size: 20, interval: 3 }
+create_batch: { size: 20, interval_sec: 0.15 }   # 最大并发 in-flight 创建数 / 全局启动间隔(秒)
 task_batch:   { size: 10, interval: 5 }
 browser:      { urls: [...], warmup_urls: [...], ... }
 test:         { duration: 160, benchmark_mode: "round_robin", ... }
 report:       { output_dir: "results/browser", filename_prefix: "browser_bench" }
 ```
 
-内核只读共享段(`KernelConfig.from_raw` 是唯一读者);后端块由各自 `Config.from_raw` 读。
+引擎只读共享段(`EngineConfig.from_raw` 是唯一读者);后端块由各自 `Config.from_raw` 读。
 `--provider` 决定走哪个后端块,**同一份压力曲线跑在任一后端**。
 
 ### 2.2 工作流配置清单
@@ -163,7 +163,7 @@ MicroBench 三族(coding / document / browser)的链路与配置差异见
 
 ### 2.3 coding 配置为何这么薄
 
-三个 coding 配置都**省略了 `source_files`**——内核 `KernelConfig.__post_init__` 会按
+三个 coding 配置都**省略了 `source_files`**——coding 配置视图的 `CodingConfig.__post_init__` 会按
 `language` 自动填入 canonical 替换对(各 6 对,取自真实 swe_bench_multilingual 实例):
 ts→vuejs/core、go→gohugoio/hugo、python→django/django。内容集中在
 `src/bench_core/coding_payload.py`,配置只声明 `language` + `verify_cmd` + `verify_repeat`。
@@ -171,7 +171,7 @@ ts→vuejs/core、go→gohugoio/hugo、python→django/django。内容集中在
 ### 2.4 凭据:占位符自动回退
 
 YAML 里 `your_e2b_access_token_here` / `your_e2b_api_key_here` 是占位符。
-内核会把它视为"未设置",自动回退读 `~/.e2b/config.json`(E2B CLI 配置),
+引擎会把它视为"未设置",自动回退读 `~/.e2b/config.json`(E2B CLI 配置),
 所以**直接复制模板即可,不必在 YAML 里填密钥**。也可用 `E2B_CONFIG` 环境变量指向别的路径。
 
 ### 2.5 就绪检查是 provider 透明的
@@ -182,7 +182,7 @@ YAML 里 `your_e2b_access_token_here` / `your_e2b_api_key_here` 是占位符。
 - document → `document-bench-validate` 退出 0
 
 由 `src/env_provider/_ready.py` 的 `ReadyChecker` 统一调度,所有 manager(e2b/docker/aenv/cubesandbox)走同一逻辑,
-**配置里不声明端口/时序**——这些都是内核常量。所以 docker 配置块只有 image/资源,没有 port_check。
+**配置里不声明端口/时序**——这些都是引擎常量。所以 docker 配置块只有 image/资源,没有 port_check。
 
 ---
 
@@ -220,7 +220,7 @@ bench-core --config <yaml> --provider {fake,e2b,docker,aenv,aenv-go,sandboxsched
 按"创建 → 复用预热 → 短压测 → 清理"逐级验证,出问题能立刻定位是哪一阶段。
 `--create-only` 和 `--detect` 都把沙箱留着不杀,所以最后用 `--cleanup` 收尾。
 
-### Tier 0 — fake(零依赖,验证内核)
+### Tier 0 — fake(零依赖,验证引擎)
 
 无 SDK、无 daemon,秒级。验证 `run_benchmark` 全流程 + report 生成:
 
@@ -299,10 +299,10 @@ browser / coding-go / coding-python 同理,换 `--config` 即可(各自 `sandbox
 
 ```python
 from bench_core.bench import run_benchmark, load_config
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider.fake import FakeProvider
 
-# 1) 从 YAML 加载(KernelConfig 读共享段,raw 透传给后端)
+# 1) 从 YAML 加载(EngineConfig 读共享段,raw 透传给后端)
 config, raw = load_config("config/common/browser.yaml")
 
 # 2) 构造 provider(各 provider 的 build_provider 也接受 (config, raw))
@@ -353,20 +353,21 @@ aenv / aenv-go(lifecycle pause/resume / 临时模式)、cubesandbox 或 e2b/dock
 | mode | 沙箱生命周期 | 每 step 做什么 | 并发/超卖控制 | 何时用 |
 |------|------------|--------------|--------------|--------|
 | `exec_only` | 预创建后**长驻**,整轮不创不杀 | 仅 exec | 无 | 测纯轨迹回放(exec)开销基线;后端无 lifecycle/ephemeral 能力(e2b/docker/fake) |
-| `lifecycle` | 预创建后**长驻**,整轮不杀 | resume→exec→pause(step 粒度) | **全量**:k×N 沙箱全部同时 pause/resume(`running_concurrency = total_count`;只有显式设 `running_concurrency < total_count` 才限并发) | 测 pause/resume 快照开销 + 全并发 resume 负载;需 LifecycleCapable(aenv) |
+| `lifecycle` | 按槽位流式创建(`create_batch` 节流),创建后**长驻**,整轮不杀 | resume→exec→pause(step 粒度) | **全量**:k×N 沙箱全部同时 pause/resume(`running_concurrency = total_count`;只有显式设 `running_concurrency < total_count` 才限并发) | 测 pause/resume 快照开销 + 全并发 resume 负载;需 LifecycleCapable(aenv) |
 | `exec_ephemeral` | **临时**,每轮 create→exec→kill(轮间杀掉重建) | 仅 exec(无 pause/resume) | 无(k×N 全并发,无 admission) | 客户真实临时负载("拉起一次就杀,要用再拉起",B 的 no-lifecycle 模型);需 EphemeralCapable(aenv) |
 
 **exec_only vs exec_ephemeral 的区别不在"限流"**:
 
 - exec_only 沙箱**长驻**,整轮压测用同一批预创建的沙箱,只 exec,**不创不杀、不 pause/resume**。
 - exec_ephemeral 沙箱**临时**,每条轨迹单独 `create_one` → 跑完 → `kill_one`。
-- `launch_interval_sec` 只是 exec_ephemeral 因为**频繁 create 才需要**的启动节流;exec_only 预创建
-  一次、整轮复用,用不到启动节流。所以"exec_ephemeral 多了个限流"只是表象,本质是沙箱生命周期不同
+- `create_batch.interval_sec` 在所有 replay 模式都节流**创建启动**:lifecycle 与
+  exec_ephemeral 的按槽位 `create_one`(创建完成即开始压测,不等全舰队就绪),以及 exec_only 的
+  预创建舰队(`create_all`)。所以"exec_ephemeral 多了个限流"只是表象,本质是沙箱生命周期不同
   (长驻复用 vs 临时建删)。
 
 **exec_ephemeral = B 的 no-lifecycle 临时模型**(客户真实负载):每轮 `create_one` → 裸 exec 每步
 (无 pause/resume)→ `kill_one`,轮间沙箱杀掉重建。与 exec_only 一样无 pause/resume、无 admission
-(k×N 全并发),但沙箱**临时**(exec_only 长驻)。`launch_interval_sec` 也对它生效(节流每轮 create 突发)。
+(k×N 全并发),但沙箱**临时**(exec_only 长驻)。共享的 `create_batch` 同样对它生效(节流每轮 create 突发)。
 **这是 `oversub-bench` 的默认扫描 mode**(默认 `exec_ephemeral,lifecycle` —— exec_ephemeral 纯 COW 曲线在前,lifecycle 其次);驱动在自动套用默认(未传
 `--modes`、sweep 也未设 `modes`)时会 WARNING。`tasks_per_sec` 含每轮 create+kill 成本,**不能与
 exec_only 直接比**;调 `test.duration` 需比 exec_only 更大(k×N×round_count 个 create+exec+kill 周期)。
@@ -381,9 +382,19 @@ exec_only 直接比**;调 `test.duration` 需比 exec_only 更大(k×N×round_co
 - exec_ephemeral = **临时无生命周期**:完全不 pause/resume——"拉起→跑完轨迹→杀;要再用,再拉起"
   (B 的 no-lifecycle 超卖模型)。全并发 k×N,无边界靠供给侧(create/call 速率),没有"暂停腾内存"。
 
-> `launch_interval_sec`(浮点秒,per-sandbox create 节流)在临时模式 `exec_ephemeral` 生效。
-> lifecycle 模式预创建用 `create_batch.size`/`interval`(且 `interval` 是整数秒),做不了 sub-second 级
-> per-sandbox 节流——这是 lifecycle 的已知限制,需精细启动节流请用 exec_ephemeral。
+> **创建分发配置统一到 `create_batch`**(所有模式共用):`interval_sec`(浮点秒)是全局相邻两次
+> create 启动的间隔(不追补;`0`/缺省 = 不限速),`size`(可选)限制同时 in-flight 的创建数
+> (缺省 = `total_count`)。lifecycle 与 exec_ephemeral 都通过按槽位 `create_one` 流式创建
+> (沙箱就绪即开始跑 workloads,边拉边压);exec_only(以及 lifecycle 的 `--create-only` /
+> `--warmup-only`)走 `BaseSandboxManager.create_all` 预创建,读取同一组键。swe-bench replay 配置默认
+> `total_count: 384`,`create_batch.interval_sec: 0.2`(每 0.2s 拉起一个沙箱 = 5 个/秒),
+> lifecycle 与 exec_ephemeral 拉起节奏一致。旧键 `replay.launch_interval_sec` /
+> `create_batch.interval` 会带弃用告警映射。
+>
+> **lifecycle 条件 pause**通过 `replay.pause_after_delay_sec` 开关(默认 `0` = 正常模式,
+> 每步后立刻 pause)。设为正值(例如 `5`)时:下一步 think delay 小于阈值则保持沙箱运行、
+> 下一步跳过 resume;达到/超过阈值则先等阈值再 pause、剩余 delay 继续睡;轨迹结束一定 pause。
+> 可在 base 配置里设置,也可用 `oversub-bench --pause-after-delay-sec <秒>`。
 
 ### 8.2 lifecycle 内存超卖:ratio 配置法
 
@@ -568,6 +579,6 @@ bench-core --provider aenv --config config/common/replay.yaml -n 768
 
 扫一组比例(`oversub-bench`)并对比扫描结果(`oversub-compare`)的完整指南见独立文档
 [oversub-bench-usage-zh.md](oversub-bench-usage-zh.md)([EN](oversub-bench-usage.md))——调用方式、
-sweep-config 键、进程分片、`run_summary.json`(kernel → driver 契约)、有效性、输出(含
+sweep-config 键、进程分片、`run_summary.json`(引擎 → driver 契约)、有效性、输出(含
 `trajectory-detail.csv` 列)、trial 顺序/reuse/中断、跨架构对比与排错。扫描配置在
 `config/oversub/*.yaml`(`template.yaml` 是带注释模板)。

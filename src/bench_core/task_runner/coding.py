@@ -37,7 +37,7 @@ import statistics
 import time
 from dataclasses import dataclass
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.observability.report_helpers import CODING_ERROR_DISPLAY, TableFormatter
 from bench_core.payload.coding_payload import (
     CODING_LANGUAGE_DEFAULT_SOURCE_FILES,
@@ -742,10 +742,10 @@ class CodingConfig(WorkflowConfigBase):
 
     def __post_init__(self) -> None:
         # Fill source_files from the language default when omitted. Lives on the
-        # view (not KernelConfig.__post_init__) so both from_raw and direct
-        # construction (tests) resolve the default -- KernelConfig.__post_init__'s
-        # coding block is deleted in P2-2. A copy so the view never aliases the
-        # shared CODING_LANGUAGE_DEFAULT_SOURCE_FILES list.
+        # view so both from_raw and direct construction (tests) resolve the
+        # default (the core config's old coding __post_init__ block was removed
+        # in P2-2). A copy so the view never aliases the shared
+        # CODING_LANGUAGE_DEFAULT_SOURCE_FILES list.
         if self.coding_source_files is None:
             default = CODING_LANGUAGE_DEFAULT_SOURCE_FILES.get(self.coding_language, DEFAULT_CODING_SOURCE_FILES)
             self.coding_source_files = [dict(p) for p in default]
@@ -770,7 +770,7 @@ class CodingConfig(WorkflowConfigBase):
             coding_interval_max=c.get("interval_max", 10.0),
         )
 
-    def validate(self, kernel_config: KernelConfig) -> None:
+    def validate(self, engine_config: EngineConfig) -> None:
         """No cross-section checks today (coding knobs are self-contained)."""
         return None
 

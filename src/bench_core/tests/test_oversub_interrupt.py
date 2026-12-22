@@ -1,17 +1,17 @@
 """Driver-side interrupt / partial-flush capture for ``oversub-bench``.
 
-Companion to ``test_bench_interrupt.py`` (kernel side). Covers the driver's
+Companion to ``test_bench_interrupt.py`` (engine side). Covers the driver's
 half of the no-stats-on-interrupt contract: when a trial is interrupted
-mid-fleet, the partial ``run_summary.json`` the kernel's ``finally`` flushed
+mid-fleet, the partial ``run_summary.json`` the engine's ``finally`` flushed
 must surface in ``trial-summary.csv`` as an invalid row (rc=130) instead of
 being orphaned, and a user-initiated interrupt must halt the sweep AND tear
-down the interrupted trial's sandboxes (the kernel was SIGTERM'd mid-stress
+down the interrupted trial's sandboxes (the engine was SIGTERM'd mid-stress
 and skipped cleanup -- the driver owns teardown).
 
 Two interrupt flavors, distinguished by whether the DRIVER saw a
 ``KeyboardInterrupt`` (not by the subprocess exit code, which is 130 in both):
 
-  * trial-exit-130: the kernel exited 130 (SIGTERM-cooperative) but the driver
+  * trial-exit-130: the engine exited 130 (SIGTERM-cooperative) but the driver
     was not itself interrupted -> the row is captured invalid and the sweep
     CONTINUES (no ``_interrupted`` sentinel).
   * user-interrupt: the driver's ``_run_subprocess`` raised ``KeyboardInterrupt``
@@ -38,7 +38,7 @@ def _write_stub_bench_core_partial(stub_path, *, exit_code):
     """Stub bench-core: writes a PARTIAL run_summary (succeeded = total//2) +
     trajectories/index.json, then exits ``exit_code``.
 
-    Models a trial interrupted mid-fleet: the kernel's SIGTERM-cooperative
+    Models a trial interrupted mid-fleet: the engine's SIGTERM-cooperative
     ``finally`` flushed partial artifacts (ran half the fleet) before exiting.
     """
     stub_path.write_text(
@@ -133,7 +133,7 @@ def _common_argv(base, out_root, stub):
 
 
 def test_interrupted_trial_exit_130_captured_as_invalid_sweep_continues(tmp_path):
-    """Trial subprocess exits 130 (kernel SIGTERM-cooperative exit) but the
+    """Trial subprocess exits 130 (engine SIGTERM-cooperative exit) but the
     driver was NOT itself interrupted: the partial row is captured
     (rc=130, valid=False) and the sweep CONTINUES (no ``_interrupted``
     sentinel, so main does not halt)."""
@@ -152,7 +152,7 @@ def test_interrupted_trial_exit_130_captured_as_invalid_sweep_continues(tmp_path
 
 def test_user_interrupt_halts_sweep_and_captures_partial_row(tmp_path, monkeypatch):
     """User Ctrl-C of the DRIVER mid-trial: ``_run_subprocess`` raises
-    KeyboardInterrupt (after the kernel flushed a partial summary during the
+    KeyboardInterrupt (after the engine flushed a partial summary during the
     terminate-grace), ``_run_trial`` captures it as rc=130 + ``_interrupted``
     and ``main`` halts the sweep (returns 130, runs no further trials)."""
     stub = tmp_path / "stub_partial_interrupt.py"
@@ -161,7 +161,7 @@ def test_user_interrupt_halts_sweep_and_captures_partial_row(tmp_path, monkeypat
 
     # Run the stub to completion (it writes the partial summary), then raise
     # KeyboardInterrupt to model the user ctrl-c'ing the driver during the
-    # post-trial grace -- the kernel's SIGTERM-cooperative handler has already
+    # post-trial grace -- the engine's SIGTERM-cooperative handler has already
     # flushed partial artifacts, so _run_trial must capture them as a row.
     import bench_core.oversub as oversub_mod
 
@@ -183,8 +183,8 @@ def test_user_interrupt_halts_sweep_and_captures_partial_row(tmp_path, monkeypat
     assert rows[0]["run_summary_path"]  # the partial summary was captured
 
 
-def test_grace_constants_match_kernel_partial_flush_budget():
-    """The terminate-grace must exceed the kernel's partial-flush wall time so a
+def test_grace_constants_match_engine_partial_flush_budget():
+    """The terminate-grace must exceed the engine's partial-flush wall time so a
     SIGTERM-triggered flush completes before the hard kill. Locked at 30s/5s;
     future CLI migration should not silently regress this."""
     from bench_core.oversub import _POSTKILL_GRACE_SEC, _TERMINATE_GRACE_SEC
@@ -262,29 +262,84 @@ def test_run_cleanup_gated_off_by_dry_run(monkeypatch):
     assert calls == []
 
 
-def test_run_cleanup_timeout_logs_captured_output(monkeypatch, caplog):
-    """A hung ``bench-core --cleanup`` (TimeoutExpired) must not crash the driver
-    and must surface the captured stdout/stderr so the operator can diagnose why
-    teardown hung (network/API/config), not just the duration."""
+def test_run_cleanup_timeout_aborts_strict_pre_trial(monkeypatch, caplog):
+    """A hung ``bench-core --cleanup`` on the pre-trial path aborts the ratio:
+    starting a trial on a dirty host would corrupt the oversub measurement.
+    The captured stdout/stderr rides in the error so the operator can diagnose
+    why teardown hung (network/API/config), not just the duration."""
     exc = subprocess.TimeoutExpired(cmd=["x"], timeout=1, output=b"partial out", stderr=b"err msg")
     monkeypatch.setattr(oversub_mod.subprocess, "run", _raise_run(exc))
-    with caplog.at_level("WARNING"):
+    with pytest.raises(RuntimeError) as err:
         oversub_mod._run_cleanup(_cleanup_args("on", False), label="unit")
-    msg = "\n".join(r.message for r in caplog.records)
+    msg = str(err.value)
     assert "timed out" in msg
     assert "partial out" in msg and "err msg" in msg  # captured output surfaced
 
 
-def test_run_cleanup_nonzero_logs_captured_output(monkeypatch, caplog):
-    """A non-zero cleanup exit surfaces captured stdout/stderr so the operator
-    can diagnose the teardown failure (not just the return code)."""
+def test_run_cleanup_failure_warns_on_post_interrupt(monkeypatch, caplog):
+    """The post-interrupt reaper is best-effort: the sweep is already unwinding,
+    so a cleanup failure is warned rather than raised over the interrupt."""
     result = subprocess.CompletedProcess(args=["x"], returncode=1, stdout=b"api error", stderr=b"boom")
     monkeypatch.setattr(oversub_mod.subprocess, "run", lambda cmd, *a, **kw: result)
     with caplog.at_level("WARNING"):
-        oversub_mod._run_cleanup(_cleanup_args("on", False), label="unit")
+        oversub_mod._run_cleanup(_cleanup_args("on", False), label="unit", halt_on_interrupt=False)
     msg = "\n".join(r.message for r in caplog.records)
     assert "returned 1" in msg
     assert "api error" in msg and "boom" in msg
+
+
+def test_run_cleanup_nonzero_aborts_strict_pre_trial(monkeypatch):
+    """A non-zero cleanup exit on the pre-trial path aborts: the host is not
+    proven clean, so the next ratio must not start."""
+    result = subprocess.CompletedProcess(args=["x"], returncode=1, stdout=b"api error", stderr=b"boom")
+    monkeypatch.setattr(oversub_mod.subprocess, "run", lambda cmd, *a, **kw: result)
+    with pytest.raises(RuntimeError) as err:
+        oversub_mod._run_cleanup(_cleanup_args("on", False), label="unit")
+    assert "returned 1" in str(err.value)
+    assert "api error" in str(err.value)
+
+
+def test_run_cleanup_retries_until_residual_zero(monkeypatch):
+    """``Cleanup residual: N>0`` means some kills were not confirmed; re-run the
+    command (which re-lists fresh) until it reports zero."""
+    results = iter(
+        [
+            subprocess.CompletedProcess(args=["x"], returncode=0, stdout=b"Cleanup residual: 2\n"),
+            subprocess.CompletedProcess(args=["x"], returncode=0, stdout=b"Cleanup residual: 0\n"),
+        ]
+    )
+    calls: list[list[str]] = []
+
+    def _run(cmd, *a, **kw):
+        calls.append(list(cmd))
+        return next(results)
+
+    monkeypatch.setattr(oversub_mod.subprocess, "run", _run)
+    monkeypatch.setattr(oversub_mod.time, "sleep", lambda _s: None)
+
+    oversub_mod._run_cleanup(_cleanup_args("on", False), label="unit")
+    assert len(calls) == 2
+
+
+def test_run_cleanup_aborts_when_residual_never_clears(monkeypatch):
+    """If every pass still reports live sandboxes, the strict pre-trial reaper
+    raises instead of starting the ratio on a dirty host."""
+    result = subprocess.CompletedProcess(args=["x"], returncode=0, stdout=b"Cleanup residual: 3\n")
+    monkeypatch.setattr(oversub_mod.subprocess, "run", lambda cmd, *a, **kw: result)
+    monkeypatch.setattr(oversub_mod.time, "sleep", lambda _s: None)
+
+    with pytest.raises(RuntimeError, match="clean host"):
+        oversub_mod._run_cleanup(_cleanup_args("on", False), label="unit")
+
+
+def test_run_cleanup_unverifiable_residual_warns(monkeypatch, caplog):
+    """A backend that cannot be listed reports ``unknown``; the driver cannot
+    prove cleanliness but must not hang or crash on it."""
+    result = subprocess.CompletedProcess(args=["x"], returncode=0, stdout=b"Cleanup residual: unknown\n")
+    monkeypatch.setattr(oversub_mod.subprocess, "run", lambda cmd, *a, **kw: result)
+    with caplog.at_level("WARNING"):
+        oversub_mod._run_cleanup(_cleanup_args("on", False), label="unit")
+    assert any("unverifiable" in r.message or "unknown" in r.message for r in caplog.records)
 
 
 def test_cleanup_output_truncates_and_decodes():
@@ -329,7 +384,7 @@ def test_user_interrupt_runs_post_interrupt_cleanup(tmp_path, monkeypatch):
     """A Ctrl+C during a trial halts the sweep AND tears down the interrupted
     trial's sandboxes.
 
-    The kernel was SIGTERM'd mid-stress (it skips cleanup -- the driver owns
+    The engine was SIGTERM'd mid-stress (it skips cleanup -- the driver owns
     teardown), and with the sweep halting there is no next trial to run the
     pre-trial cleanup, so ``main`` runs a post-interrupt ``bench-core --cleanup``
     itself. Spies on ``subprocess.run`` (used only by ``_run_cleanup``; the

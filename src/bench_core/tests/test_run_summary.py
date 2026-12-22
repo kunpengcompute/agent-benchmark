@@ -1,6 +1,6 @@
 """Unit tests for the run_summary.json writer (replay-only, raw facts).
 
-The writer is a pure renderer of inputs the kernel already holds
+The writer is a pure renderer of inputs the engine already holds
 (ReplayObservability + admission_snapshot + ReplayMetrics). These tests
 construct a StatsCollector with hand-built sandbox states so no provider /
 SDK is needed.
@@ -11,15 +11,15 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.observability.run_summary import write_run_summary
 from bench_core.observability.stats_collector import StatsCollector
 from bench_core.schemas import BenchSandbox
 from bench_core.task_runner.replay import ReplayConfig
 
 
-def _replay_config(tmp_path: Path, *, mode: str = "exec_only", total: int = 4, n: int | None = None) -> KernelConfig:
-    cfg = KernelConfig(
+def _replay_config(tmp_path: Path, *, mode: str = "exec_only", total: int = 4, n: int | None = None) -> EngineConfig:
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=total,
         benchmark_mode="fixed",
@@ -33,7 +33,7 @@ def _replay_config(tmp_path: Path, *, mode: str = "exec_only", total: int = 4, n
     return cfg
 
 
-def _stats_with_replay_metrics(config: KernelConfig, *, total: int, succeeded: int) -> StatsCollector:
+def _stats_with_replay_metrics(config: EngineConfig, *, total: int, succeeded: int) -> StatsCollector:
     """Build a StatsCollector whose one sandbox carries replay metrics.
 
     Drives exactly ``total`` ``add()`` calls so ``total_tasks == total`` (step
@@ -80,7 +80,7 @@ def test_run_summary_has_required_fields(tmp_path):
 
 
 def test_run_summary_skips_non_replay(tmp_path):
-    config = KernelConfig(workflow_type="browser", total_count=2, output_dir=str(tmp_path), filename_prefix="x")
+    config = EngineConfig(workflow_type="browser", total_count=2, output_dir=str(tmp_path), filename_prefix="x")
     sc = StatsCollector(config, {}, provider_label="fake")
     path = write_run_summary(config, sc, series_path=None, obs_xlsx_path=None, report_path=None)
     assert path is None
@@ -110,7 +110,7 @@ def test_run_summary_throughput_multi_pass_slot_stays_dimensional(tmp_path):
 
 
 def test_run_summary_has_no_valid_field(tmp_path):
-    """Raw facts only — experiment validity is the driver's job, not the kernel's."""
+    """Raw facts only — experiment validity is the driver's job, not the engine's."""
     config = _replay_config(tmp_path, total=2)
     sc = _stats_with_replay_metrics(config, total=2, succeeded=2)
     sc.start_time = 1700000000.0
@@ -251,7 +251,7 @@ def test_run_benchmark_emits_run_summary_exec_only(tmp_path):
 
     _seed_traj_pool(tmp_path)
     reset_pool_cache()
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=2,
         benchmark_mode="fixed",
@@ -286,7 +286,7 @@ def test_run_benchmark_emits_run_summary_lifecycle(tmp_path):
 
     _seed_traj_pool(tmp_path)
     reset_pool_cache()
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=4,
         benchmark_mode="round_robin",
