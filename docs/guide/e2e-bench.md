@@ -125,6 +125,8 @@ Exit codes are 0 for success, 1 for configuration or execution failures, 2 for u
 
 ### Staged builds and migration
 
+For E2B, `--list` reports the `target` of the last phase in execution order. A pull-only plan shows the source image. `tag,push` shows the publisher address with the original tag. `flatten` and `prebake` show the published references ending in `-flat` and `-e2bready` respectively. When the plan includes `e2b`, the target is the backend image selected by `--image-source`. `--pull-registry` only changes the prefix the backend uses to fetch published images.
+
 CubeSandbox pull needs Docker and the source image. Build, smoke and push also need a destination prefix. Only cube requires `--cube-url` or `CUBE_MASTER_URL`. On a dedicated build host, run the following commands.
 
 ```bash
@@ -257,6 +259,8 @@ e2b:
 | Registry push or backend pull fails | Check credentials, certificates, proxy bypass rules and routes from both ends. For local testing on a trusted isolated host, run `docker run -d -p 5000:5000 --name registry registry:2`. Replace loopback addresses for remote builders. |
 | CubeSandbox mapping provenance mismatch | The companion `.meta.json` must match provider, scenario, architecture and CubeMaster URL. For missing or mismatched metadata, use a fresh `--mapping-out` and run `--phase cube` for the entire scenario. Keep IDs from unknown deployments separate. |
 | CubeSandbox interruption or configuration change | Keep `job.json` and repeat `--phase cube` with the original options. If job history expires, a saved READY template must pass a live identity and readiness check. Verify any changed request settings or published digest before using `--force` to submit a new job. Mapping repair alone needs no forced rebuild. |
+| E2B replay reports `unexpected keyword argument 'env'` | The current runtime passes nonempty `replay.env` as `env`. E2B SDK 2.46.0 expects `envs` in `commands.run`. For workloads that need no additional variables, verify with `exec_only` and `replay.env: {}`. For other workloads use a compatible runtime and record those results separately. Rebuilding the template cannot fix the argument mismatch. |
+| Replay exits with code 0 and reports `No sandboxes ready` | No replay ran. Check service endpoints, credential configuration and sandbox creation logs. Verify that the launcher resolved any environment variable placeholders. For acceptance, check ready sandboxes, completed trajectories, executed steps and cleanup, then compare each step's exit code with the baseline. |
 | E2B missing image or platform mismatch | `--image-source registry` requires tag and push, flat requires flatten, and e2bready requires flatten and prebake. Use `--phase pull,flatten,prebake,e2b --image-source e2bready` for a full prebake. Running only e2b requires an existing matching platform. For a changed tag use `--refresh-config --force` with the image generation phases. |
 | Self-hosted E2B v2 times out resuming additional layers | For an already provisioned image only, use `--e2b-api-version v2 --image-source remote --preconfigured-image --phase e2b`. The registry source is also supported. This opt-in mode skips ENV, profile, WORKDIR and USER steps. Verify that the image or replay configuration supplies the required environment. |
 | AENV reuses a name across architectures | Ready templates are reused by name. Verify the target platform and resolve conflicts in AENV. OSWorld selects the replay pool by controller architecture, so mismatched architectures can change coordinates. |

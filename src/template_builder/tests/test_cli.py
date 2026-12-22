@@ -235,3 +235,47 @@ def test_missing_registry_reports_actionable_setup(tmp_path, caplog):
     root = _scenario(tmp_path)
     assert cli.main(["--scenario", "demo", "--provider", "e2b", "--artifacts-root", str(root), "--check-config"]) == 1
     assert "--registry" in caplog.text and "registry:2" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "phases,source,expected",
+    [
+        ("pull", "flat", "swr/a:v1"),
+        ("tag", "flat", "push.invalid/ns/a:v1"),
+        ("push", "e2bready", "push.invalid/ns/a:v1"),
+        ("tag,push", "flat", "push.invalid/ns/a:v1"),
+        ("flatten,pull", "remote", "push.invalid/ns/a:v1-flat"),
+        ("prebake", "flat", "push.invalid/ns/a:v1-e2bready"),
+        ("flatten,prebake", "registry", "push.invalid/ns/a:v1-e2bready"),
+        ("e2b", "remote", "swr/a:v1"),
+        ("tag,push,e2b", "registry", "pull.invalid/ns/a:v1"),
+        ("flatten,e2b", "flat", "pull.invalid/ns/a:v1-flat"),
+        ("prebake,e2b", "e2bready", "pull.invalid/ns/a:v1-e2bready"),
+    ],
+)
+def test_e2b_list_matches_last_planned_phase(tmp_path, caplog, capsys, phases, source, expected):
+    args = [
+        "--artifacts-root",
+        str(_scenario(tmp_path)),
+        "--scenario",
+        "demo",
+        "--provider",
+        "e2b",
+        "--registry",
+        "push.invalid/ns",
+        "--pull-registry",
+        "pull.invalid/ns",
+        "--image-source",
+        source,
+        "--phase",
+        phases,
+    ]
+    assert cli.main([*args, "--list"]) == 0
+    assert any(r.message.endswith(f" target={expected}") for r in caplog.records)
+    caplog.clear()
+    assert cli.main([*args, "--dry-run"]) == 0
+    if "e2b" in phases.split(","):
+        assert f"would build tpl from {expected};" in caplog.text
+    else:
+        commands = capsys.readouterr().out.splitlines()
+        assert commands[-1].endswith(" " + expected)

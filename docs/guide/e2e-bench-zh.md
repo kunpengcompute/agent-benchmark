@@ -125,6 +125,8 @@ E2B 通过环境变量 `E2B_API_URL`、`E2B_API_KEY` 连接。用 `--check-confi
 
 ### 分阶段构建与迁移
 
+E2B 的 `--list` 按实际执行顺序显示最后一个阶段的 `target`。仅执行 `pull` 时显示源镜像。`tag,push` 显示推送地址和原标签，`flatten` 和 `prebake` 分别显示带 `-flat` 和 `-e2bready` 后缀的发布地址。计划包含 `e2b` 时，显示由 `--image-source` 选择的后端拉取地址。`--pull-registry` 只替换后端访问已发布镜像时使用的前缀。
+
 CubeSandbox 的 `pull` 只需 Docker 和源镜像，`build`、`smoke`、`push` 还需目标仓库前缀。只有 `cube` 阶段要求 `--cube-url` 或 `CUBE_MASTER_URL`。例如在独立构建机上执行以下命令。
 
 ```bash
@@ -257,6 +259,8 @@ e2b:
 | 推送失败或后端拉取失败 | 检查仓库登录、证书、直连列表和两端路由。单机调试可在受信任的隔离环境运行 `docker run -d -p 5000:5000 --name registry registry:2`。跨主机时把回环地址替换为实际可达地址。 |
 | CubeSandbox 报映射来源不匹配 | 旧映射的 `.meta.json` 必须匹配 provider、场景、架构和 CubeMaster 地址。缺元数据或来自其他环境时，指定全新 `--mapping-out`，对全场景执行 `--phase cube` 恢复映射。不得将未知来源的旧 ID 混入新文件。 |
 | CubeSandbox 中断或参数变更 | 保留 `job.json`，使用原参数重跑 `--phase cube`。若任务记录已过期，须通过已保存的 READY ID 再次核实模板。请求规格或已发布的镜像摘要变更时，核对后加 `--force` 提交新任务。仅修复映射时不需要强制重建。 |
+| E2B 回放报 `unexpected keyword argument 'env'` | 当前运行时将非空 `replay.env` 传给 SDK 的 `env` 参数，E2B SDK 2.46.0 的 `commands.run` 接收 `envs`。不依赖额外环境变量时可用 `exec_only` 和 `replay.env: {}` 验证。依赖这些变量的任务需使用兼容的运行时，并单独记录结果。重建模板无法解决参数不匹配。 |
+| 回放退出码为 0，但提示 `No sandboxes ready` | 本次没有实际回放。检查服务地址、凭据配置和沙箱创建日志。确认配置中的环境变量占位符已由启动器解析。验收时核对就绪沙箱数、完成轨迹数、实际执行步数和回收结果，并按基线逐步检查退出码。 |
 | E2B 找不到镜像或平台不匹配 | `--image-source registry` 需要先 tag 和 push，flat 需要 flatten，e2bready 需要 flatten 和 prebake。完整预装示例为 `--phase pull,flatten,prebake,e2b --image-source e2bready`。仅跑 e2b 时需已有匹配平台的镜像。更换同名标签后执行 `--refresh-config --force` 并包含生成镜像的阶段。 |
 | 自托管 E2B v2 在附加构建步骤恢复时超时 | 仅当镜像已包含完整运行环境时使用 `--e2b-api-version v2 --image-source remote --preconfigured-image --phase e2b`。也支持 registry。此选项省略 ENV、profile、WORKDIR 和 USER 步骤，须自行确认镜像或回放配置提供所需环境。默认关闭。 |
 | AENV 跨架构同名复用 | 已就绪模板按名称复用。确认目标架构并在 AENV 侧处理同名模板。OSWorld 按控制机架构选择轨迹池，跨架构可能导致坐标不一致。 |

@@ -83,6 +83,17 @@ def default_phases(options):
     return list(DEFAULT_PHASES)
 
 
+def list_target(case, ctx):
+    """Report the last planned output, or the backend's input when building a template."""
+    last = ctx.phases[-1]
+    if last == BUILD_PHASE:
+        return build_image_ref(case, ctx)
+    if last == "pull":
+        return case.remote
+    kind = {"flatten": "flat", "prebake": "e2bready"}.get(last, "registry")
+    return ctx.target(case) + images.SUFFIX[kind]
+
+
 def needs_registry(options, phases):
     return (BUILD_PHASE in phases and options.get("image_source") != "remote") or bool(
         set(phases) - {"pull", BUILD_PHASE}

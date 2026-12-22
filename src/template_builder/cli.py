@@ -380,14 +380,18 @@ def _main(argv, registry):
     if args.list:
         logger.info("scenario=%s provider=%s arch=%s phases=%s", scenario, provider, arch, phases)
         for case in cases:
+            if hasattr(module, "list_target"):
+                target = module.list_target(case, ctx)
+            elif phases == ["pull"]:
+                target = case.remote
+            else:
+                target = ctx.target(case)
             logger.info(
                 "%s replays=%d remote=%s target=%s",
                 case.template,
                 len(case.replays),
                 case.remote,
-                case.remote
-                if phases == ["pull"]
-                else (module.build_image_ref(case, ctx) if hasattr(module, "build_image_ref") else ctx.target(case)),
+                target,
             )
             for replay in case.replays:
                 logger.info("  %s", replay)
