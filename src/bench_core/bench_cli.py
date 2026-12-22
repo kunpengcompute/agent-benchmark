@@ -61,15 +61,6 @@ def load_config(
         )
     if raw.get("workflow_type") == "replay":
         resolved, explicit = _resolve_scenario(raw, scenario)
-        replay_block = raw.get("replay")
-        if isinstance(replay_block, dict) and "trajectory_dir" in replay_block:
-            yaml_scenario = replay_block.get("scenario")
-            if scenario is not None or (isinstance(yaml_scenario, str) and yaml_scenario):
-                logger.warning(
-                    f"replay scenario {resolved!r} ignored: the config sets replay.trajectory_dir "
-                    "explicitly (an explicit pool wins over the scenario). Remove that key to use "
-                    f"the artifacts/{resolved}/traces/ dataset."
-                )
         _apply_scenario_override(raw, resolved, explicit=explicit)
     return KernelConfig.from_raw(raw), raw
 
@@ -180,31 +171,60 @@ def _scenario_dataset_problem(scenario: str) -> str | None:
     return None
 
 
+# dataset.yaml may tune only recording-condition knobs: the scenario is a data
+# axis; mode/profile settings stay in the shared config.
+_SCENARIO_REPLAY_KEYS = frozenset({"workdir", "workdir_bootstrap_steps", "workdir_real_dir"})
+
+
+def _dataset_replay_defaults(scenario_dir: Path) -> dict[str, Any]:
+    """Scenario-specific ``replay:`` knobs from ``dataset.yaml`` (e.g. swe-bench's
+    ``workdir: /testbed`` + hardlink bootstrap). Applied with ``setdefault``:
+    an explicit config value always wins."""
+    defaults = _dataset_metadata(scenario_dir).get("replay")
+    if defaults is None:
+        return {}
+    if not isinstance(defaults, dict):
+        raise ValueError(f"{scenario_dir}/dataset.yaml: replay must be a mapping")
+    unknown = set(defaults) - _SCENARIO_REPLAY_KEYS
+    if unknown:
+        raise ValueError(
+            f"{scenario_dir}/dataset.yaml: replay supports only "
+            f"{', '.join(sorted(_SCENARIO_REPLAY_KEYS))}, got {', '.join(sorted(unknown))}"
+        )
+    return defaults
+
+
 def _apply_scenario_override(raw: dict[str, Any], scenario: str, *, explicit: bool) -> None:
     """Point the replay trajectory pool + template map at a dataset scenario.
 
     ``artifacts/<scenario>/traces/`` owns the trajectory pool (``replays/`` by default), the
     authoritative trajectory->template map (``image-map.json``) and the dataset
-    metadata (``dataset.yaml``, ``glob:``, optional ``trajectory_dirs:`` by architecture).
-    An explicit ``replay.trajectory_dir``
-    in the YAML wins over the scenario entirely (custom pool escape hatch);
-    otherwise every replay pointer key derives from the scenario, as absolute
+    metadata (``dataset.yaml``, ``glob:``, optional ``trajectory_dirs:`` by architecture
+    and an optional ``replay:`` block of scenario-specific replay knobs applied
+    beneath the config).
+    An explicit ``replay.trajectory_dir`` overrides only the pool pointers
+    (custom-pool escape hatch); the scenario's recording-condition defaults
+    still apply beneath the config when its dataset metadata is readable,
+    except that a config naming a root ``workdir`` (or ``workdir_bootstrap_steps:
+    0``) opts out of the coupled bootstrap/materialization defaults.
+    Otherwise every replay pointer key derives from the scenario, as absolute
     paths so a config authored here stays valid from any working directory. The
     resolved scenario is written back to ``replay.scenario`` so the trial YAML,
     ``run_summary.json`` and the sweep report record which dataset was measured
     (results from different datasets must never look like one series). Scenario
     is a *data* axis, not a config axis: mode profiles (lifecycle / exec_only /
-    exec_ephemeral) stay shared across scenarios, only these dataset pointers
-    vary.
+    exec_ephemeral) stay shared across scenarios; only the dataset pointers and
+    the scenario's own recording-condition knobs vary.
     """
     replay = raw.get("replay")
     if not isinstance(replay, dict):  # absent or null `replay:` block -> empty pool override
         replay = {}
         raw["replay"] = replay
-    if "trajectory_dir" in replay:
-        # An explicit pool bypasses the scenario, but a renamed/mistyped dir
-        # (e.g. a config still pinned to the pre-move artifacts/traces/<scenario>)
-        # silently replays 0 steps -- surface it without overriding the choice.
+    explicit_pool = "trajectory_dir" in replay
+    if explicit_pool:
+        # The pool pointer is the config's, but the recording conditions are the
+        # dataset's. A renamed/mistyped dir silently replays 0 steps -- surface
+        # it without overriding the choice.
         pool = Path(str(replay["trajectory_dir"]))
         if not pool.is_dir():
             logger.warning(
@@ -213,12 +233,62 @@ def _apply_scenario_override(raw: dict[str, Any], scenario: str, *, explicit: bo
                 "If it predates the per-scenario layout, use --scenario <name> "
                 "(the pool now lives under artifacts/<name>/traces/)."
             )
-        return
     if not _SCENARIO_NAME.match(scenario):
+        if explicit_pool:
+            logger.warning(
+                f"replay scenario {scenario!r} must match {_SCENARIO_NAME.pattern}; "
+                "the explicit replay.trajectory_dir is used and scenario recording defaults are skipped"
+            )
+            return
         raise ValueError(
             f"replay scenario {scenario!r} must match {_SCENARIO_NAME.pattern} "
             "(it names a directory under artifacts/, so no path separators)"
         )
+    scenario_dir = _scenario_traces_dir(scenario)
+    if scenario_dir.is_dir():
+        # Recording conditions (workdir / bootstrap / materialization) describe
+        # how the traces were recorded, so they follow the scenario even when
+        # the pool pointer is explicit. The config still wins key-by-key, but
+        # the coupled workdir block is opted out as a unit when the config
+        # names a root workdir or disables the bootstrap step (one key drops
+        # the scenario's /testbed assumptions for a custom pool).
+        defaults = _dataset_replay_defaults(scenario_dir)
+        if "testbed_real_dir" in replay and "workdir_real_dir" not in replay:
+            # The legacy alias owns the knob; ReplayConfig.from_raw maps it and
+            # warns, so the dataset must not shadow it with its new-key default.
+            defaults.pop("workdir_real_dir", None)
+        if replay.get("workdir") in {"", "/"}:
+            defaults.pop("workdir_bootstrap_steps", None)
+            defaults.pop("workdir_real_dir", None)
+        elif replay.get("workdir_bootstrap_steps") == 0:
+            defaults.pop("workdir_real_dir", None)
+        applied = {}
+        for key, value in defaults.items():
+            if key not in replay:
+                replay[key] = value
+                applied[key] = value
+        if explicit_pool:
+            conditions = (
+                ", ".join(f"{key}={value!r}" for key, value in applied.items())
+                if applied
+                else "none (config overrides the dataset defaults, or the dataset declares none)"
+            )
+            logger.warning(
+                f"replay scenario {scenario!r}: the config sets replay.trajectory_dir explicitly, "
+                f"so the pool comes from the config; the scenario's recording conditions applied: "
+                f"{conditions}. Set replay.workdir (e.g. '/' for traces without a bootstrapped "
+                "workdir) to override."
+            )
+    elif explicit_pool:
+        logger.warning(
+            f"replay scenario {scenario!r} has no dataset metadata under {scenario_dir.as_posix()}; "
+            "replay.workdir / workdir_bootstrap_steps are not applied (the explicit "
+            "replay.trajectory_dir wins and the provider default cwd applies)."
+        )
+    if explicit_pool:
+        if scenario_dir.is_dir():
+            replay["scenario"] = scenario
+        return
     problem = _scenario_dataset_problem(scenario)
     if problem is not None:
         if explicit:
@@ -229,7 +299,6 @@ def _apply_scenario_override(raw: dict[str, Any], scenario: str, *, explicit: bo
         # asked for a dataset.
         logger.warning(f"{problem} -- continuing without a scenario dataset (every sandbox replays 0 steps)")
         return
-    scenario_dir = _scenario_traces_dir(scenario)
     replay.setdefault("trajectory_dir", _dataset_trajectory_dir(scenario_dir).as_posix())
     replay.setdefault("template_manifest", (scenario_dir / "image-map.json").as_posix())
     replay.setdefault("trajectory_glob", _dataset_glob(scenario_dir))
@@ -294,7 +363,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="replay dataset scenario under artifacts/<scenario>/traces/ (default swe-bench; "
         "alternatively set replay.scenario: in the config -- the CLI alone wins). "
         "Resolves replay.trajectory_dir / template_manifest / trajectory_glob when "
-        "the YAML omits them (explicit replay.trajectory_dir wins over --scenario).",
+        "the YAML omits them (an explicit replay.trajectory_dir overrides the pointers; "
+        "the scenario's recording conditions still apply).",
     )
     parser.add_argument("-bm", "--benchmark-mode", choices=["fixed", "round_robin"])
     parser.add_argument("--round-count", type=int)

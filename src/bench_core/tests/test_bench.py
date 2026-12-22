@@ -196,6 +196,67 @@ def test_load_config_scenario_resolves_trajectory_keys(tmp_path):
     assert config.workflow_config.replay_trajectory_glob == "*.replay.json"
 
 
+def test_load_config_applies_scenario_replay_defaults(tmp_path):
+    """swe-bench-specific knobs live in its dataset.yaml, not the shared config."""
+    from bench_core.bench import load_config
+
+    yml = tmp_path / "replay.yaml"
+    yml.write_text("workflow_type: replay\nreplay:\n  mode: exec_only\n", encoding="utf-8")
+    config, _ = load_config(yml, scenario="swe-bench")
+    rc = config.workflow_config
+    assert rc.replay_workdir == "/testbed"
+    assert rc.replay_workdir_bootstrap_steps == 1
+    assert rc.replay_workdir_real_dir is True
+
+
+def test_load_config_scenario_replay_defaults_do_not_leak(tmp_path):
+    """A scenario whose dataset.yaml has no replay: block keeps kernel defaults."""
+    from bench_core.bench import load_config
+
+    yml = tmp_path / "replay.yaml"
+    yml.write_text("workflow_type: replay\nreplay:\n  mode: exec_only\n", encoding="utf-8")
+    config, _ = load_config(yml, scenario="webarena")
+    rc = config.workflow_config
+    assert rc.replay_workdir == "/"
+    assert rc.replay_workdir_bootstrap_steps == 0
+    assert rc.replay_workdir_real_dir is False
+
+
+def test_load_config_explicit_replay_knobs_win_over_scenario_defaults(tmp_path):
+    from bench_core.bench import load_config
+
+    yml = tmp_path / "replay.yaml"
+    yml.write_text(
+        "workflow_type: replay\n"
+        "replay:\n"
+        "  mode: exec_only\n"
+        "  workdir: /workspace\n"
+        "  workdir_bootstrap_steps: 0\n"
+        "  workdir_real_dir: false\n",
+        encoding="utf-8",
+    )
+    config, _ = load_config(yml, scenario="swe-bench")
+    rc = config.workflow_config
+    assert rc.replay_workdir == "/workspace"
+    assert rc.replay_workdir_bootstrap_steps == 0
+    assert rc.replay_workdir_real_dir is False
+
+
+def test_scenario_replay_defaults_reject_non_recording_knobs(tmp_path, monkeypatch):
+    """dataset.yaml is a data axis: it may not tune mode/profile settings."""
+    from bench_core import bench_cli
+
+    dataset = tmp_path / "custom" / "traces"
+    (dataset / "replays").mkdir(parents=True)
+    (dataset / "image-map.json").write_text("{}", encoding="utf-8")
+    (dataset / "dataset.yaml").write_text("replay:\n  mode: lifecycle\n", encoding="utf-8")
+    monkeypatch.setattr(bench_cli, "SCENARIOS_ROOT", tmp_path)
+    yml = tmp_path / "replay.yaml"
+    yml.write_text("workflow_type: replay\nreplay:\n  mode: exec_only\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="replay supports only"):
+        bench_cli.load_config(yml, scenario="custom")
+
+
 @pytest.mark.parametrize(
     ("machine", "directory"),
     [("aarch64", "replays-arm"), ("arm64", "replays-arm"), ("x86_64", "replays-x86"), ("AMD64", "replays-x86")],
@@ -316,10 +377,13 @@ def test_load_config_explicit_trajectory_dir_wins_over_scenario(tmp_path):
         f"workflow_type: replay\nreplay:\n  trajectory_dir: {pool.as_posix()}\n  mode: lifecycle\n",
         encoding="utf-8",
     )
-    # Scenario dir need not exist: the explicit pool is the escape hatch.
-    config, _ = load_config(yml, scenario="no-such-scenario")
+    # The scenario dir need not exist: the explicit pool is the escape hatch and
+    # no recording conditions can be applied from a missing dataset.
+    config, raw = load_config(yml, scenario="no-such-scenario")
     assert config.workflow_config.replay_trajectory_dir == pool.as_posix()
     assert config.workflow_config.replay_template_manifest is None
+    assert config.workflow_config.replay_workdir == "/"
+    assert "scenario" not in raw["replay"]  # nothing was applied
 
 
 def test_load_config_explicit_trajectory_dir_warns_when_scenario_given(tmp_path, caplog):
@@ -334,7 +398,92 @@ def test_load_config_explicit_trajectory_dir_warns_when_scenario_given(tmp_path,
     )
     with caplog.at_level(logging.WARNING):
         load_config(yml, scenario="swe-bench")
-    assert "ignored" in caplog.text and "trajectory_dir" in caplog.text
+    assert "trajectory_dir" in caplog.text and "recording conditions" in caplog.text
+    assert "workdir='/testbed'" in caplog.text
+
+
+def test_load_config_explicit_pool_applies_scenario_recording_conditions(tmp_path):
+    """An explicit pool overrides only the pointers; swe-bench's /testbed workdir
+    and bootstrap still apply, otherwise later steps run at the provider's root."""
+    from bench_core.bench import load_config
+
+    pool = tmp_path / "custom-pool"
+    pool.mkdir()
+    yml = tmp_path / "replay.yaml"
+    yml.write_text(
+        f"workflow_type: replay\nreplay:\n  trajectory_dir: {pool.as_posix()}\n  mode: lifecycle\n",
+        encoding="utf-8",
+    )
+    config, raw = load_config(yml, scenario="swe-bench")
+    rc = config.workflow_config
+    assert rc.replay_trajectory_dir == pool.as_posix()  # explicit pool wins
+    assert rc.replay_template_manifest is None
+    assert rc.replay_workdir == "/testbed"
+    assert rc.replay_workdir_bootstrap_steps == 1
+    assert rc.replay_workdir_real_dir is True
+    assert raw["replay"]["scenario"] == "swe-bench"
+
+
+def test_load_config_explicit_pool_keeps_explicit_recording_keys(tmp_path):
+    from bench_core.bench import load_config
+
+    pool = tmp_path / "custom-pool"
+    pool.mkdir()
+    yml = tmp_path / "replay.yaml"
+    yml.write_text(
+        "workflow_type: replay\nreplay:\n"
+        f"  trajectory_dir: {pool.as_posix()}\n"
+        "  workdir: /workspace\n"
+        "  workdir_bootstrap_steps: 0\n",
+        encoding="utf-8",
+    )
+    rc = load_config(yml, scenario="swe-bench")[0].workflow_config
+    assert rc.replay_workdir == "/workspace"
+    assert rc.replay_workdir_bootstrap_steps == 0
+    assert rc.replay_workdir_real_dir is False  # dataset real_dir dropped: bootstrap explicitly 0
+
+
+def test_load_config_root_workdir_opts_out_of_scenario_recording_block(tmp_path):
+    """A single root workdir key drops the dataset's coupled bootstrap/materialization
+    defaults instead of tripping a validation error on a key the user never wrote."""
+    from bench_core.bench import load_config
+
+    pool = tmp_path / "custom-pool"
+    pool.mkdir()
+    yml = tmp_path / "replay.yaml"
+    yml.write_text(
+        f'workflow_type: replay\nreplay:\n  trajectory_dir: {pool.as_posix()}\n  workdir: "/"\n  mode: exec_only\n',
+        encoding="utf-8",
+    )
+    rc = load_config(yml, scenario="swe-bench")[0].workflow_config
+    assert rc.replay_workdir == "/"
+    assert rc.replay_workdir_bootstrap_steps == 0
+    assert rc.replay_workdir_real_dir is False
+
+
+@pytest.mark.parametrize("legacy_value", [False, True])
+def test_load_config_legacy_testbed_real_dir_survives_scenario_defaults(tmp_path, caplog, legacy_value):
+    """The dataset must not shadow the legacy key with its new-key default:
+    from_raw still maps testbed_real_dir and warns."""
+    from bench_core.bench import load_config
+
+    pool = tmp_path / "custom-pool"
+    pool.mkdir()
+    yml = tmp_path / "replay.yaml"
+    yml.write_text(
+        "workflow_type: replay\nreplay:\n"
+        f"  scenario: swe-bench\n"
+        f"  trajectory_dir: {pool.as_posix()}\n"
+        f"  testbed_real_dir: {str(legacy_value).lower()}\n"
+        "  mode: exec_only\n",
+        encoding="utf-8",
+    )
+    with caplog.at_level(logging.WARNING):
+        rc = load_config(yml)[0].workflow_config
+    assert rc.replay_workdir == "/testbed"
+    assert rc.replay_workdir_bootstrap_steps == 1
+    assert rc.replay_workdir_real_dir is legacy_value
+    assert "testbed_real_dir" in caplog.text
 
 
 def test_load_config_scenario_missing_dataset_raises(tmp_path):
@@ -453,8 +602,8 @@ def test_load_config_cli_scenario_wins_over_yaml_key(tmp_path):
 
 def test_load_config_diy_custom_pool_and_map_untouched(tmp_path):
     """The legacy DIY escape hatch stays: explicit trajectory_dir + template_manifest
-    bypass the scenario machinery entirely (no scenario key, no resolution, no
-    scenario warning; the missing-dir warning is separate)."""
+    keep the pool pointers; workdir "/" opts out of the default scenario's
+    recording block."""
     from bench_core.bench import load_config
 
     yml = tmp_path / "replay.yaml"
@@ -463,6 +612,7 @@ def test_load_config_diy_custom_pool_and_map_untouched(tmp_path):
         "replay:\n"
         "  trajectory_dir: /mnt/my-traces\n"
         "  template_manifest: /mnt/my-traces/image-map.json\n"
+        '  workdir: "/"\n'
         "  mode: exec_only\n",
         encoding="utf-8",
     )
@@ -470,6 +620,8 @@ def test_load_config_diy_custom_pool_and_map_untouched(tmp_path):
     assert config.workflow_config.replay_trajectory_dir == "/mnt/my-traces"
     assert config.workflow_config.replay_template_manifest == "/mnt/my-traces/image-map.json"
     assert config.workflow_config.replay_trajectory_glob == "*.replay.json"
+    assert config.workflow_config.replay_workdir == "/"
+    assert config.workflow_config.replay_workdir_real_dir is False
 
 
 class TestRunBenchmarkReplayRoundRobin:

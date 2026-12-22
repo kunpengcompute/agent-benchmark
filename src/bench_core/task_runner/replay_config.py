@@ -100,16 +100,17 @@ class ReplayConfig(WorkflowConfigBase):
     # apply it from step 0 (unchanged behavior). Scenario-declared, not
     # inferred -- the kernel stays host/scenario-agnostic.
     replay_workdir_bootstrap_steps: int = 0
-    # Materialize /testbed as a REAL directory instead of a symlink.
+    # Materialize the workdir as a REAL directory instead of a symlink.
     # swe-bench step 0 injects ``ln -sfn /<repo> /testbed``; GNU find does
-    # not follow a starting-point symlink, so ``find /testbed ...`` returns
-    # empty (exit 0) and ``ls -la /testbed`` shows only the link. When true,
-    # the loader rewrites that bootstrap to ``rm -rf /testbed && cp -al
-    # /<repo> /testbed`` (hardlink copy: real dir, near-zero extra disk).
-    # In-memory only; trace files stay pristine. Default true so an
-    # unmodified config replays faithfully; set false to keep the recorded
-    # symlink verbatim.
-    replay_testbed_real_dir: bool = True
+    # not follow a starting-point symlink, so ``find <workdir> ...`` returns
+    # empty (exit 0) and ``ls -la <workdir>`` shows only the link. When true,
+    # the loader rewrites any ``ln -sfn <repo> <workdir>`` to ``rm -rf
+    # <workdir> && cp -al <repo> <workdir>`` (hardlink copy: real dir,
+    # near-zero extra disk; self-contained, so per-trajectory replays in one
+    # sandbox stay correct). In-memory only; trace files stay pristine.
+    # Default false because the workdir shape is scenario-specific:
+    # artifacts/swe-bench/traces/dataset.yaml enables it for its runs.
+    replay_workdir_real_dir: bool = False
     replay_env: dict[str, str] = field(default_factory=dict)
     replay_action_timeout: int = 300
     replay_delay_scale: float = 1.0
@@ -152,6 +153,16 @@ class ReplayConfig(WorkflowConfigBase):
     @classmethod
     def from_raw(cls, raw: dict) -> ReplayConfig:
         r = raw or {}
+        # !25 shipped this knob as testbed_real_dir. Map the legacy key beneath
+        # the new one and warn, so an upgraded config never silently falls back
+        # to the default and changes replay behavior.
+        workdir_real_dir = r.get("workdir_real_dir")
+        if workdir_real_dir is None and "testbed_real_dir" in r:
+            workdir_real_dir = r.get("testbed_real_dir")
+            logger.warning(
+                "replay.testbed_real_dir is deprecated (renamed to replay.workdir_real_dir); "
+                f"applied its value {workdir_real_dir!r} -- rename the key in the config"
+            )
         return cls(
             replay_trajectory_dir=r.get("trajectory_dir", "trajectories"),
             replay_trajectory_glob=r.get("trajectory_glob", "*.replay.json"),
@@ -161,7 +172,7 @@ class ReplayConfig(WorkflowConfigBase):
             replay_template_manifest=r.get("template_manifest"),
             replay_workdir=r.get("workdir", "/"),
             replay_workdir_bootstrap_steps=r.get("workdir_bootstrap_steps", 0),
-            replay_testbed_real_dir=r.get("testbed_real_dir", True),
+            replay_workdir_real_dir=workdir_real_dir if workdir_real_dir is not None else False,
             replay_env=r.get("env", {}),
             replay_action_timeout=r.get("action_timeout", 300),
             replay_delay_scale=r.get("delay_scale", 1.0),
@@ -188,6 +199,16 @@ class ReplayConfig(WorkflowConfigBase):
                 "their recorded 127.0.0.1 hosts (in-sandbox localhost), so browser "
                 "steps will fail unless the sites live there -- pass "
                 "REPLAY_TARGET_HOST=<site-host> or set replay.target_host"
+            )
+        if self.replay_workdir_real_dir and self.replay_workdir in {"", "/"}:
+            raise WorkflowConfigError(
+                "replay.workdir_real_dir requires replay.workdir to name the bootstrapped directory; "
+                "a scenario's dataset.yaml may supply these keys -- set replay.workdir explicitly to override"
+            )
+        if self.replay_workdir_real_dir and self.replay_workdir_bootstrap_steps < 1:
+            raise WorkflowConfigError(
+                "replay.workdir_real_dir requires replay.workdir_bootstrap_steps >= 1: the rewritten "
+                "bootstrap step must run without cwd (a scenario's dataset.yaml may supply these keys)"
             )
         if self.replay_running_concurrency is not None:
             if self.replay_running_concurrency < 1:
