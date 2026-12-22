@@ -9,27 +9,28 @@
 base_config: config/common/replay.yaml   # REQUIRED unless --config is passed
 
 provider: aenv-go                          # {aenv-go, aenv, e2b, docker, fake}
-# scenario: swe-bench                     # replay dataset under artifacts/<scenario>/traces/ (default swe-bench);
+scenario: swe-bench                     # replay dataset under artifacts/<scenario>/traces/ (default swe-bench);
                                           # written into every trial's replay.scenario (trial.yaml
                                           # and its shard configs). Set it to sweep a different
                                           # dataset without forking replay*.yaml.
-# running_concurrency: 384               # N (ratio basis); lifecycle scales it to k*N per trial
+running_concurrency: 384               # N (ratio basis); lifecycle scales it to k*N per trial
 
 ratios: [1, 2, 3]                         # k values (list) or "1,2,3" (string); total_count = k * N
 modes: [exec_ephemeral, lifecycle]   # default sweep order: exec_ephemeral (pure COW) / lifecycle / exec_only (or a subset)
-# multiplier: 2                           # per-sandbox trajectory count M (exec_ephemeral ONLY;
+# multiplier: 2                           # trajectories per shell of work M (exec_ephemeral ONLY;
                                           # ignored for lifecycle/exec_only). Each of the k*N
                                           # sandboxes runs exactly M trajectories (fixed +
                                           # stop-when-done); total = M * k * N.
 repeats: 1                               # repeats per (mode, ratio)
+pause_after_delay_sec: 0                 # lifecycle only; 0 = pause every step, >0 skips short pauses
 
-test_duration: 600                        # hard ceiling per trial (sec); ends when the fleet drains
+test_duration: 60000                       # hard ceiling per trial (sec); ends when the fleet drains
                                           # (round_count=1) or at this stall cap. null = inherit base test.duration
 failure_tolerance: 0.0                   # max failure_rate for valid (0.0 = strict)
 cooldown_sec: 30
 cleanup_between_trials: on               # {on, off}
 # trial_timeout_sec: 0                     # omit -> inherits the 6h built-in default (defense-in-depth
-                                          # backstop so a hung kernel cannot block the sweep). 0 = off.
+                                          # backstop so a hung engine cannot block the sweep). 0 = off.
 # output_root: results/oversub/...     # null = results/oversub/oversub-N{N}-{ts}/
 
 reuse: false

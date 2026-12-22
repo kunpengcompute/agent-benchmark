@@ -1,6 +1,6 @@
 """SandboxSched backend state (SDK handle + backend lifecycle).
 
-Mirrors :mod:`env_provider.e2b.schemas`: the kernel works on host-agnostic
+Mirrors :mod:`env_provider.e2b.schemas`: the engine works on host-agnostic
 :class:`bench_core.schemas.BenchSandbox` (built via ``BenchSandbox.from_instance``
 from the lean contract :class:`env_provider.SandboxInstance`); the manager +
 adapter keep the OpenSandbox SDK handle (async ``opensandbox.Sandbox``) here
@@ -31,18 +31,18 @@ class SandboxState:
     Carries the SDK handle (``sandbox_obj``, an async ``opensandbox.Sandbox``)
     + backend lifecycle flags + creation timing. Workflow task
     metrics (browser/coding/document), per-step timing, and round-robin tab
-    state live on the kernel's :class:`bench_core.schemas.BenchSandbox`, not
+    state live on the engine's :class:`bench_core.schemas.BenchSandbox`, not
     here: the adapter translates a ``SandboxState`` into a handle-free
-    :class:`env_provider.SandboxInstance`, then the kernel rebuilds its own
-    metrics state via ``BenchSandbox.from_instance``. The kernel never sees a
+    :class:`env_provider.SandboxInstance`, then the engine rebuilds its own
+    metrics state via ``BenchSandbox.from_instance``. The engine never sees a
     sandboxsched ``SandboxState``.
     """
 
-    sandbox_id: int  # Sequence number (1, 2, 3...) -- kernel index, NOT the SDK id
+    sandbox_id: int  # Sequence number (1, 2, 3...) -- engine index, NOT the SDK id
     sandbox_obj: object | None = None  # OpenSandbox async Sandbox handle reference
     batch_id: int = -1  # Batch ID
 
-    workflow_type: str = "browser"  # Selects the ready-check strategy (set by the manager from kernel_config)
+    workflow_type: str = "browser"  # Selects the ready-check strategy (set by the manager from engine_config)
 
     creation_metrics: CreationMetrics = field(default_factory=CreationMetrics)
 

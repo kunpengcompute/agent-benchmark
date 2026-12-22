@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from bench_core.config import KernelConfig
+    from bench_core.config import EngineConfig
 
 # Lifecycle-overhead samples below this are excluded from per-sample overhead
 # (prevents 1.0 / 0.0001-style explosion). Duration percentile lists already
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 MIN_SLICE_SEC = 0.001
 
 
-def replay_pool_size(config: KernelConfig) -> int:
+def replay_pool_size(config: EngineConfig) -> int:
     """Distinct-trajectory count in the replay pool, 0 if unresolvable.
 
     ``load_pool`` is module-cached, so this is O(1) after the first runner-thread
@@ -44,7 +44,7 @@ def replay_pool_size(config: KernelConfig) -> int:
         return 0
 
 
-def replay_traj_target(config: KernelConfig) -> int:
+def replay_traj_target(config: EngineConfig) -> int:
     """Expected trajectory completions for the whole run (the live ``traj=`` denominator).
 
     Replay runs one trajectory per sandbox per round (all concurrent), so over

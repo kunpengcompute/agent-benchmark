@@ -1,15 +1,15 @@
 """E2B :class:`EnvironmentProvider` adapter.
 
-Wraps :class:`env_provider.e2b.manager.SandboxManager` behind the kernel's
+Wraps :class:`env_provider.e2b.manager.SandboxManager` behind the engine's
 :class:`env_provider.EnvironmentProvider` contract. The manager owns the
 E2B SDK handles (``SandboxState.sandbox_obj``); the adapter translates those
 into host-agnostic :class:`SandboxInstance` objects and routes ``exec`` calls
-back through the manager's handle table -- the kernel never sees an SDK type.
+back through the manager's handle table -- the engine never sees an SDK type.
 
-This is the only e2b-specific code the kernel ever loads. It is lazy-imported
+This is the only e2b-specific code the engine ever loads. It is lazy-imported
 by ``bench_core.bench._build_provider`` (and by ``e2b_bench.bench.main``), so
 ``bench_core`` itself never depends on the e2b SDK -- the layering rule
-(kernel must not import provider packages) holds.
+(engine must not import provider packages) holds.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ import threading
 from collections.abc import Mapping
 from typing import Any
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider import (
     CommandResult,
     CreationMetrics,
@@ -34,8 +34,8 @@ from .schemas import SandboxStatus as E2BSandboxStatus
 
 logger = logging.getLogger(__name__)
 
-# e2b SandboxStatus -> kernel SandboxStatus. e2b's PORT_READY / PORT_FAILED are
-# workflow-neutralised to READY / READY_FAILED: the kernel report renders the
+# e2b SandboxStatus -> engine SandboxStatus. e2b's PORT_READY / PORT_FAILED are
+# workflow-neutralised to READY / READY_FAILED: the engine report renders the
 # workflow-specific label ("port" for browser, "command" for coding), so the
 # status name itself stays host-agnostic. Keyed by the enum's value string
 # (not by member identity) so the lookup stays correct when the SandboxStatus
@@ -56,33 +56,41 @@ _STATUS_MAP: dict[str, SandboxStatus] = {
 class E2BProvider(EnvironmentProvider):
     """EnvironmentProvider backed by an E2B :class:`SandboxManager`.
 
-    The adapter holds the kernel's :class:`KernelConfig` (shared stress params)
+    The adapter holds the engine's :class:`EngineConfig` (shared stress params)
     plus the e2b :class:`Config` (for env-var setup, the IDs-file path, and
     NUMA) plus the stop event. The :class:`SandboxManager` is constructed
-    lazily on first use -- so the kernel can run host-side preflight (e.g.
+    lazily on first use -- so the engine can run host-side preflight (e.g.
     document scene-recipe validation) and fail before any SDK client is built.
-    The kernel never sees the manager or SDK types directly.
+    The engine never sees the manager or SDK types directly.
     """
 
     name = "e2b"
     vmm_type = "firecracker"  # E2B sandboxes are Firecracker microVMs
 
-    def __init__(self, kernel_config: KernelConfig, config: Config, stop_event: threading.Event) -> None:
-        self._kernel_config = kernel_config
+    def __init__(self, engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> None:
+        self._engine_config = engine_config
         self._config = config
         self._stop_event = stop_event
         self._manager: SandboxManager | None = None
+        # First access is concurrent under exec_ephemeral (every runner thread
+        # calls create_one -> manager at once). Unlocked, each racer builds its
+        # own manager and the last assignment wins, losing every handle the
+        # earlier managers already created ("No E2B handle" mid-trajectory).
+        self._manager_lock = threading.Lock()
 
     @property
     def manager(self) -> SandboxManager:
         """The wrapped SandboxManager, constructed on first access.
 
-        Lazy so the kernel's preflight / prepare_env / header-print can run (and
+        Lazy so the engine's preflight / prepare_env / header-print can run (and
         fail) before any SDK client is built. Tests inject a mock by setting
-        ``_manager`` directly.
+        ``_manager`` directly. The double-checked lock makes construction
+        single-instance under concurrent first access.
         """
         if self._manager is None:
-            self._manager = SandboxManager(self._kernel_config, self._config, self._stop_event)
+            with self._manager_lock:
+                if self._manager is None:
+                    self._manager = SandboxManager(self._engine_config, self._config, self._stop_event)
         return self._manager
 
     # ------------------------------------------------------------------ lifecycle
@@ -141,7 +149,7 @@ class E2BProvider(EnvironmentProvider):
         if state is None or state.sandbox_obj is None:
             raise RuntimeError(f"No E2B handle for sandbox index {inst.index}")
         # Only forward kwargs the e2b SDK accepts; user/cwd/env are passed
-        # through when the kernel sets them (it currently sets only timeout).
+        # through when the engine sets them (it currently sets only timeout).
         kwargs: dict[str, Any] = {"user": "root"}
         if timeout is not None:
             kwargs["timeout"] = timeout
@@ -188,7 +196,7 @@ class E2BProvider(EnvironmentProvider):
         if not entries:
             logger.warning(f"No ready sandbox IDs to save to {path}")
             return
-        # Overwrite: each kernel run owns the file (wave-append is a
+        # Overwrite: each engine run owns the file (wave-append is a
         # batch-scheduler concern, deferred to a follow-on phase).
         # Persist ``<id>\t<template>`` when a concrete template was bound
         # (multi-template replay); bare ``<id>`` otherwise. detect_from_file
@@ -239,22 +247,22 @@ class E2BProvider(EnvironmentProvider):
         )
 
 
-def from_config(kernel_config: KernelConfig, config: Config, stop_event: threading.Event) -> E2BProvider:
-    """Build an :class:`E2BProvider` from a KernelConfig + e2b Config.
+def from_config(engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> E2BProvider:
+    """Build an :class:`E2BProvider` from an EngineConfig + e2b Config.
 
     The SandboxManager is constructed lazily on first use, so this is cheap and
     does not talk to the e2b SDK yet.
     """
-    return E2BProvider(kernel_config, config, stop_event)
+    return E2BProvider(engine_config, config, stop_event)
 
 
-def build_provider(config: KernelConfig, raw_config: dict) -> E2BProvider:
-    """Construct an :class:`E2BProvider` from a raw YAML dict (kernel smoke path).
+def build_provider(config: EngineConfig, raw_config: dict) -> E2BProvider:
+    """Construct an :class:`E2BProvider` from a raw YAML dict (engine smoke path).
 
-    ``config`` is the already-built :class:`KernelConfig` (shared stress params
-    from :meth:`KernelConfig.from_raw`); the e2b backend Config is rebuilt here
+    ``config`` is the already-built :class:`EngineConfig` (shared stress params
+    from :meth:`EngineConfig.from_raw`); the e2b backend Config is rebuilt here
     from the ``e2b:`` block of the same raw dict. Both are passed to the
-    provider: the kernel drives ``config``, the manager reads backend knobs
+    provider: the engine drives ``config``, the manager reads backend knobs
     from the e2b Config.
     """
     stop_event = threading.Event()

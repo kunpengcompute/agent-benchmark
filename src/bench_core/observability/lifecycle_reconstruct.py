@@ -278,9 +278,9 @@ def snapshot_rows(events: list[dict]) -> list[dict]:
 def replay_states_from_events(events: Iterable[dict]) -> dict[int, BenchSandbox]:
     """Rebuild per-sandbox ``ReplayMetrics`` from a lifecycle series.
 
-    A sharded trial's kernel processes are gone by merge time, so their
+    A sharded trial's engine processes are gone by merge time, so their
     in-memory accumulators cannot be summed across shards. The series is the
-    surviving record, and replaying each event through the kernel's OWN
+    surviving record, and replaying each event through the engine's OWN
     mutators (``ReplayMetrics.add`` / ``record_retry_event`` /
     ``append_retries_per_slice``) reproduces exactly what one process over the
     same fleet would have accumulated -- there is no second aggregation rule
@@ -295,7 +295,7 @@ def replay_states_from_events(events: Iterable[dict]) -> dict[int, BenchSandbox]
 
     ``events`` is consumed as a stream (an ``iter_events`` generator), so the
     rebuild never materializes the event list. The accumulators themselves are
-    O(steps) -- percentiles keep every sample, exactly as the live kernel does
+    O(steps) -- percentiles keep every sample, exactly as the live engine does
     -- but measured ~9x smaller than the dicts they came from (240 MB vs 2.1 GB
     at 461k events), and a sharded trial's merged model is rebuilt once, after
     the run.

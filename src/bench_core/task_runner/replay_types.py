@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from bench_core.payload.replay_payload import Trajectory
 
-# Ready-probe kernel constants (not YAML knobs -- provider-transparent, like
+# Ready-probe engine constants (not YAML knobs -- provider-transparent, like
 # ``_ready.py``'s ``READY_MAX_WAIT``). The probe runs ``true`` via the exec
 # contract until the sandbox command plane is ready after resume.
 READY_PROBE_MAX_ATTEMPTS = 5

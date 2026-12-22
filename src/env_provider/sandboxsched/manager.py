@@ -10,7 +10,7 @@ delegated to :class:`env_provider._ready.ReadyChecker` via the base.
 
 The OpenSandbox SDK's primary client is async (``opensandbox.Sandbox`` +
 ``opensandbox.manager.SandboxManager``, httpx.AsyncClient underneath -- async
-transports are loop-bound per the SDK's own docs), while every kernel entry
+transports are loop-bound per the SDK's own docs), while every engine entry
 point is synchronous. The bridge is a single private asyncio loop running on a
 daemon thread (:class:`_EventLoopThread`): each SDK seam wraps its call in a
 coroutine and blocks on ``asyncio.run_coroutine_threadsafe(...).result()``
@@ -224,7 +224,7 @@ class _EventLoopThread:
     """A private asyncio loop on a daemon thread for the SDK's async client.
 
     Started lazily on the first SDK call; lives for the process (daemon, so an
-    exiting kernel never blocks on it). All SDK handles the manager creates are
+    exiting engine never blocks on it). All SDK handles the manager creates are
     used on this one loop -- async transports are loop-bound, so sharing one
     loop across create/connect/exec/kill is what makes handle reuse safe.
     ``stop()`` ends it cleanly (manager.shutdown) instead of leaving the loop
@@ -286,7 +286,7 @@ class SandboxManager(BaseSandboxManager):
     """SandboxSched sandbox lifecycle: SDK seams over the shared lifecycle template.
 
     Shared stress params (total_count, create_batch_*, workflow_type) are read
-    from ``kernel_config``; backend knobs (template, sandbox_group, sandbox_ttl,
+    from ``engine_config``; backend knobs (template, sandbox_group, sandbox_ttl,
     connection) from ``config``. Readiness is delegated to :class:`ReadyChecker`
     via the base (provider-transparent ``_ready_config`` -- no sandboxsched
     readiness knobs).
@@ -297,8 +297,8 @@ class SandboxManager(BaseSandboxManager):
     # Keep the original creation status for stats; don't overwrite with KILLED.
     _set_killed_on_cleanup = False
 
-    def __init__(self, kernel_config, config: Config, stop_event: threading.Event) -> None:
-        super().__init__(kernel_config, stop_event)
+    def __init__(self, engine_config, config: Config, stop_event: threading.Event) -> None:
+        super().__init__(engine_config, stop_event)
         self.config = config
         # Serializes the two lazy singletons below. The base create path runs
         # _create_single on a ThreadPoolExecutor, so several workers can reach
@@ -389,7 +389,7 @@ class SandboxManager(BaseSandboxManager):
         return SandboxState(
             sandbox_id=index,
             batch_id=batch_id,
-            workflow_type=self.kernel_config.workflow_type,
+            workflow_type=self.engine_config.workflow_type,
         )
 
     def _create_single(

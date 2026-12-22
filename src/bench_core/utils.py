@@ -27,7 +27,7 @@ def _atomic_write_text(path: str | os.PathLike, text: str, *, encoding: str = "u
 
     The run's artifact writers (``run_summary.json``, ``trajectories/index.json``,
     per-trajectory ``replay_result.json``) use this so a second SIGTERM received
-    during the kernel's partial-flush ``finally`` cannot corrupt an artifact
+    during the engine's partial-flush ``finally`` cannot corrupt an artifact
     that was already fully written. Completion is not guaranteed under a hard
     kill, but integrity of already-written files is.
     """
@@ -116,7 +116,7 @@ def setup_logging(
     # ("HTTP Request: ...") and the E2B SDK itself, which in some releases logs
     # every API/envd call ("Request GET <url>" on e2b.api, "Request: GET <url>"
     # on e2b.sandbox_sync.main). The sandbox-state sampler lists /v2/sandboxes
-    # every monitor interval, so these drown the kernel's own progress lines.
+    # every monitor interval, so these drown the engine's own progress lines.
     # Cap at WARNING so retries and connection failures still surface but the
     # steady stream of 2xx lines does not.
     for name in ("httpx", "httpcore", "e2b"):

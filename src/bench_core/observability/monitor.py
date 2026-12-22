@@ -393,7 +393,7 @@ class MonitorController:
                     cmd += ["--rotation-uprof-metrics", lr.uprof_metrics]
                 cmd += ["--rotation-log-dir", str(Path(self._config.output_dir) / "log_capture")]
         # Hard upper bound: vm_monitor exits after this even if the lock is never
-        # removed (SIGKILL/OOM on the kernel side cannot reap the subprocess).
+        # removed (SIGKILL/OOM on the engine side cannot reap the subprocess).
         hard_t = getattr(self._config, "test_duration", self._report_timeout) + 60
         cmd += ["-t", str(hard_t)]
         return cmd

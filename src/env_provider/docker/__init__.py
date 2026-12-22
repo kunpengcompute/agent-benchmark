@@ -1,22 +1,22 @@
 """Docker :class:`EnvironmentProvider` adapter.
 
 Wraps :class:`env_provider.docker.manager.SandboxManager` behind the
-kernel's :class:`env_provider.EnvironmentProvider` contract. The manager
+engine's :class:`env_provider.EnvironmentProvider` contract. The manager
 owns the Docker SDK handles (``ContainerState.docker_container``); the adapter
 translates those into host-agnostic :class:`SandboxInstance` objects and routes
-``exec`` calls back through the manager's handle table -- the kernel never sees
+``exec`` calls back through the manager's handle table -- the engine never sees
 an SDK type.
 
-This is the only docker-specific code the kernel ever loads. It is
+This is the only docker-specific code the engine ever loads. It is
 lazy-imported by ``bench_core.bench._build_provider`` (the
 ``python -m bench_core --provider docker`` smoke path), so ``bench_core``
-itself never depends on the Docker SDK -- the layering rule (kernel must not
+itself never depends on the Docker SDK -- the layering rule (engine must not
 import provider packages) holds.
 
 Scope note: this adapter exposes the contract; ``docker_bench.bench``'s own
 ``run_benchmark`` (the 4-step ``agent-browser`` workflow + QPS report) is
 intentionally left intact for now. Routing docker's single-test entry through
-the host-agnostic kernel is a deliberate, separately-reviewed follow-up -- the
+the host-agnostic engine is a deliberate, separately-reviewed follow-up -- the
 adapter is the prerequisite, so that migration is a wiring change there, not an
 adapter change here.
 """
@@ -28,7 +28,7 @@ import threading
 from collections.abc import Mapping
 from typing import Any
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider import (
     CommandResult,
     CreationMetrics,
@@ -44,9 +44,9 @@ from .schemas import ContainerStatus as DockerStatus
 
 logger = logging.getLogger(__name__)
 
-# docker ContainerStatus -> kernel SandboxStatus. docker's PORT_READY /
+# docker ContainerStatus -> engine SandboxStatus. docker's PORT_READY /
 # PORT_FAILED are workflow-neutralised to READY / READY_FAILED, mirroring the
-# e2b adapter: the kernel report renders the workflow-specific label ("port"),
+# e2b adapter: the engine report renders the workflow-specific label ("port"),
 # so the status name itself stays host-agnostic. Keyed by the enum's value
 # string (not by member identity) so the lookup stays correct when the
 # ContainerStatus enum class is re-bound across the provider/state boundary.
@@ -77,15 +77,15 @@ class DockerProvider(EnvironmentProvider):
 
     The adapter holds the docker :class:`Config` plus the stop event. The
     :class:`SandboxManager` (and its Docker SDK client) is constructed lazily
-    on first use -- so the kernel can run host-side preflight and the header
-    print before any SDK client is built. The kernel never sees the manager or
+    on first use -- so the engine can run host-side preflight and the header
+    print before any SDK client is built. The engine never sees the manager or
     SDK types directly.
     """
 
     name = "docker"
 
-    def __init__(self, kernel_config: KernelConfig, config: Config, stop_event: threading.Event) -> None:
-        self._kernel_config = kernel_config
+    def __init__(self, engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> None:
+        self._engine_config = engine_config
         self._config = config
         self._stop_event = stop_event
         self._manager: SandboxManager | None = None
@@ -94,11 +94,11 @@ class DockerProvider(EnvironmentProvider):
     def manager(self) -> SandboxManager:
         """The wrapped SandboxManager, constructed on first access.
 
-        Lazy so the kernel's prepare_env / header-print can run before any SDK
+        Lazy so the engine's prepare_env / header-print can run before any SDK
         client is built. Tests inject a mock by setting ``_manager`` directly.
         """
         if self._manager is None:
-            self._manager = SandboxManager(self._kernel_config, self._config, self._stop_event)
+            self._manager = SandboxManager(self._engine_config, self._config, self._stop_event)
         return self._manager
 
     # ------------------------------------------------------------------ lifecycle
@@ -136,8 +136,8 @@ class DockerProvider(EnvironmentProvider):
     def prepare(self, inst: SandboxInstance) -> None:
         """Start the browser backend + clear cache before warmup.
 
-        Only meaningful once docker routes through the kernel (a follow-up);
-        the kernel does not call this yet. Implemented for contract compliance
+        Only meaningful once docker routes through the engine (a follow-up);
+        the engine does not call this yet. Implemented for contract compliance
         so the future migration is a wiring change, not an adapter change.
         """
         state = self.manager.container_states.get(inst.index)
@@ -163,7 +163,7 @@ class DockerProvider(EnvironmentProvider):
         if timeout is None:
             return self._exec(state, cmd)
         # docker's exec_run is a blocking call with no native timeout; run it in
-        # a worker thread and raise on timeout so the kernel's runners can
+        # a worker thread and raise on timeout so the engine's runners can
         # classify the failure (they catch Exception and match "timed out").
         return self._exec_with_timeout(state, cmd, timeout)
 
@@ -176,7 +176,7 @@ class DockerProvider(EnvironmentProvider):
         cm = state.creation_metrics
         status = _STATUS_MAP.get(cm.status.value, SandboxStatus.FAILED)
         # docker's stable identifier is the container name; the numeric
-        # container_id is the kernel index. NUMA binding is a host-level
+        # container_id is the engine index. NUMA binding is a host-level
         # concern docker does not apply.
         return SandboxInstance(
             id=state.container_name,
@@ -216,9 +216,9 @@ class DockerProvider(EnvironmentProvider):
         return full
 
     def _exec(self, state: ContainerState, command: str) -> CommandResult:
-        # demux=True splits stdout/stdr so the kernel's runners read the
+        # demux=True splits stdout/stdr so the engine's runners read the
         # snapshot body from stdout and errors from stderr (docker's own runner
-        # uses combined output; the kernel expects them separated).
+        # uses combined output; the engine expects them separated).
         result = state.docker_container.exec_run(command, user="root", demux=True)
         output = result.output
         if output is None:
@@ -253,22 +253,22 @@ class DockerProvider(EnvironmentProvider):
         return box["result"]
 
 
-def from_config(kernel_config: KernelConfig, config: Config, stop_event: threading.Event) -> DockerProvider:
-    """Build a :class:`DockerProvider` from a KernelConfig + docker Config.
+def from_config(engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> DockerProvider:
+    """Build a :class:`DockerProvider` from an EngineConfig + docker Config.
 
     The SandboxManager is constructed lazily on first use, so this is cheap
     and does not talk to the Docker daemon yet.
     """
-    return DockerProvider(kernel_config, config, stop_event)
+    return DockerProvider(engine_config, config, stop_event)
 
 
-def build_provider(config: KernelConfig, raw_config: dict) -> DockerProvider:
-    """Construct a :class:`DockerProvider` from a raw YAML dict (kernel smoke path).
+def build_provider(config: EngineConfig, raw_config: dict) -> DockerProvider:
+    """Construct a :class:`DockerProvider` from a raw YAML dict (engine smoke path).
 
-    ``config`` is the already-built :class:`KernelConfig` (shared stress params
-    from :meth:`KernelConfig.from_raw`); the docker backend Config is rebuilt
+    ``config`` is the already-built :class:`EngineConfig` (shared stress params
+    from :meth:`EngineConfig.from_raw`); the docker backend Config is rebuilt
     here from the ``docker:`` block of the same raw dict. Both are passed to the
-    provider: the kernel drives ``config``, the manager reads backend knobs from
+    provider: the engine drives ``config``, the manager reads backend knobs from
     the docker Config.
     """
     stop_event = threading.Event()

@@ -3,7 +3,7 @@
 Mocks the :class:`SandboxManager` so the adapter's translation + exec routing +
 lifecycle/ephemeral/snapshot delegation is tested without the SDK. Mirrors
 ``test_e2b_provider.py``'s approach: the manager is the seam, the adapter maps
-SDK types -> kernel contract.
+SDK types -> engine contract.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.workflow_registry import ensure_workflow_registered
 
 ensure_workflow_registered("coding")
@@ -26,8 +26,8 @@ from env_provider.sandboxsched.schemas import SandboxState
 
 
 # -------------------------------------------------------------------- fixtures
-def _kernel_config():
-    cfg = KernelConfig()
+def _engine_config():
+    cfg = EngineConfig()
     cfg.total_count = 2
     cfg.workflow_type = "coding"
     return cfg
@@ -48,7 +48,7 @@ def _state(index: int, *, ready: bool = True, sbx_id: str = "sbx-1") -> SandboxS
 
 @pytest.fixture
 def provider():
-    p = SandboxSchedProvider(_kernel_config(), Config(sandbox_group="sg-1"), Event())
+    p = SandboxSchedProvider(_engine_config(), Config(sandbox_group="sg-1"), Event())
     p._manager = MagicMock()
     return p
 
@@ -154,11 +154,11 @@ class TestCapabilities:
         # the SDK model carries no snapshot byte size (SnapshotInfo: id/status/
         # created_at) and create_snapshot is rejected from a paused sandbox --
         # there is nothing to report, so the provider must NOT claim
-        # SnapshotSizeCapable: the kernel would otherwise start an idle
+        # SnapshotSizeCapable: the engine would otherwise start an idle
         # scanner thread that polls a hook returning None forever
         from env_provider import SnapshotSizeCapable
 
-        p = SandboxSchedProvider(_kernel_config(), Config(sandbox_group="sg-1", domain=""), Event())
+        p = SandboxSchedProvider(_engine_config(), Config(sandbox_group="sg-1", domain=""), Event())
         p._manager = MagicMock()
         assert not isinstance(p, SnapshotSizeCapable)
 
@@ -183,7 +183,7 @@ class TestListSandboxStates:
         assert provider.list_sandbox_states() == {"running": 2, "paused": 1}
 
     def test_none_manager_returns_none_without_building(self):
-        p = SandboxSchedProvider(_kernel_config(), Config(sandbox_group="sg-1"), Event())
+        p = SandboxSchedProvider(_engine_config(), Config(sandbox_group="sg-1"), Event())
         assert p.list_sandbox_states() is None
         assert p._manager is None  # never constructed just to poll the series
 
@@ -207,12 +207,12 @@ class TestExec:
 class TestBuildProvider:
     def test_build_from_raw(self):
         raw = {"sandboxsched": {"sandbox_group": "sg-1", "template": "python:3.11"}}
-        p = build_provider(_kernel_config(), raw)
+        p = build_provider(_engine_config(), raw)
         assert isinstance(p, SandboxSchedProvider)
         assert p._config.sandbox_group == "sg-1"
 
     def test_build_empty_raw(self):
-        p = build_provider(_kernel_config(), {})
+        p = build_provider(_engine_config(), {})
         assert isinstance(p, SandboxSchedProvider)
         assert p._config.sandbox_group == ""
 
@@ -229,12 +229,12 @@ class TestLifecycleRestriction:
     resolution lands on exec_only."""
 
     @staticmethod
-    def _kernel_config_with_mode(mode: str, cleanup_only: bool = False) -> KernelConfig:
-        cfg = _kernel_config()
+    def _engine_config_with_mode(mode: str, cleanup_only: bool = False) -> EngineConfig:
+        cfg = _engine_config()
         cfg.workflow_type = "replay"
         if cleanup_only:
             cfg.cleanup_only = True
-        # Mirror the kernel's post-validation state: run_benchmark resolves the
+        # Mirror the engine's post-validation state: run_benchmark resolves the
         # sentinel onto the ReplayConfig view before prepare_env runs.
         cfg.workflow_config = type("ReplayCfg", (), {"replay_mode": mode})()
         return cfg
@@ -244,7 +244,7 @@ class TestLifecycleRestriction:
         # domain="" so the pass-case tests stay side-effect-free: a default
         # Config exports OPEN_SANDBOX_DOMAIN into os.environ
         return SandboxSchedProvider(
-            cls._kernel_config_with_mode(mode, cleanup_only), Config(sandbox_group="sg-1", domain=""), Event()
+            cls._engine_config_with_mode(mode, cleanup_only), Config(sandbox_group="sg-1", domain=""), Event()
         )
 
     def test_lifecycle_mode_vetoed_at_build_provider(self):
@@ -252,12 +252,12 @@ class TestLifecycleRestriction:
         # oversub sweep's trial subprocesses do any fleet work
         raw = {"sandboxsched": {"sandbox_group": "sg-1"}}
         with pytest.raises(ValueError, match="lifecycle is disabled"):
-            build_provider(self._kernel_config_with_mode("lifecycle"), raw)
+            build_provider(self._engine_config_with_mode("lifecycle"), raw)
 
     def test_cleanup_only_build_with_lifecycle_mode_is_exempt(self):
         # --cleanup never touches pause/resume: the fleet left by a
         # pre-restriction run must stay reachable
-        p = build_provider(self._kernel_config_with_mode("lifecycle", cleanup_only=True), {"sandboxsched": {}})
+        p = build_provider(self._engine_config_with_mode("lifecycle", cleanup_only=True), {"sandboxsched": {}})
         assert isinstance(p, SandboxSchedProvider)
 
     def test_lifecycle_mode_vetoed_in_prepare_env(self):
@@ -280,7 +280,7 @@ class TestLifecycleRestriction:
     def test_non_replay_workflow_passes_prepare_env(self):
         # coding/document carry a workflow_config without replay_mode and
         # browser carries None -- the getattr chain must keep them passing
-        cfg = _kernel_config()  # workflow_type="coding", workflow_config unset
+        cfg = _engine_config()  # workflow_type="coding", workflow_config unset
         p = SandboxSchedProvider(cfg, Config(sandbox_group="sg-1", domain=""), Event())
         p.prepare_env()
 

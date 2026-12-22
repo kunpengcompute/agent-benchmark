@@ -12,7 +12,7 @@ import threading
 
 import pytest
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider import EphemeralCapable, SandboxInstance
 from env_provider.aenv import AenvProvider
 from env_provider.e2b.config import Config
@@ -102,7 +102,7 @@ class _FailingSandboxCls:
 def _make_provider(monkeypatch, fake=None, *, config: Config | None = None):
     fake = fake or _FakeSandboxCls()
     monkeypatch.setattr("env_provider.e2b.manager.Sandbox", fake)
-    cfg = KernelConfig(workflow_type="replay", total_count=1)
+    cfg = EngineConfig(workflow_type="replay", total_count=1)
     return AenvProvider(cfg, config or Config(), threading.Event()), fake
 
 
@@ -143,9 +143,11 @@ def test_create_one_delegates_and_probes_ready(monkeypatch):
     assert inst.index == 1
     assert inst.ready is True
     assert inst.is_alive is True
-    # metadata forwarded to the SDK create call
+    # user metadata is forwarded, plus the unique attempt token used to
+    # reconcile a create whose client-side request timed out
     _, _, _, md, _ = fake.created[0]
-    assert md == {"trajectory_id": "tr-7"}
+    assert md["trajectory_id"] == "tr-7"
+    assert md["bench_attempt"]
 
 
 def test_kill_one_calls_manager_kill(monkeypatch):
@@ -185,7 +187,7 @@ def test_kill_one_unknown_index_is_noop(monkeypatch):
 
 def test_create_one_raises_on_failure(monkeypatch):
     monkeypatch.setattr("env_provider.e2b.manager.Sandbox", _FailingSandboxCls())
-    cfg = KernelConfig(workflow_type="replay", total_count=1)
+    cfg = EngineConfig(workflow_type="replay", total_count=1)
     provider = AenvProvider(cfg, Config(), threading.Event())
     with pytest.raises(RuntimeError, match="simulated create failure"):
         provider.create_one(1)
@@ -193,7 +195,7 @@ def test_create_one_raises_on_failure(monkeypatch):
 
 def test_kill_one_safe_after_failed_create(monkeypatch):
     monkeypatch.setattr("env_provider.e2b.manager.Sandbox", _FailingSandboxCls())
-    cfg = KernelConfig(workflow_type="replay", total_count=1)
+    cfg = EngineConfig(workflow_type="replay", total_count=1)
     provider = AenvProvider(cfg, Config(), threading.Event())
     with pytest.raises(RuntimeError):
         provider.create_one(1)

@@ -1,6 +1,6 @@
 """Tests for the Docker EnvironmentProvider adapter.
 
-The adapter wraps :class:`SandboxManager` behind the kernel's
+The adapter wraps :class:`SandboxManager` behind the engine's
 :class:`EnvironmentProvider` contract. These tests mock the manager and its SDK
 handles, verifying the translation + delegation logic -- not the Docker SDK
 itself.
@@ -13,7 +13,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider import CommandResult, SandboxInstance, SandboxStatus
 from env_provider.docker import DockerProvider
 from env_provider.docker.config import Config
@@ -60,17 +60,17 @@ def _provider_with(
     states: dict[int, ContainerState],
     *,
     config: Config | None = None,
-    kernel_config: KernelConfig | None = None,
+    engine_config: EngineConfig | None = None,
 ) -> tuple[DockerProvider, Mock]:
     """Build a DockerProvider over a mock manager holding the given states.
 
     The provider constructs its SandboxManager lazily; tests inject a mock by
     setting ``_manager`` so no SDK client is ever built.
     """
-    from bench_core.config import KernelConfig
+    from bench_core.config import EngineConfig
 
     cfg = config if config is not None else Config()
-    kcfg = kernel_config if kernel_config is not None else KernelConfig()
+    kcfg = engine_config if engine_config is not None else EngineConfig()
     provider = DockerProvider(kcfg, cfg, Event())
     manager = Mock()
     manager.container_states = dict(states)
@@ -91,7 +91,7 @@ class TestCreateAll:
         assert 1 in instances
         inst = instances[1]
         assert inst.id == "oc-bench-7"  # container name is the stable id
-        assert inst.index == 1  # numeric container_id is the kernel index
+        assert inst.index == 1  # numeric container_id is the engine index
         assert inst.ready is True
         assert inst.is_alive is True
         assert inst.creation_metrics.status == SandboxStatus.READY
@@ -128,15 +128,15 @@ class TestCreateAll:
 
         cm = provider.create_all()[1].creation_metrics
         assert cm.submit_time == 1000.0
-        assert cm.ready_time == 1002.3  # docker port_ready_time -> kernel ready_time
+        assert cm.ready_time == 1002.3  # docker port_ready_time -> engine ready_time
         assert cm.create_elapsed == 1.5
         assert cm.ready_check_elapsed == 0.8  # docker port_wait_elapsed -> ready_check_elapsed
         assert cm.total_elapsed == 2.3
-        assert cm.error == "boom"  # docker error_msg -> kernel error
+        assert cm.error == "boom"  # docker error_msg -> engine error
         assert cm.ready_check_error == "port-down"  # port_check_error -> ready_check_error
 
     def test_numa_node_is_none(self):
-        # docker does not apply NUMA binding; the kernel gets no numa hint.
+        # docker does not apply NUMA binding; the engine gets no numa hint.
         state = _make_state(1, status=DockerStatus.PORT_READY)
         provider, _ = _provider_with({1: state})
 
@@ -191,7 +191,7 @@ class TestDetect:
 
     def test_detect_from_ids_unsupported_returns_none(self):
         # docker detects by prefix, not persisted IDs; the default hook returns
-        # None so the kernel falls back to detect_existing.
+        # None so the engine falls back to detect_existing.
         provider, _ = _provider_with({})
 
         assert provider.detect_from_ids() is None
@@ -294,7 +294,7 @@ class TestExec:
 
     def test_exec_timeout_raises_timeout_error(self):
         # A blocking exec_run that outlasts the timeout -> TimeoutError, so the
-        # kernel's runners can classify the failure.
+        # engine's runners can classify the failure.
         state = _make_state(1, status=DockerStatus.PORT_READY)
 
         def _block(*_args, **_kwargs):
@@ -360,13 +360,13 @@ class TestLifecycleHooks:
 
 class TestLazyConstruction:
     def test_manager_not_built_until_first_use(self):
-        provider = DockerProvider(KernelConfig(), Config(), Event())
+        provider = DockerProvider(EngineConfig(), Config(), Event())
         assert provider._manager is None
 
     def test_cleanup_all_is_noop_before_construction(self):
-        # If the kernel fails before create_all, the manager was never built ->
+        # If the engine fails before create_all, the manager was never built ->
         # cleanup must not raise.
-        provider = DockerProvider(KernelConfig(), Config(), Event())
+        provider = DockerProvider(EngineConfig(), Config(), Event())
         provider.cleanup_all()
         assert provider._manager is None
 
@@ -381,7 +381,7 @@ class TestLazyConstruction:
 
         from env_provider.docker.manager import SandboxManager
 
-        provider = DockerProvider(KernelConfig(), Config(), Event())
+        provider = DockerProvider(EngineConfig(), Config(), Event())
         with patch("env_provider.docker.manager.docker.from_env") as from_env:
             from_env.return_value = Mock()
             mgr = provider.manager
@@ -397,7 +397,7 @@ class TestBuildProvider:
 
     def test_builds_from_raw_dict(self):
         # Unified schema: backend knobs under ``docker:``, shared total_count
-        # under ``sandbox:`` (read into KernelConfig by from_raw).
+        # under ``sandbox:`` (read into EngineConfig by from_raw).
         raw = {
             "docker": {"image": "my-img", "container_prefix": "x"},
             "sandbox": {"total_count": 4},
@@ -406,13 +406,13 @@ class TestBuildProvider:
 
         assert provider._config.docker_image == "my-img"
         assert provider._config.container_prefix == "x"
-        assert provider._kernel_config.total_count == 4  # shared -> kernel
+        assert provider._engine_config.total_count == 4  # shared -> engine
 
 
 def docker_bench_build_provider(raw_config: dict) -> DockerProvider:
-    """Helper: call build_provider with a KernelConfig built from the same raw."""
+    """Helper: call build_provider with an EngineConfig built from the same raw."""
     from env_provider.docker import build_provider
 
-    # Mirror bench_core.bench.main: the kernel builds KernelConfig from the raw
+    # Mirror bench_core.bench.main: the engine builds EngineConfig from the raw
     # dict's shared sections, then build_provider splits off the docker block.
-    return build_provider(KernelConfig.from_raw(raw_config), raw_config)
+    return build_provider(EngineConfig.from_raw(raw_config), raw_config)

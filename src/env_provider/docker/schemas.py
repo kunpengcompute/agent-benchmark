@@ -1,10 +1,10 @@
 """Docker backend state (SDK handle + backend lifecycle).
 
-The kernel works on host-agnostic :class:`bench_core.schemas.BenchSandbox` (built
+The engine works on host-agnostic :class:`bench_core.schemas.BenchSandbox` (built
 fresh via ``BenchSandbox.from_instance`` from the lean contract
 :class:`env_provider.SandboxInstance`); the docker manager + adapter keep the
 container handle here and translate out of it. Workflow task metrics live in
-:mod:`bench_core.schemas` (the kernel) -- not duplicated here.
+:mod:`bench_core.schemas` (the engine) -- not duplicated here.
 
 The backend status enum + creation metrics are shared with e2b via
 :mod:`env_provider._base` (they were byte-identical); this module re-exports
@@ -31,10 +31,10 @@ class ContainerState:
 
     Carries the container handle (``docker_container``) + backend lifecycle flags
     + creation timing. Workflow task metrics and per-step timing live on the
-    kernel's :class:`bench_core.schemas.BenchSandbox`, not here: the adapter
+    engine's :class:`bench_core.schemas.BenchSandbox`, not here: the adapter
     translates a ``ContainerState`` into a handle-free
-    :class:`env_provider.SandboxInstance`, then the kernel rebuilds its own
-    metrics state via ``BenchSandbox.from_instance``. The kernel never sees a
+    :class:`env_provider.SandboxInstance`, then the engine rebuilds its own
+    metrics state via ``BenchSandbox.from_instance``. The engine never sees a
     docker ``ContainerState``.
     """
 

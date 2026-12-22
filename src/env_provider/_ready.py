@@ -17,7 +17,7 @@ that as a ~3-line closure (``exec_fn``); this module owns the poll-until-ready
 algorithm (stop-event cancellation, distinct-error-once logging, deadline/interval).
 
 Timing is ``time.monotonic()`` + ``stop_event.wait()`` throughout, so the loop
-cancels promptly when the kernel signals stop (harmonising the e2b manager's old
+cancels promptly when the engine signals stop (harmonising the e2b manager's old
 ``time.time()``/``sleep`` split).
 """
 from __future__ import annotations

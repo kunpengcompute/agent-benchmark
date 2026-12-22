@@ -1,5 +1,5 @@
 # Lifecycle oversubscription replay benchmark config — backend-agnostic
-# (aenv lifecycle; e2b/docker fall back to exec_only).
+# (explicit lifecycle baseline; requires a LifecycleCapable provider, e.g. aenv).
 #
 # Workflow type: replay — re-executes recorded SWE-bench agent trajectories
 #   (ordered shell + str_replace_editor actions with per-step delay_time) as
@@ -62,10 +62,8 @@ docker:
 aenv:
   template: "openclaw-coding-python-v1"  # AENV snapshot-capable image (same /testbed shape)
   create_timeout: 86400
-  # allow_internet_access: false  # offline network (replay_manual --offline); default true
-  # dns_fail_fast: true  # pair with allow_internet_access: false -- rewrites each new
-  #                      # sandbox's /etc/resolv.conf to 127.0.0.1 so DNS lookups fail
-  #                      # immediately instead of waiting out resolver timeouts; default false
+  allow_internet_access: false  # replay workloads default offline (no guest internet)
+  dns_fail_fast: true           # offline DNS: /etc/resolv.conf -> 127.0.0.1, fail fast
   sandbox_ids_file: "sandboxs_replay_aenv.txt"
   # AENV server home path -- the primary source for the snapshot-scan base.
   # The persisted-sandboxes tree lives under <aenv_home_path>/persisted-
@@ -127,22 +125,15 @@ cubesandbox:
     CUBE_API_KEY: "your_cube_api_key_here"     # optional (placeholder -> no X-API-Key header)
     CUBE_SANDBOX_DOMAIN: "cube.app"           # sandbox data-plane domain (get_host)
 
-# === shared stress sections (all -> KernelConfig) ===
+# === shared stress sections (all -> EngineConfig) ===
 sandbox:
   total_count: 384          # ratio 1:1 baseline = 1.5TiB/4GiB.  ratio 1:k -> k*384.
   detect_existing: false
   create_only: false
 
 create_batch:
-  size: 96
-  interval: 1              # NOTE: int seconds. Fine-grained per-VM launch pacing
-                           # (launch_interval_sec) is exec_ephemeral-mode only; lifecycle
-                           # pre-creates via create_all in batches, so use batch
-                           # intervals as a coarse approximation. See §8.1.
-
-task_batch:
-  size: 5
-  interval: 1
+  interval_sec: 0.2        # 0.2s per sandbox (5 creates/s, global), shared by
+                           # lifecycle/exec_ephemeral create_one (streaming).
 
 # Replay configuration (host-agnostic; the sandbox runs the recorded commands).
 replay:
@@ -165,7 +156,7 @@ replay:
   # workdir defaults to "/" (exec cwd, no shell wrap); a scenario dataset may
                                           # set it (swe-bench: /testbed).
   env: {}                                   # optional {PAGER: cat, ...} via exec env param
-  action_timeout: 300                      # per-action exec timeout (lifecycle timeouts below)
+  action_timeout: 800                      # per-action exec timeout (lifecycle timeouts below)
   delay_scale: 1.0                          # 1.0=realtime; 0=no delay; 0.1=10x compressed
   stop_on_error: false                      # abort current trajectory, advance to next (not the sandbox)
 
@@ -184,7 +175,7 @@ replay:
                                # driver overrides it to k*N for lifecycle (full-scale).
   # The two control-plane knobs below are INDEPENDENT, not a pair: omitting one
   # bypasses only its own concern. Default (both omitted): no rate shaping, no
-  # concurrency fuse -- the kernel paces nothing. Enable either alone or both.
+  # concurrency fuse -- the engine paces nothing. Enable either alone or both.
   # control_plane_qps: 1000.0          # rate-pacing 1/qps dispatch shaping (a RATE
                                         # control). Omit = unlimited (default). Enable to
                                         # smooth bursty control-plane traffic; calibrate
@@ -196,10 +187,14 @@ replay:
                                         # Enable to bound simultaneous in-flight API calls
                                         # against a slow backend or limited control-plane.
   pause_duration_sec: 0.0     # extra pause beyond recorded think-time
+  # Lifecycle pause skipping (0 = normal: pause after every step). Positive
+  # threshold keeps the sandbox running across think delays below it; longer
+  # delays wait the threshold before pausing; always pauses at trajectory end.
+  pause_after_delay_sec: 0.0
   ready_probe: true           # post-resume `true` probe (lifecycle only)
   lifecycle_retries: 2        # transient resume/pause retry attempts (0 = no retry)
-  # launch_interval_sec: 0.0  # exec_ephemeral-mode only (per-sandbox create pacing);
-                              # no effect in lifecycle (creation is batched up front).
+  # Per-create launch pacing comes from create_batch.interval_sec, shared by
+  # streaming lifecycle and exec_ephemeral create_one.
 
 test:
   duration: 3600      # hard time ceiling: round_robin stops at duration OR when all

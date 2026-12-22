@@ -2,8 +2,8 @@
 
 Host-agnostic stress params (total_count, create_batch, task_batch,
 benchmark_*, browser, test, warmup, report, workflow_type) live on
-:class:`bench_core.config.KernelConfig` and are read from the shared sections
-of the unified YAML by :meth:`KernelConfig.from_raw`. This Config holds only
+:class:`bench_core.config.EngineConfig` and are read from the shared sections
+of the unified YAML by :meth:`EngineConfig.from_raw`. This Config holds only
 the docker-specific knobs -- image, prefix, resources -- read from the
 ``docker:`` block of that YAML.
 
@@ -14,7 +14,7 @@ port/timing fields; a YAML ``docker:`` block with just image + resources loads.
 
 Legacy ``docker_bench`` keeps its own ``docker_bench/config.py`` (with the
 old-schema load_from_yaml / merge_with_args / from_args CLI flow); this module
-is the src kernel's backend config and is consumed only by
+is the src engine's backend config and is consumed only by
 :func:`env_provider.docker.build_provider`.
 """
 from __future__ import annotations

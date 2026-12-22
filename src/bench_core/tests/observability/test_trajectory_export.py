@@ -548,7 +548,7 @@ def test_export_action_series_picks_fullest_run(tmp_path):
 
 def test_export_legacy_aliases_map_onto_real_segments(tmp_path):
     # Legacy-compat duration columns are ALIASES at the export boundary -- each
-    # resolves EXACTLY onto a kernel-measured segment (never an improvised
+    # resolves EXACTLY onto an engine-measured segment (never an improvised
     # value under a borrowed name): post_command_pause == pause sum,
     # command_wait == exec sum, command_start == command_rate_pacing_wait sum
     # (the "command" QPS dispatch wait -- the quantity the name promises; 0

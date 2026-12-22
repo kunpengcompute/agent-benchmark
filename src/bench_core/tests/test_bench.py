@@ -16,7 +16,7 @@ import pytest
 from bench_core.bench import run_benchmark
 from bench_core import scenario as scenario_module
 from bench_core.scenario import SCENARIOS_ROOT
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.task_runner.browser import BrowserConfig
 from bench_core.task_runner.replay import ReplayConfig
 from env_provider import CreationMetrics, SandboxStatus
@@ -43,7 +43,7 @@ class _NoReadyProvider(FakeProvider):
 
 class TestRunBenchmarkRoundRobin:
     def test_round_robin_completes_and_writes_report(self, tmp_path):
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="browser",
             total_count=3,
             benchmark_mode="round_robin",
@@ -70,7 +70,7 @@ class TestRunBenchmarkRoundRobin:
 
 class TestRunBenchmarkFixed:
     def test_fixed_mode_completes(self, tmp_path):
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="browser",
             total_count=2,
             benchmark_mode="fixed",
@@ -90,7 +90,7 @@ class TestRunBenchmarkFixed:
 
 class TestRunBenchmarkCreateOnly:
     def test_create_only_emits_timing_report_and_leaves_running(self, tmp_path):
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="browser",
             total_count=2,
             create_only=True,
@@ -109,7 +109,7 @@ class TestRunBenchmarkCreateOnly:
 
 class TestRunBenchmarkWarmupOnly:
     def test_warmup_only_returns_early_and_persists_ids(self, tmp_path):
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="browser",
             total_count=2,
             warmup_only=True,
@@ -129,7 +129,7 @@ class TestRunBenchmarkWarmupOnly:
 class TestRunBenchmarkCleanup:
     def test_cleanup_only_lists_kills_and_exits(self, tmp_path):
         # Simulate sandboxes left running by a prior --create-only / --detect run.
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="browser",
             total_count=2,
             cleanup_only=True,
@@ -150,7 +150,7 @@ class TestRunBenchmarkCleanup:
 
 class TestRunBenchmarkNoReady:
     def test_no_ready_sandboxes_returns_empty(self, tmp_path):
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="browser",
             total_count=2,
             output_dir=str(tmp_path),
@@ -212,7 +212,7 @@ def test_load_config_applies_scenario_replay_defaults(tmp_path):
 
 
 def test_load_config_scenario_replay_defaults_do_not_leak(tmp_path):
-    """A scenario whose dataset.yaml has no replay: block keeps kernel defaults."""
+    """A scenario whose dataset.yaml has no replay: block keeps engine defaults."""
     from bench_core.bench import load_config
 
     yml = tmp_path / "replay.yaml"
@@ -627,7 +627,7 @@ def test_load_config_diy_custom_pool_and_map_untouched(tmp_path):
 
 class TestRunBenchmarkReplayRoundRobin:
     def test_replay_round_robin_completes_and_writes_report(self, tmp_path):
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="replay",
             total_count=2,
             benchmark_mode="round_robin",
@@ -657,7 +657,7 @@ class TestRunBenchmarkReplayRoundRobin:
 
 class TestRunBenchmarkReplayFixed:
     def test_replay_fixed_mode_completes(self, tmp_path):
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="replay",
             total_count=2,
             benchmark_mode="fixed",
@@ -692,7 +692,7 @@ class _LifecycleCapableFake(FakeProvider):
 
 class TestRunBenchmarkReplayLifecycleStartup:
     def test_lifecycle_on_non_capable_provider_raises(self, tmp_path):
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="replay",
             total_count=1,
             benchmark_mode="fixed",
@@ -710,7 +710,7 @@ class TestRunBenchmarkReplayLifecycleStartup:
             run_benchmark(config, provider)
 
     def test_lifecycle_on_capable_fake_resolves_and_runs(self, tmp_path):
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="replay",
             total_count=1,
             benchmark_mode="fixed",

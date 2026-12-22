@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from bench_core.bench import build_arg_parser
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.observability import monitor as monitor_mod
 from bench_core.observability.monitor import MonitorConfig, MonitorController
 from env_provider.fake import FakeProvider
@@ -23,15 +23,15 @@ def test_no_vm_monitor_short_circuits():
 def test_cli_override_applied_to_config():
     from bench_core.bench import _apply_monitor_override
 
-    cfg = KernelConfig.from_raw({"sandbox": {"total_count": 1}, "monitor": {"enabled": "true"}})
+    cfg = EngineConfig.from_raw({"sandbox": {"total_count": 1}, "monitor": {"enabled": "true"}})
     _apply_monitor_override(cfg, _parse(["--config", "x", "--no-vm-monitor"]))
     assert cfg.monitor.enabled == "false"
 
-    cfg2 = KernelConfig.from_raw({"sandbox": {"total_count": 1}})
+    cfg2 = EngineConfig.from_raw({"sandbox": {"total_count": 1}})
     _apply_monitor_override(cfg2, _parse(["--config", "x", "--vm-monitor", "false"]))
     assert cfg2.monitor.enabled == "false"
 
-    cfg3 = KernelConfig.from_raw({"sandbox": {"total_count": 1}})
+    cfg3 = EngineConfig.from_raw({"sandbox": {"total_count": 1}})
     _apply_monitor_override(cfg3, _parse(["--config", "x", "--vm-monitor", "true"]))
     assert cfg3.monitor.enabled == "true"
 
@@ -128,7 +128,7 @@ def _controller_with_skip(skip, monkeypatch, tmp_path):
     """Build a MonitorController whose _cmd reflects the skip list (vm-monitor
     binary faked so _build_cmd does not short-circuit on a missing binary)."""
     monkeypatch.setattr(monitor_mod.shutil, "which", lambda _name: "/fake/vm-monitor")
-    cfg = KernelConfig.from_raw(
+    cfg = EngineConfig.from_raw(
         {
             "sandbox": {"total_count": 1},
             "monitor": {"enabled": "true", "vmm": "qemu", "skip": skip},

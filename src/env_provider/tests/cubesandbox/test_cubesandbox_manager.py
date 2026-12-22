@@ -22,7 +22,7 @@ from threading import Event
 import pytest
 
 import bench_core.task_runner.browser  # noqa: F401 -- registers the browser workflow
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider.cubesandbox.config import Config
 from env_provider.cubesandbox.manager import CubesandboxManager, _call_bounded
 
@@ -95,9 +95,9 @@ class _FakeSandboxCls:
 
 
 # --------------------------------------------------------------------- helpers
-def _kc(**kw) -> KernelConfig:
+def _kc(**kw) -> EngineConfig:
     kw.setdefault("workflow_type", "browser")
-    return KernelConfig(total_count=kw.pop("total_count", 2), **kw)
+    return EngineConfig(total_count=kw.pop("total_count", 2), **kw)
 
 
 def _patch(monkeypatch, fake: _FakeSandboxCls) -> _FakeSandboxCls:

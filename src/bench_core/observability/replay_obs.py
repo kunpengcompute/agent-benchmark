@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from bench_core.utils import calc_percentiles
 
 if TYPE_CHECKING:
-    from bench_core.config import KernelConfig
+    from bench_core.config import EngineConfig
     from bench_core.schemas import BenchSandbox
 
 
@@ -21,7 +21,7 @@ class ReplayObservability:
 
     def __init__(
         self,
-        config: KernelConfig,
+        config: EngineConfig,
         sandbox_states: dict[int, BenchSandbox],
         *,
         admission_snapshot: dict | None = None,

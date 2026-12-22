@@ -2,8 +2,8 @@
 
 Host-agnostic stress params (total_count, create_batch, task_batch,
 benchmark_*, browser, test, warmup, coding, document, report, workflow_type)
-live on :class:`bench_core.config.KernelConfig`, read from the shared sections
-of the unified YAML by :meth:`KernelConfig.from_raw`. This Config holds only the
+live on :class:`bench_core.config.EngineConfig`, read from the shared sections
+of the unified YAML by :meth:`EngineConfig.from_raw`. This Config holds only the
 e2b-specific knobs -- template, NUMA binding, sandbox IDs file, E2B SDK env --
 read from the ``e2b:`` block of that YAML.
 
@@ -18,7 +18,7 @@ than sending the placeholder to the SDK as a real token. Mirrors
 
 Legacy ``e2b_bench`` keeps its own ``e2b_bench/config.py`` (with the old-schema
 load_from_yaml / merge_with_args / from_args CLI flow and the full _FieldSpec
-table); this module is the src kernel's backend config and is consumed only by
+table); this module is the src engine's backend config and is consumed only by
 :func:`env_provider.e2b.build_provider`.
 """
 from __future__ import annotations
@@ -160,6 +160,14 @@ class Config:
     # Sandbox creation knobs
     template: str = "openclaw-browser-v1"
     create_timeout: int = 86400  # Sandbox creation timeout (seconds)
+    # Client-side HTTP budget for CREATE (seconds). The e2b SDK defaults to 60s;
+    # under memory pressure a cold create can exceed that while the server keeps
+    # building it (create is cancellation-safe server-side), so a short timeout
+    # leaves a RUNNING sandbox the client never learned the id of -- it belongs
+    # to no slot and leaks until its TTL. Keep this well above the server's
+    # worst-case create latency. Also the minimum window used to reconcile a
+    # timed-out create (see SandboxManager._reconcile_create_attempt).
+    create_request_timeout: float = 300.0
     # AgentENV / E2B create API: when false, guest outbound internet is blocked
     # (offline replay / stress). Control plane exec is unaffected. Default true.
     allow_internet_access: bool = True
@@ -241,7 +249,7 @@ class Config:
         """
         backend = raw.get(block) or {}
         env = backend.get("env") or {}
-        return cls(
+        config = cls(
             e2b_access_token=env.get("E2B_ACCESS_TOKEN", ""),
             e2b_api_key=env.get("E2B_API_KEY", ""),
             e2b_domain=env.get("E2B_DOMAIN", "e2b.app"),
@@ -250,6 +258,7 @@ class Config:
             e2b_sandbox_url=env.get("E2B_SANDBOX_URL", ""),
             template=backend.get("template", "openclaw-browser-v1"),
             create_timeout=backend.get("create_timeout", 86400),
+            create_request_timeout=float(backend.get("create_request_timeout", 300.0)),
             allow_internet_access=bool(backend.get("allow_internet_access", True)),
             dns_fail_fast=bool(backend.get("dns_fail_fast", False)),
             # AENV has no NUMA-binding feature (firecracker ignores FC_BIND);
@@ -270,6 +279,9 @@ class Config:
             ccl_total_count=backend.get("ccl_total_count", 24),
             ccl_vcpus_per_ccl=backend.get("ccl_vcpus_per_ccl", 16),
         )
+        if config.create_request_timeout <= 0:
+            raise ValueError(f"create_request_timeout must be > 0, got {config.create_request_timeout}")
+        return config
 
     def setup_e2b_env(self) -> None:
         """Set E2B SDK environment variables.

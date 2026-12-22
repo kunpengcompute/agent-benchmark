@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.observability.replay_obs import ReplayObservability
 from bench_core.schemas import BenchSandbox, ReplayMetrics
 from bench_core.task_runner.replay import ReplayConfig
@@ -32,7 +32,7 @@ def _state_with_metrics() -> BenchSandbox:
 
 def test_throughput_metrics():
     state = _state_with_metrics()
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay", total_count=2, workflow_config=ReplayConfig(replay_running_concurrency=1)
     )
     obs = ReplayObservability(cfg, {0: state}, wall_sec=10.0)
@@ -45,7 +45,7 @@ def test_throughput_metrics():
 
 def test_zero_wall_skips_throughput():
     state = _state_with_metrics()
-    cfg = KernelConfig(workflow_type="replay", total_count=1)
+    cfg = EngineConfig(workflow_type="replay", total_count=1)
     obs = ReplayObservability(cfg, {0: state}, wall_sec=0.0)
     assert obs.steps_per_sec is None
     assert obs.effective_parallelism is None
@@ -57,14 +57,14 @@ def test_zero_wall_skips_throughput():
 def test_wall_sec_defaults_to_test_duration():
     """When wall_sec not passed, fall back to config.test_duration."""
     state = _state_with_metrics()
-    cfg = KernelConfig(workflow_type="replay", total_count=1, test_duration=5)
+    cfg = EngineConfig(workflow_type="replay", total_count=1, test_duration=5)
     obs = ReplayObservability(cfg, {0: state})
     assert obs.wall_sec == 5.0
     assert obs.steps_per_sec == pytest.approx(0.6)  # 3 / 5
 
 
 def test_empty_states_safe():
-    cfg = KernelConfig(workflow_type="replay", total_count=1)
+    cfg = EngineConfig(workflow_type="replay", total_count=1)
     obs = ReplayObservability(cfg, {}, wall_sec=10.0)
     assert obs.total_steps == 0
     assert obs.steps_per_sec == 0.0
@@ -90,7 +90,7 @@ def test_retry_impact_properties():
     m.append_retries_per_slice(2)  # this slice had 2 retries
     m.append_retries_per_slice(0)
     state.replay_metrics = m
-    cfg = KernelConfig(workflow_type="replay", total_count=1)
+    cfg = EngineConfig(workflow_type="replay", total_count=1)
     obs = ReplayObservability(cfg, {0: state})
     assert obs.retry_count == 3
     assert obs.retry_count_by_op == {"resume": 2, "pause": 1}
@@ -101,7 +101,7 @@ def test_retry_impact_properties():
 def test_retry_impact_zero_when_no_events():
     state = BenchSandbox.from_instance(SandboxInstance(id="x", index=0), "replay")
     state.replay_metrics = ReplayMetrics()
-    cfg = KernelConfig(workflow_type="replay", total_count=1)
+    cfg = EngineConfig(workflow_type="replay", total_count=1)
     obs = ReplayObservability(cfg, {0: state})
     assert obs.retry_count == 0
     assert obs.retry_count_by_op == {}

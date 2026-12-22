@@ -19,7 +19,7 @@ import threading
 import time
 
 from bench_core.admission import Admission
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.observability.lifecycle_series import LifecycleSeriesWriter
 from bench_core.observability.snapshot_scanner import SnapshotSizeScanner
 from bench_core.observability.stats_collector import StatsCollector
@@ -46,7 +46,7 @@ class RoundRobinTaskManager:
 
     def __init__(
         self,
-        config: KernelConfig,
+        config: EngineConfig,
         sandbox_states: dict[int, BenchSandbox],
         stop_event: threading.Event,
         stats_collector: StatsCollector,
@@ -54,7 +54,7 @@ class RoundRobinTaskManager:
         *,
         series: LifecycleSeriesWriter | None = None,
         admission: Admission | None = None,
-        launch_pacer=None,
+        create_gate=None,
         scanner: SnapshotSizeScanner | None = None,
     ):
         self.config = config
@@ -65,7 +65,7 @@ class RoundRobinTaskManager:
         self.series = series
         self.scanner = scanner
         self.admission = admission
-        self.launch_pacer = launch_pacer
+        self.create_gate = create_gate
 
         # Sandbox groups for each round
         self.all_ready_states: list[BenchSandbox] = []
@@ -94,7 +94,7 @@ class RoundRobinTaskManager:
             round_id=round_id,
             series=self.series,
             admission=self.admission,
-            launch_pacer=self.launch_pacer,
+            create_gate=self.create_gate,
             scanner=self.scanner,
         )
 

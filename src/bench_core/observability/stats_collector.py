@@ -1,7 +1,7 @@
 """Statistics collection: real-time snapshots, terminal echo, and the final report.
 
 Host-agnostic port of ``e2b_bench.stats_collector``. The collector reads
-:class:`bench_core.schemas.BenchSandbox` state and a :class:`KernelConfig`; it
+:class:`bench_core.schemas.BenchSandbox` state and an :class:`EngineConfig`; it
 knows nothing about e2b or docker. The only provider-specific input is the
 ``provider_label`` string (e.g. ``"e2b"`` / ``"docker"``) shown in the report
 header, threaded in by the benchmark spine.
@@ -31,7 +31,7 @@ import time
 from datetime import datetime
 from typing import Any
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.observability.report_helpers import ErrorClassifier, TableFormatter
 from bench_core.schemas import BenchSandbox, Snapshot
 from bench_core.utils import (
@@ -70,7 +70,7 @@ class ReportFormatter:
 
     def __init__(
         self,
-        config: KernelConfig,
+        config: EngineConfig,
         sandbox_states: dict[int, BenchSandbox],
         provider_label: str = "",
         admission_snapshot: dict | None = None,
@@ -118,12 +118,12 @@ class ReportFormatter:
         else:
             lines.append("  Mode:            Full workflow")
 
-        # Batch config
-        if self.config.create_batch_size:
-            lines.append(
-                f"  Create Batch:    {self.config.create_batch_count} batches x {self.config.create_batch_size} sandboxes"
-            )
-            lines.append(f"  Create Interval: {self.config.create_batch_interval}s")
+        # Create batch config (shared by pre-create and streaming create_one)
+        if self.config.create_batch_size or self.config.create_batch_interval_sec:
+            if self.config.create_batch_size:
+                lines.append(f"  Create Concurrency: {self.config.create_batch_size} sandboxes")
+            if self.config.create_batch_interval_sec:
+                lines.append(f"  Create Interval: {self.config.create_batch_interval_sec}s")
         else:
             lines.append("  Create Batch:    Full concurrent creation")
 
@@ -411,7 +411,7 @@ class StatsCollector:
 
     def __init__(
         self,
-        config: KernelConfig,
+        config: EngineConfig,
         sandbox_states: dict[int, BenchSandbox],
         provider_label: str = "",
     ):

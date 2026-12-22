@@ -1,6 +1,6 @@
 """Process-sharded trial execution for the oversub driver (mechanism layer).
 
-One CPython process saturates a single GIL: a thread-per-sandbox kernel pinned
+One CPython process saturates a single GIL: a thread-per-sandbox engine pinned
 at ~1 core caps step dispatch (~50-55 steps/s measured at N=384) regardless of
 host vCPU count, so high-ratio trials become client-bound instead of host-bound
 (inter-step gaps overshoot the recorded think time; server-side load stops
@@ -14,10 +14,10 @@ Layering contract:
 - This module is MECHANISM: shard planning, per-shard config derivation,
   subprocess-group supervision, and artifact merging. It imports nothing from
   :mod:`bench_core.oversub` (the driver composes it, never the reverse); from
-  the kernel it pulls only the observability (host-monitor) contract and the
+  the engine it pulls only the observability (host-monitor) contract and the
   VMM-type helper (:func:`bench_core.bench.provider_vmm_type`) -- never
   lifecycle, admission, stats, or task dispatch.
-- The shard boundary sits BELOW the kernel artifact contract: merging produces
+- The shard boundary sits BELOW the engine artifact contract: merging produces
   a schema-faithful ``run_summary.json`` + ``trajectories/index.json`` pair, so
   every downstream consumer (``compute_valid``, ``trial_row``,
   ``_trajectory_rows``, ratio summaries, ``compare_sweeps``, ``--reuse``)
@@ -26,8 +26,8 @@ Layering contract:
   single-process by design: the k*N pause/resume fleet is driven as one shared
   window (full-scale lifecycle has no per-shard running-slot cap to split --
   rc == total_count is a pass-through scheduler), and the lifecycle series + obs
-  Concurrency-states reconstruction is a single-process kernel artifact.
-  Sharding lifecycle needs a kernel-side split of the pause/resume window --
+  Concurrency-states reconstruction is a single-process engine artifact.
+  Sharding lifecycle needs an engine-side split of the pause/resume window --
   deliberately out of scope here.
 
 Known simplifications (measured, not assumed away):
@@ -41,13 +41,13 @@ Known simplifications (measured, not assumed away):
   The host report therefore lives at a fixed ``<trial_dir>/vm_monitor/`` and
   survives any one shard crashing; shard 0 keeps only the provider-backed fleet
   gauge (``monitor.api_state: true``), which the driver cannot poll.
-- ``launch_interval_sec`` is scaled by P per shard: each shard paces its own
-  creates at ``P * interval``, preserving the GLOBAL average create rate (the
-  control-plane protection the knob exists for) without cross-process IPC.
+- ``create_batch.interval_sec`` is scaled by P per shard: each shard paces its
+  own creates at ``P * interval_sec``, preserving the GLOBAL average create rate
+  (the control-plane protection the knob exists for) without cross-process IPC.
   Round-boundary bursts can still align across shards (up to P concurrent
   creates); a parent-side pacer would remove that if it ever hurts.
 - Multi-template manifests with ``N % T != 0``: a group-aligned shard offset
-  (a multiple of N) shifts the kernel's within-template rank, so the merged
+  (a multiple of N) shifts the engine's within-template rank, so the merged
   (sandbox_index -> trajectory) ASSOCIATION can differ from single-process even
   though per-trajectory run counts are preserved. Single-template (the oversub
   default) is exactly faithful.
@@ -71,14 +71,14 @@ from bench_core.observability.monitor import MonitorConfig, MonitorController
 
 logger = logging.getLogger(__name__)
 
-# Modes whose kernel runs have admission=None (bench.py builds the Admission
+# Modes whose engine runs have admission=None (bench.py builds the Admission
 # controller only for lifecycle), i.e. no cross-fleet coordination
 # invariant -- each slot is independent, so slot sets compose across processes.
 SHARDABLE_MODES = frozenset({"exec_ephemeral", "exec_only"})
 
 # Grace after terminate() before kill(); mirrors oversub._TERMINATE_GRACE_SEC
 # (kept local so this module has no driver dependency). Must exceed the
-# kernel's SIGTERM partial-flush wall time.
+# engine's SIGTERM partial-flush wall time.
 _TERMINATE_GRACE_SEC = 30
 _POSTKILL_GRACE_SEC = 5
 
@@ -231,22 +231,23 @@ def plan_shards(*, trial_dir: Path, mode: str, ratio: int, n: int, setting: int 
 
 
 def build_shard_config(trial_cfg: dict, spec: ShardSpec, *, count: int, owns_collector: bool = True) -> dict:
-    """Derive one shard's kernel config from the (unsharded) trial config.
+    """Derive one shard's engine config from the (unsharded) trial config.
 
-    The shard is a self-contained kernel run over ``spec.size`` slots:
+    The shard is a self-contained engine run over ``spec.size`` slots:
     ``total_count`` / ``round_size`` shrink to the shard's share, artifacts go
     to the shard dir, the docker container prefix is suffixed so parallel
     shards never collide on ``{prefix}-{index}`` names (the suffix keeps
     ``startswith(base)`` true, so prefix-based cleanup still reaches every
-    shard), and the pacing knobs (``launch_interval_sec``, ``create_batch.interval``,
-    ``task_batch.interval``) scale by P so P independently-pacing shards keep the
-    GLOBAL average create/dispatch rate of the single-process trial.
+    shard), and the pacing knobs (``create_batch.interval_sec``,
+    ``task_batch.interval``; legacy ``create_batch.interval`` /
+    ``replay.launch_interval_sec``) scale by P so P independently-pacing shards
+    keep the GLOBAL average create/dispatch rate of the single-process trial.
     ``trajectory_limit`` stays untouched (the issue pool is global by design --
     every shard replays the same first-N pool; with group-aligned shard sizes
     the merged run set matches the single-process trial per trajectory, not
     just in total). ``running_concurrency`` clamps to the shard's own
     ``total_count``: on the P > ratio slot split a shard falls below N, and the
-    kernel's config ``validate`` rejects ``running_concurrency > total_count``
+    engine's config ``validate`` rejects ``running_concurrency > total_count``
     (the knob is a no-op for the shardable modes' admission).
 
     The ``monitor`` block splits the host collector from the stress marker:
@@ -263,7 +264,7 @@ def build_shard_config(trial_cfg: dict, spec: ShardSpec, *, count: int, owns_col
     if isinstance(replay, dict):
         # P > ratio splits below the N pool; running_concurrency (a no-op for
         # shardable modes' admission) must stay <= the shard's own total_count
-        # or the kernel's config validate rejects the shard at startup.
+        # or the engine's config validate rejects the shard at startup.
         rc = replay.get("running_concurrency")
         if rc is not None and rc > spec.size:
             replay["running_concurrency"] = spec.size
@@ -289,12 +290,17 @@ def build_shard_config(trial_cfg: dict, spec: ShardSpec, *, count: int, owns_col
     if isinstance(docker, dict) and docker.get("container_prefix"):
         docker["container_prefix"] = f"{docker['container_prefix']}-s{spec.index}"
     replay = cfg.get("replay")
-    if isinstance(replay, dict) and replay.get("launch_interval_sec"):
+    create_batch = cfg.get("create_batch")
+    if isinstance(create_batch, dict):
+        if create_batch.get("interval_sec") is not None:
+            create_batch["interval_sec"] = create_batch["interval_sec"] * count
+        if create_batch.get("interval") is not None:  # legacy alias
+            create_batch["interval"] = create_batch["interval"] * count
+    if isinstance(replay, dict) and replay.get("launch_interval_sec") is not None:  # legacy alias
         replay["launch_interval_sec"] = replay["launch_interval_sec"] * count
-    for section in ("create_batch", "task_batch"):
-        block = cfg.get(section)
-        if isinstance(block, dict) and block.get("interval"):
-            block["interval"] = block["interval"] * count
+    task_batch = cfg.get("task_batch")
+    if isinstance(task_batch, dict) and task_batch.get("interval") is not None:
+        task_batch["interval"] = task_batch["interval"] * count
     return cfg
 
 
@@ -403,7 +409,7 @@ def start_host_monitor(
 class ShardStressBracket:
     """Mirror the union of the shards' stress markers onto one collector lock.
 
-    Each shard's kernel publishes ``monitor.stress_file`` for its own stress
+    Each shard's engine publishes ``monitor.stress_file`` for its own stress
     window; the driver-owned collector must sample from the FIRST shard's start
     to the LAST shard's end. This poller opens the collector's lock on the
     first marker it sees and holds it until ``stop()``, so a gapped union (one
@@ -443,7 +449,7 @@ class ShardStressBracket:
     def _run(self) -> None:
         # Open on the first marker, then latch: the window covers [first shard
         # marker, driver stop]. A transition to an empty union (gapped starts,
-        # a killed shard's kernel clearing its marker) must NOT end the sampling
+        # a killed shard's engine clearing its marker) must NOT end the sampling
         # -- the collector is single-shot and would export before the tail
         # shards' stress even begins.
         while not self._stop.is_set():
@@ -477,7 +483,7 @@ class GroupResult:
 
 
 class ShardGroupRunner:
-    """Launch P kernel subprocesses under one shared trial deadline.
+    """Launch P engine subprocesses under one shared trial deadline.
 
     Same supervision semantics as the driver's single-process
     ``_run_subprocess`` -- terminate -> grace -> kill -- applied to the whole

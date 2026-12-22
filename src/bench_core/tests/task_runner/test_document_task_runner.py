@@ -11,7 +11,7 @@ import base64
 import json
 import threading
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.schemas import BenchSandbox
 from bench_core.task_runner.document import (
     DocumentConfig,
@@ -67,8 +67,8 @@ def _ready_sandbox(index: int = 0) -> BenchSandbox:
     return BenchSandbox(id=f"fake-{index}", index=index, ready=True, is_alive=True)
 
 
-def _config(recipe_path) -> KernelConfig:
-    return KernelConfig(
+def _config(recipe_path) -> EngineConfig:
+    return EngineConfig(
         workflow_type="document",
         workflow_config=DocumentConfig(
             document_case_kind="xlsx",

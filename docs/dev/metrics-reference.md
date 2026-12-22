@@ -4,7 +4,7 @@
 
 This document describes every metric produced by the **two active instrumentation paths** in Agent VM Bench:
 
-- **Part I — `bench_core` kernel** (`src/bench_core/`, `bench-core` CLI): the host-agnostic stress kernel. Sandbox **creation timing** + **workflow task metrics** (browser / coding / document).
+- **Part I — `bench_core` engine** (`src/bench_core/`, `bench-core` CLI): the host-agnostic benchmark engine. Sandbox **creation timing** + **workflow task metrics** (browser / coding / document / replay).
 - **Part II — `vm_monitor`** (`vm_monitor/`, `vm-monitor` CLI): host-level VMM monitoring. Real-time Excel sheets + dark-themed SVG time-curve reports covering host CPU/memory, disk I/O, NUMA, swap, page-cache pressure, and (when enabled) external hardware profilers.
 
 The frozen legacy OpenStack **batch summary** (`batch_summary_*.xlsx`, produced by `batch_test_scheduler.py`) is intentionally **not** covered here — it aggregates cross-run and is retained only for existing OpenStack users.
@@ -13,7 +13,7 @@ The frozen legacy OpenStack **batch summary** (`batch_summary_*.xlsx`, produced 
 
 ## Table of contents
 
-**Part I — `bench_core` kernel**
+**Part I — `bench_core` engine**
 - [1.1 Creation timing report (`--create-only`)](#11-creation-timing-report---create-only)
 - [1.2 Data model fields](#12-data-model-fields)
 - [1.3 Workflow task metrics](#13-workflow-task-metrics)
@@ -34,7 +34,7 @@ The frozen legacy OpenStack **batch summary** (`batch_summary_*.xlsx`, produced 
 
 ---
 
-## Part I — `bench_core` kernel metrics
+## Part I — `bench_core` engine metrics
 
 The full workflow run writes a single text report to the config's `report.output_dir` as `{filename_prefix}_{YYYYMMDD_HHMMSS}.txt` (sections 1.1–1.5). `--create-only` mode logs a shorter creation-timing report to the logger and exits without writing a file (`bench.py:509-513`).
 
@@ -1030,7 +1030,7 @@ Exception: the swap Summary rows are omitted entirely (not zeroed) when
 ## 3. Using metrics for bottleneck identification
 
 ### CPU bottleneck
-- `bench_core`: the kernel doesn't emit CPU TopDown — inspect task `Avg Latency` + `P99 Latency`, the `[Round Comparison]` `Tail` column (tail ratio), and creation-timing P95/P99 to localize lifecycle regressions.
+- `bench_core`: the engine doesn't emit CPU TopDown — inspect task `Avg Latency` + `P99 Latency`, the `[Round Comparison]` `Tail` column (tail ratio), and creation-timing P95/P99 to localize lifecycle regressions.
 - `vm_monitor`: high `Backend Bound (%)` / `Bad Speculation (%)` on `DevKit_TopDown`; low `IPC` on `KSys`; high `VM Avg CPU` / `VM Peak Total CPU` on `Summary`.
 
 ### Memory / cache bottleneck
@@ -1045,7 +1045,7 @@ Exception: the swap Summary rows are omitted entirely (not zeroed) when
 ### Swap / memory pressure
 - `vm_monitor`: rising `Swap In/Out Rate` + `Swap Cached` (Host resources sheet / `swap.svg`); high `Page scan (MiB/s)` / `Page reclaim (MiB/s)` / `File refault (MiB/s)` (Host resources / `host_pressure.svg`), or `Page Scan Peak` / `Page Reclaim Peak` / `File Refault Peak` (Summary); `Swap Peak Usage %` on `Summary`.
 
-### Sandbox lifecycle (kernel)
+### Sandbox lifecycle (engine)
 - `bench_core`: `--create-only` creation-timing P95/P99 of `create_elapsed` vs `ready_check_elapsed` to localize startup cost; workflow `Verify Success:` (coding) and `Success Rate:` + `Tail` column (tail ratio; browser/document) to localize task regressions.
 
 ---
