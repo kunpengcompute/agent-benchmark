@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import Mock
 
+import pytest
+
+from template_builder import cli
 from template_builder.contracts import BuildContext, PhaseOutcome, TemplateCase
 from template_builder.providers import REGISTRY
 from template_builder.providers import aenv as aenv_prov
@@ -51,6 +55,24 @@ def test_registry_aliases_aenv_go():
     assert REGISTRY["aenv-go"].config_block == "aenv"
     assert REGISTRY["aenv-go"].module_name == REGISTRY["aenv"].module_name
     assert REGISTRY["cubesandbox"].produces_mapping is True
+
+
+@pytest.mark.parametrize("provider", ["aenv", "aenv-go"])
+def test_config_check_without_scenario_and_pull_only(monkeypatch, provider):
+    monkeypatch.setattr(aenv_prov.shutil, "which", lambda exe: exe)
+    args = ["--provider", provider, "--check-config"]
+    assert cli.main(args) == 0
+    assert cli.main([*args, "--phase", "pull"]) == 0
+    for phase in ("tag", "push", "aenv"):
+        assert cli.main([*args, "--phase", phase]) == 1
+        assert cli.main([*args, "--phase", phase, "--registry", "reg.example/ns"]) == 0
+
+
+def test_aenv_template_list_timeout():
+    ctx = _ctx(runner=Mock())
+    ctx.runner.run.return_value = Mock(returncode=124, stderr="timeout after 60s")
+    assert "timeout after 60s" in aenv_prov.prepare([CASE], ctx)[0]
+    ctx.runner.run.assert_called_once_with(["aenv", "template", "list", "--output", "json"], capture=True, timeout=60)
 
 
 def test_validate_options_requires_registry_and_valid_numbers():

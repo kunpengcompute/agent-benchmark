@@ -238,13 +238,26 @@ def test_parallel_metadata_cache(tmp_path, monkeypatch):
     assert e2b._load_image_configs([CASE], "arm64", cache, False) == result and len(calls) == 2
 
 
-def test_e2b_http_only_for_explicit_anonymous_source(monkeypatch):
+@pytest.mark.parametrize("missing", ["E2B_API_URL", "E2B_API_KEY"])
+def test_v2_status_requires_config_before_marker_and_image_lookup(monkeypatch, caplog, missing):
+    monkeypatch.setenv("E2B_API_URL", "https://example.invalid")
+    monkeypatch.setenv("E2B_API_KEY", "example-key")
+    monkeypatch.delenv(missing)
+    monkeypatch.setattr(e2b, "_existing", lambda *_: pytest.fail("unexpected marker lookup"))
+    monkeypatch.setattr(e2b, "_configs", lambda *_: pytest.fail("unexpected image lookup"))
+    args = ["--scenario", "osworld", "--provider", "e2b", "--image-source", "remote", "--e2b-api-version", "v2"]
+    assert cli.main([*args, "--status"]) == 1
+    assert missing in caplog.text
+
+
+@pytest.mark.parametrize("ssl_reason", ["WRONG_VERSION_NUMBER", "HTTP_REQUEST"])
+def test_e2b_http_only_for_explicit_anonymous_source(monkeypatch, ssl_reason):
     import io
     import ssl
     from urllib.error import URLError
 
     class PlainHTTP(ssl.SSLError):
-        reason = "WRONG_VERSION_NUMBER"
+        reason = ssl_reason
 
     calls = []
 

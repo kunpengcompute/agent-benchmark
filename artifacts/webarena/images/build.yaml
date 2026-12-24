@@ -5,7 +5,7 @@ aenv:
   timeout: 1800
 # cubesandbox:
 #   registry: <registry-reachable-by-cubemaster>/webarena
-#   cube_url: http://<cubemaster>:8080
+#   cube_url: http://<cubemaster>:8089
 #   envd_image: ghcr.io/tencentcloud/cubesandbox-base:2026.16
 # e2b:
 #   registry: <registry-reachable-by-both-sides>/webarena

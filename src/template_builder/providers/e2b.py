@@ -1,5 +1,7 @@
 """E2B image preparation and isolated SDK builds."""
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import importlib.util
@@ -11,18 +13,20 @@ import shlex
 import shutil
 import sys
 import time
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 from template_builder import runner
-from template_builder.contracts import PhaseOutcome, TerminalCommand
+from template_builder.contracts import BuildContext, PhaseOutcome, TemplateCase, TerminalCommand
 from template_builder.providers import e2b_images as images
 from template_builder.providers.common import ApiError, api_json, positive_int, save_json, valid_url, validate
 from template_builder.providers.e2b_config import _local_config, fetch_image_config, safe_image_env
 from template_builder.providers.e2b_images import build_image_ref
 from template_builder.providers.e2b_images import convert as _convert
 from template_builder.providers.e2b_images import validate_targets as validate_targets
-from template_builder.providers.network import validate_network
+from template_builder.providers.network import PROXY_OPTIONS, validate_network
 
 logger = logging.getLogger(__name__)
 PHASES = ("pull", "tag", "push", "flatten", "prebake", "e2b")
@@ -34,6 +38,7 @@ DEFAULTS = dict(
     apt_mirror=None,
     apt_base_only=False,
     build_proxy=True,
+    **dict.fromkeys(PROXY_OPTIONS),
     build_network="default",
     cpu=2,
     memory=4096,
@@ -52,7 +57,7 @@ SOURCES = ("flat", "e2bready", "remote", "registry")
 APPLY_METHOD = "workdir+user+profile.d/v1"
 
 
-def add_cli_options(parser):
+def add_cli_options(parser: argparse.ArgumentParser) -> None:
     group = parser.add_argument_group("E2B", argument_default=argparse.SUPPRESS)
     group.add_argument("--image-source", choices=SOURCES)
     group.add_argument("--log-dir")
@@ -68,11 +73,11 @@ def add_cli_options(parser):
         group.add_argument(name, action=argparse.BooleanOptionalAction)
 
 
-def validate_options(options):
+def validate_options(options: Mapping[str, Any]) -> list[str]:
     return validate_phases(options, default_phases(options))
 
 
-def default_phases(options):
+def default_phases(options: Mapping[str, Any]) -> list[str]:
     source = options.get("image_source")
     if source == "remote":
         return [BUILD_PHASE]
@@ -83,7 +88,7 @@ def default_phases(options):
     return list(DEFAULT_PHASES)
 
 
-def list_target(case, ctx):
+def list_target(case: TemplateCase, ctx: BuildContext) -> str:
     """Report the last planned output, or the backend's input when building a template."""
     last = ctx.phases[-1]
     if last == BUILD_PHASE:
@@ -94,14 +99,14 @@ def list_target(case, ctx):
     return ctx.target(case) + images.SUFFIX[kind]
 
 
-def needs_registry(options, phases):
+def needs_registry(options: Mapping[str, Any], phases: Sequence[str]) -> bool:
     return (BUILD_PHASE in phases and options.get("image_source") != "remote") or bool(
         set(phases) - {"pull", BUILD_PHASE}
     )
 
 
-def validate_phases(options, phases):
-    nullable = ("log_dir", "apt_mirror")
+def validate_phases(options: Mapping[str, Any], phases: Sequence[str]) -> list[str]:
+    nullable = ("log_dir", "apt_mirror", *PROXY_OPTIONS)
     if not needs_registry(options, phases):
         nullable += ("registry",)
     errors = validate(options, DEFAULTS, nullable) + validate_network(options)
@@ -120,7 +125,7 @@ def _endpoint():
     return os.getenv("E2B_API_URL", "").rstrip("/")
 
 
-def config_problems():
+def config_problems() -> list[str]:
     errors = []
     if not valid_url(os.getenv("E2B_API_URL"), allow_path=True):
         errors.append("set E2B_API_URL to an HTTP(S) endpoint")
@@ -129,7 +134,7 @@ def config_problems():
     return errors
 
 
-def preflight(cases, ctx):
+def preflight(cases: list[TemplateCase], ctx: BuildContext) -> list[str]:
     errors = config_problems() if BUILD_PHASE in ctx.phases else []
     if (
         set(ctx.phases) - {"e2b"} or ctx.options.get("local_config") or ctx.options.get("image_source") != "remote"
@@ -140,7 +145,7 @@ def preflight(cases, ctx):
     return errors
 
 
-def list_e2b_templates():
+def list_e2b_templates() -> dict[str, dict[str, Any]]:
     if errors := config_problems():
         raise ValueError(", ".join(errors))
     records = api_json(_endpoint() + "/templates", os.environ["E2B_API_KEY"])
@@ -163,7 +168,7 @@ def list_e2b_templates():
     return templates
 
 
-def check_config(cases, ctx):
+def check_config(cases: list[TemplateCase], ctx: BuildContext) -> list[str]:
     if BUILD_PHASE in ctx.phases and not config_problems():
         try:
             if ctx.options["e2b_api_version"] == "v2":
@@ -293,7 +298,7 @@ def _existing(cases, ctx):
     return existing
 
 
-def prepare(cases, ctx):
+def prepare(cases: list[TemplateCase], ctx: BuildContext) -> list[str]:
     if "e2b" in ctx.phases:
         ctx.provider_state = {
             "existing": {} if ctx.force else _existing(cases, ctx),
@@ -302,7 +307,7 @@ def prepare(cases, ctx):
     return []
 
 
-def runtime_spec(cfg):
+def runtime_spec(cfg: Mapping[str, Any]) -> dict[str, Any]:
     envs = {}
     for entry in safe_image_env(cfg["env"]):
         key, sep, value = entry.partition("=")
@@ -320,7 +325,7 @@ def runtime_spec(cfg):
     )
 
 
-def profile_env_cmd(envs):
+def profile_env_cmd(envs: Mapping[str, str]) -> str:
     script = "".join(f"export {key}={shlex.quote(value)}\n" for key, value in envs.items())
     return "mkdir -p /etc/profile.d && printf %s " + shlex.quote(script) + " > /etc/profile.d/template-env.sh"
 
@@ -438,7 +443,7 @@ def _checked_state(case, ctx, cfg, spec, info):
     return state, digest
 
 
-def build(case, ctx):
+def build(case: TemplateCase, ctx: BuildContext) -> int | PhaseOutcome:
     image = build_image_ref(case, ctx)
     if ctx.dry_run:
         required = {"registry": "push", "flat": "flatten", "e2bready": "prebake"}.get(ctx.options["image_source"])
@@ -517,6 +522,9 @@ def build(case, ctx):
 
 
 def _report(cases, ctx, status):
+    # Terminal commands bypass preflight. Validate before filtering markers by endpoint.
+    if status and ctx.options["e2b_api_version"] == "v2" and (errors := config_problems()):
+        raise ValueError(", ".join(errors))
     existing = _existing(cases, ctx) if status else {}
     configs = _configs(cases, ctx)
     rc = 0

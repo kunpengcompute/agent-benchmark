@@ -6,6 +6,22 @@ import sys
 from pathlib import Path
 
 from template_builder import cli
+from template_builder.providers.network import PROXY_OPTIONS
+
+
+def _migration_args(args: list[str]) -> list[str]:
+    flags = {"--" + key.replace("_", "-") for key in PROXY_OPTIONS}
+    safe = []
+    remaining = iter(args)
+    for arg in remaining:
+        flag, sep, _ = arg.partition("=")
+        if flag in flags:
+            if not sep:
+                next(remaining, None)
+            safe.extend([flag, "[redacted]"])
+        else:
+            safe.append(arg)
+    return safe
 
 
 def main(script: Path, argv: list[str]) -> int:
@@ -22,7 +38,8 @@ def main(script: Path, argv: list[str]) -> int:
     if not os.getenv("AGENT_BENCH_ARTIFACTS_ROOT") and not any(arg.split("=")[0] == "--artifacts-root" for arg in argv):
         args.extend(["--artifacts-root", str(script.parents[2])])
     print(
-        f"[deprecated] {script.name} will be removed after one release. Use {shlex.join(['template-builder', *args])}",
+        f"[deprecated] {script.name} will be removed after one release. "
+        f"Use {shlex.join(['template-builder', *_migration_args(args)])}",
         file=sys.stderr,
     )
     if scenario == "webarena":

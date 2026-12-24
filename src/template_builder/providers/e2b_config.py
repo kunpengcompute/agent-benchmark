@@ -1,10 +1,14 @@
 """Read source image metadata via registry manifests or the local Docker engine."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import re
 import ssl
 import urllib.request
+from collections.abc import Iterable, Iterator
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 
@@ -22,7 +26,9 @@ def _split_ref(ref):
     return ("registry-1.docker.io" if host == "docker.io" else host), path, tag
 
 
-def fetch_image_config(remote, arch, registry_http=False, *, manifest_only=False):
+def fetch_image_config(
+    remote: str, arch: str, registry_http: bool = False, *, manifest_only: bool = False
+) -> dict[str, Any]:
     host, repo, tag = _split_ref(remote)
     headers = {
         "Accept": ", ".join(
@@ -70,7 +76,7 @@ def fetch_image_config(remote, arch, registry_http=False, *, manifest_only=False
                 or "Authorization" in headers
                 or host != remote.partition("/")[0]
                 or not isinstance(exc.reason, ssl.SSLError)
-                or getattr(exc.reason, "reason", None) != "WRONG_VERSION_NUMBER"
+                or getattr(exc.reason, "reason", None) not in ("WRONG_VERSION_NUMBER", "HTTP_REQUEST")
             ):
                 raise
             if not registry_http:
@@ -127,7 +133,7 @@ def _local_config(remote, arch, executor):
     )
 
 
-def safe_image_env(entries):
+def safe_image_env(entries: Iterable[str]) -> Iterator[str]:
     """Never persist proxy settings or credentials from source image metadata."""
     for item in entries:
         key, sep, value = item.partition("=")

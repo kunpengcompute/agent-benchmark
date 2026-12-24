@@ -41,6 +41,8 @@ def test_trajectory_dir_explicit_arch_and_default(tmp_path, monkeypatch):
     )
     assert scenario.dataset_trajectory_dir(traces, "arm64") == traces / "replays-arm"
     assert scenario.dataset_trajectory_dir(traces, "x86") == traces / "replays-x86"
+    monkeypatch.delenv("PROCESSOR_ARCHITEW6432", raising=False)
+    monkeypatch.delenv("PROCESSOR_ARCHITECTURE", raising=False)
     monkeypatch.setattr("platform.machine", lambda: "aarch64")
     assert scenario.dataset_trajectory_dir(traces) == traces / "replays-arm"
     with pytest.raises(ValueError, match="architecture.*riscv64"):
@@ -51,6 +53,16 @@ def test_discover_scenarios_only_with_traces(tmp_path):
     (tmp_path / "a" / "traces").mkdir(parents=True)
     (tmp_path / "b" / "images").mkdir(parents=True)
     assert scenario.discover_scenarios(tmp_path) == ["a"]
+
+
+def test_pool_error_names_scenario_and_uses_shared_host_arch(tmp_path, monkeypatch):
+    traces = tmp_path / "demo" / "traces"
+    traces.mkdir(parents=True)
+    (traces / "dataset.yaml").write_text("trajectory_dirs:\n  x86: replays-x86\n", encoding="utf-8")
+    monkeypatch.setattr(scenario, "host_arch", lambda: "arm64")
+    monkeypatch.setattr("platform.machine", lambda: pytest.fail("bypassed host_arch"))
+    with pytest.raises(ValueError, match="scenario 'demo'.*architecture 'arm64'"):
+        scenario.dataset_trajectory_dir(traces)
 
 
 def test_shared_dataset_paths_ignore_runtime_options(tmp_path):

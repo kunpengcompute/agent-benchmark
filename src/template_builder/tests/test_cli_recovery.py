@@ -107,3 +107,8 @@ def test_legacy_reports_actual_invocation(tmp_path, monkeypatch, capsys):
     assert legacy.main(script, ["--list"]) == 0
     assert calls[0][-2:] == ["--artifacts-root", str(script.parents[2])]
     assert shlex.split(capsys.readouterr().err.splitlines()[0].split("Use ", 1)[1]) == ["template-builder", *calls[0]]
+    options = ["--http-proxy", "http://me:password@proxy.example", "--no-proxy=private.example"]
+    assert legacy.main(script, options) == 0
+    assert calls[-1][2:5] == options
+    warning = capsys.readouterr().err
+    assert "[redacted]" in warning and "password" not in warning and "private.example" not in warning

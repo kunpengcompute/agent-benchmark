@@ -1,5 +1,7 @@
 """Build an envd image and resume CubeMaster template registration."""
 
+from __future__ import annotations
+
 import argparse
 import json
 import logging
@@ -9,13 +11,15 @@ import shutil
 import tempfile
 import time
 import uuid
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlencode
 
 from template_builder import runner
-from template_builder.contracts import PhaseOutcome
+from template_builder.contracts import BuildContext, PhaseOutcome, TemplateCase
 from template_builder.providers.common import ApiError, api_json, positive_int, save_json, valid_url, validate
-from template_builder.providers.network import APT, docker_network, validate_network
+from template_builder.providers.network import APT, PROXY_OPTIONS, docker_network, validate_network
 
 logger = logging.getLogger(__name__)
 PHASES = DEFAULT_PHASES = ("pull", "build", "smoke", "push", "cube")
@@ -30,6 +34,7 @@ DEFAULTS = dict(
     envd_image="ghcr.io/tencentcloud/cubesandbox-base:2026.16",
     build_network="default",
     build_proxy=True,
+    **dict.fromkeys(PROXY_OPTIONS),
     apt_mirror=None,
     apt_base_only=False,
     pull_registry=None,
@@ -57,7 +62,9 @@ RUN """
         [
             "/bin/sh",
             "-ec",
-            "test -x /bin/bash && command -v curl >/dev/null && test -s /etc/ssl/certs/ca-certificates.crt && (id user >/dev/null 2>&1 || command -v useradd >/dev/null) && exit 0\n"
+            "test -x /bin/bash && command -v curl >/dev/null && "
+            "test -s /etc/ssl/certs/ca-certificates.crt && "
+            "(id user >/dev/null 2>&1 || command -v useradd >/dev/null) && exit 0\n"
             + APT
             + "bash curl ca-certificates passwd",
         ]
@@ -71,7 +78,7 @@ CMD []
 )
 
 
-def add_cli_options(parser):
+def add_cli_options(parser: argparse.ArgumentParser) -> None:
     group = parser.add_argument_group("CubeSandbox", argument_default=argparse.SUPPRESS)
     for flag in ("cube-registry", "cube-url", "envd-image", "build-dir", "image-suffix", "writable-layer-size"):
         group.add_argument("--" + flag)
@@ -81,16 +88,16 @@ def add_cli_options(parser):
     group.add_argument("--cube-node", action="append")
 
 
-def validate_options(options):
+def validate_options(options: Mapping[str, Any]) -> list[str]:
     return validate_phases(options, DEFAULT_PHASES)
 
 
-def needs_registry(options, phases):
+def needs_registry(options: Mapping[str, Any], phases: Sequence[str]) -> bool:
     return bool(set(phases) - {"pull"})
 
 
-def validate_phases(options, phases):
-    nullable = ("build_dir", "cube_url", "cube_registry", "apt_mirror")
+def validate_phases(options: Mapping[str, Any], phases: Sequence[str]) -> list[str]:
+    nullable = ("build_dir", "cube_url", "cube_registry", "apt_mirror", *PROXY_OPTIONS)
     if not needs_registry(options, phases):
         nullable += ("registry",)
     errors = validate(options, DEFAULTS, nullable)
@@ -113,7 +120,7 @@ def validate_phases(options, phases):
     return errors
 
 
-def preflight(cases, ctx):
+def preflight(cases: list[TemplateCase], ctx: BuildContext) -> list[str]:
     problems = [] if shutil.which("docker") else ["docker not found"]
     if BUILD_PHASE in ctx.phases and not ctx.dry_run and ctx.scenario:
         try:
@@ -123,11 +130,11 @@ def preflight(cases, ctx):
     return problems
 
 
-def target_ref(case, options):
+def target_ref(case: TemplateCase, options: Mapping[str, Any]) -> str:
     return runner.default_target_ref(case, options) + "-" + options["image_suffix"]
 
 
-def cube_build(case, ctx):
+def cube_build(case: TemplateCase, ctx: BuildContext) -> int:
     opts = ctx.options
     folder = ctx.build_dir / case.template
     if not ctx.dry_run:
@@ -160,7 +167,7 @@ def cube_build(case, ctx):
     return 0
 
 
-def cube_smoke(case, ctx):
+def cube_smoke(case: TemplateCase, ctx: BuildContext) -> int:
     target = ctx.target(case)
 
     def docker(*args, check=True):
@@ -290,7 +297,7 @@ def _verify_submission(request_path, state):
         )
 
 
-def cube_template(case, ctx):
+def cube_template(case: TemplateCase, ctx: BuildContext) -> int | PhaseOutcome:
     url = _url(ctx)
     endpoint = "/cube/template/from-image"
     folder = ctx.build_dir / case.template
@@ -453,7 +460,7 @@ def _publish_mapping(path, mapping, identity):
             raise
 
 
-def post_run(cases, ctx):
+def post_run(cases: list[TemplateCase], ctx: BuildContext) -> int:
     if BUILD_PHASE not in ctx.phases or ctx.dry_run:
         return 0
     source = json.loads((ctx.traces_dir / "image-map.json").read_text("utf8"))

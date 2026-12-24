@@ -5,16 +5,19 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+from collections.abc import Mapping, Sequence
 from typing import Any
 
-from template_builder.runner import generic_handlers
-from template_builder.providers.network import pull_ref
 from template_builder.contracts import BuildContext, PhaseOutcome, TemplateCase
+from template_builder.providers.network import pull_ref
+from template_builder.runner import generic_handlers
 
 logger = logging.getLogger(__name__)
 
 PHASES = ("pull", "tag", "push", "aenv")
 DEFAULT_PHASES = PHASES
+# Without a scenario there is no target prefix yet. Still probe both executables.
+CONFIG_ONLY_VALIDATION_PHASES: tuple[str, ...] = ()
 BUILD_PHASE = "aenv"
 DEFAULTS: dict[str, Any] = {"registry": None, "pull_registry": None, "cpu": 2, "memory": 4096, "timeout": 1800}
 
@@ -27,10 +30,19 @@ def add_cli_options(parser) -> None:
     return None
 
 
-def validate_options(options):
+def validate_options(options: Mapping[str, Any]) -> list[str]:
+    return validate_phases(options, DEFAULT_PHASES)
+
+
+def needs_registry(options: Mapping[str, Any], phases: Sequence[str]) -> bool:
+    return bool({"tag", "push", BUILD_PHASE}.intersection(phases))
+
+
+def validate_phases(options: Mapping[str, Any], phases: Sequence[str]) -> list[str]:
     from template_builder.providers.common import validate
 
-    return validate(options, DEFAULTS, ("cpu", "memory"))
+    nullable = ("cpu", "memory") if needs_registry(options, phases) else ("cpu", "memory", "registry")
+    return validate(options, DEFAULTS, nullable)
 
 
 def preflight(cases: list[TemplateCase], ctx: BuildContext) -> list[str]:
@@ -67,7 +79,7 @@ def _parse_template_states(record_stdout: str) -> dict[str, str]:
 
 
 def list_templates(ctx: BuildContext) -> dict[str, str]:
-    result = ctx.runner.run(["aenv", "template", "list", "--output", "json"], capture=True)
+    result = ctx.runner.run(["aenv", "template", "list", "--output", "json"], capture=True, timeout=60)
     if result.returncode != 0:
         raise ValueError(f"aenv template list failed: {result.stderr[-400:]}")
     return _parse_template_states(result.stdout)

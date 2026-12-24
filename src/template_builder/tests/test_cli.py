@@ -58,6 +58,67 @@ def test_list_without_scenario_lists_scenarios(tmp_path, caplog):
     assert "demo" in caplog.text
 
 
+def test_check_config_reports_force_conflict(caplog):
+    assert cli.main(["--check-config", "--force"]) == 2
+    assert "--force" in caplog.text and "--check-config" in caplog.text
+
+
+@pytest.mark.parametrize("provider,phase", [("cubesandbox", "build"), ("e2b", "prebake")])
+def test_build_proxy_precedence_and_failure_redaction(tmp_path, monkeypatch, caplog, provider, phase):
+    from template_builder.providers import network
+
+    root = _scenario(tmp_path)
+    images = root / "demo" / "images"
+    proxy = "http://alice:password@127.0.0.1:8010"
+    secure = "http://bob:passcode@127.0.0.1:8011"
+    bypass = "mirror.invalid"
+    for name in network.PROXIES:
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.upper(), raising=False)
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:7001")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:7002")
+    monkeypatch.setenv("NO_PROXY", bypass)
+    (images / "build.yaml").write_text(
+        f"{provider}:\n  http_proxy: http://127.0.0.1:8000\n  https_proxy: {secure}\n", encoding="utf8"
+    )
+    seen = []
+
+    def fail(case, ctx):
+        net, env = network.docker_network(ctx.options)
+        seen.append((net, env))
+        raise ValueError(f"excluded {env['NO_PROXY']} from {env['HTTP_PROXY']} and {env['https_proxy']}")
+
+    module = cli.REGISTRY[provider].load()
+    monkeypatch.setattr(module, "preflight", lambda *_: [])
+    monkeypatch.setitem(module.HANDLERS, phase, fail)
+    args = [
+        "--scenario",
+        "demo",
+        "--artifacts-root",
+        str(root),
+        "--provider",
+        provider,
+        "--phase",
+        phase,
+        "--registry",
+        "reg.example",
+        "--http-proxy",
+        proxy,
+    ]
+    assert cli.main(args) == 1
+    [(network_args, env)] = seen
+    assert network_args == ["--network", "host"]
+    assert env["HTTP_PROXY"] == env["http_proxy"] == proxy
+    assert env["HTTPS_PROXY"] == env["https_proxy"] == secure
+    assert env["NO_PROXY"] == env["no_proxy"] == bypass
+    assert "http_proxy=[redacted] (cli)" in caplog.text and "https_proxy=[redacted] (build.yaml)" in caplog.text
+    assert "Retry:" in caplog.text and "--http-proxy" not in caplog.text
+    files = list((images / "logs").rglob("*.*"))
+    assert {f.name for f in files} == {"tpl.log", "failures.json"}
+    for text in [caplog.text, *(f.read_text(encoding="utf8") for f in files)]:
+        assert all(value not in text for value in ("password", "passcode", "8010", "8011", bypass))
+
+
 def test_run_build_summary_and_exit_code(tmp_path, caplog):
     root = _scenario(tmp_path)
     rc = cli.main(

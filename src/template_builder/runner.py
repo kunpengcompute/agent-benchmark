@@ -23,8 +23,11 @@ logger = logging.getLogger(__name__)
 ARCHES = {"arm64": ("linux/arm64", "arm64 linux"), "x86": ("linux/amd64", "amd64 linux")}
 
 
-def redact(message):
+def redact(message: object, sensitive_values: Sequence[str] = ()) -> str:
     text = str(message)
+    for value in sensitive_values:
+        if value:
+            text = text.replace(value, "[redacted]")
     for name in ("E2B_ACCESS_TOKEN", "E2B_API_KEY", "CUBE_API_KEY", "AENV_API_KEY"):
         if value := os.getenv(name):
             text = text.replace(value, "[redacted]")
@@ -32,7 +35,7 @@ def redact(message):
 
 
 @contextmanager
-def _stream_log(path, tail=None, *, docker_build=False):
+def _stream_log(path, tail=None, *, docker_build=False, sensitive_values=()):
     """Drain child output continuously, filtering credentials before writing."""
     with path.open("a", encoding="utf8", buffering=1) as output:
         reader, writer = os.pipe()
@@ -43,7 +46,7 @@ def _stream_log(path, tail=None, *, docker_build=False):
                 try:
                     apt_error = ""
                     for line in lines:
-                        clean = redact(line)
+                        clean = redact(line, sensitive_values)
                         output.write(clean)
                         if tail is not None:
                             tail[0] = (tail[0] + clean)[-1024:]
@@ -69,8 +72,15 @@ def _stream_log(path, tail=None, *, docker_build=False):
 class Runner:
     """Echo + run external commands; dry-run only echoes."""
 
-    def __init__(self, *, dry_run: bool = False, echo: Callable[[str], None] | None = None):
+    def __init__(
+        self,
+        *,
+        dry_run: bool = False,
+        echo: Callable[[str], None] | None = None,
+        sensitive_values: Sequence[str] = (),
+    ):
         self.dry_run = dry_run
+        self._sensitive_values = tuple(sensitive_values)
         self._echo = echo or (print if dry_run else logger.info)
         self.cancelled = threading.Event()
         self._procs: set[subprocess.Popen] = set()
@@ -87,7 +97,7 @@ class Runner:
         check: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         argv = [str(a) for a in args]
-        line = redact(f"$ {shlex.join(argv)}")
+        line = redact(f"$ {shlex.join(argv)}", self._sensitive_values)
         self._echo(line)
         if log_path is not None and not self.dry_run:
             log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -100,7 +110,9 @@ class Runner:
         stream = log_path is not None and not capture
         tail = [""]
         with (
-            _stream_log(log_path, tail, docker_build=argv[:2] == ["docker", "build"])
+            _stream_log(
+                log_path, tail, docker_build=argv[:2] == ["docker", "build"], sensitive_values=self._sensitive_values
+            )
             if stream
             else nullcontext() as log
         ):
@@ -134,22 +146,24 @@ class Runner:
                     self._procs.discard(proc)
         if log_path and (result.stdout or result.stderr):
             with log_path.open("a", encoding="utf8") as handle:
-                handle.write(redact(result.stdout + result.stderr))
+                handle.write(redact(result.stdout + result.stderr, self._sensitive_values))
         if stream and result.returncode:
             result.stderr = (tail[0] + result.stderr).strip() or f"{argv[0]} exited {result.returncode}, see {log_path}"
         if check and result.returncode != 0:
-            raise subprocess.CalledProcessError(result.returncode, argv, result.stdout, result.stderr)
+            raise subprocess.CalledProcessError(
+                result.returncode, argv, result.stdout, redact(result.stderr, self._sensitive_values)
+            )
         return result
 
     def pipe(self, source, destination, log_path):
         """Stream a binary Docker export without buffering the filesystem in memory."""
-        self._echo(redact(f"$ {shlex.join(source)} | {shlex.join(destination)}"))
+        self._echo(redact(f"$ {shlex.join(source)} | {shlex.join(destination)}", self._sensitive_values))
         if self.dry_run:
             return
         log_path.parent.mkdir(parents=True, exist_ok=True)
         tail = [""]
         failure = None
-        with _stream_log(log_path, tail) as log:
+        with _stream_log(log_path, tail, sensitive_values=self._sensitive_values) as log:
             processes = []
             try:
                 with self._lock:
@@ -310,6 +324,8 @@ def _registry_manifest(ref, ctx, *, verbose):
         timeout=120,
     )
     if result.returncode:
+        if result.returncode == 124:
+            raise RegistryUnreachable(f"docker manifest inspect timed out for {ref}")
         if "http response to https client" in result.stderr.lower():
             raise ValueError(f"cannot inspect {ref}: HTTP response to HTTPS client{registry_hint(ctx)}")
         if re.search(r"no such manifest", result.stderr, re.I):

@@ -10,10 +10,11 @@ from typing import Any
 
 from bench_core import scenario as scen
 from template_builder import scenario_manifest as sm
-from template_builder.contracts import BuildContext, TerminalCommand
+from template_builder.contracts import BuildContext, TemplateCase, TerminalCommand
 from template_builder.pipeline import run_pipeline, validate_provider_contract
 from template_builder.providers import REGISTRY, ProviderSpec
 from template_builder.providers.common import positive_int as _positive_int
+from template_builder.providers.network import PROXY_OPTIONS, proxy_secrets, warn_missing_network
 from template_builder.reporting import REGISTRY_HELP, report_summary
 from template_builder.runner import Runner, redact
 
@@ -106,11 +107,26 @@ def build_parser(registry: Mapping[str, ProviderSpec] | None = None):
         help="Allow insecure manifest checks and anonymous E2B source config reads from trusted HTTP registries",
     )
     common.add_argument("--build-proxy", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
+    for key in PROXY_OPTIONS:
+        common.add_argument(
+            "--" + key.replace("_", "-"),
+            default=argparse.SUPPRESS,
+            metavar="LIST" if key == "no_proxy" else "URL",
+            help="Proxy setting for CubeSandbox build and E2B local prebake only (overrides YAML and environment)",
+        )
     common.add_argument("--cpu", help="CPU cores", type=_positive_int, default=argparse.SUPPRESS)
     common.add_argument("--memory", help="Memory in MiB", type=_positive_int, default=argparse.SUPPRESS)
     common.add_argument("--timeout", help="Build timeout in seconds", type=_positive_int, default=argparse.SUPPRESS)
     owners: dict[str, set[str]] = {dest: set(registry) for dest in ("registry", "cpu", "memory", "timeout")}
-    for key in ("registry_http", "apt_base_only", "build_proxy", "build_network", "apt_mirror", "pull_registry"):
+    for key in (
+        "registry_http",
+        "apt_base_only",
+        "build_proxy",
+        "build_network",
+        "apt_mirror",
+        "pull_registry",
+        *PROXY_OPTIONS,
+    ):
         owners[key] = {n for n, s in registry.items() if key in getattr(s.load(), "DEFAULTS", {})}
     commands: dict[str, CommandInfo] = {}
     _add_provider_groups(parser, registry, owners, commands)
@@ -173,9 +189,14 @@ def _validate_build_blocks(build_cfg: Mapping[str, Any], registry: Mapping[str, 
 
 
 def _print_effective(options: Mapping[str, Any], sources: Mapping[str, str]) -> None:
+    def display(key: str) -> str:
+        if key in PROXY_OPTIONS and options[key] is not None:
+            return "[redacted]"
+        return redact(repr(options[key]))
+
     logger.info(
         "effective options: %s",
-        ", ".join(f"{k}={redact(repr(options[k]))} ({sources.get(k, 'default')})" for k in sorted(options)),
+        ", ".join(f"{k}={display(k)} ({sources.get(k, 'default')})" for k in sorted(options)),
     )
 
 
@@ -204,7 +225,167 @@ def main(argv: Sequence[str] | None = None, registry: Mapping[str, ProviderSpec]
         return 1
 
 
-def _main(argv, registry):
+def _validate_args(
+    args: argparse.Namespace,
+    owners: Mapping[str, set[str]],
+    commands: Mapping[str, CommandInfo],
+) -> TerminalCommand | None:
+    raw = vars(args)
+    provider = args.provider
+    if error := _check_ownership(raw, owners, provider):
+        raise ValueError(error)
+    if "template_timeout" in raw:
+        if "timeout" in raw:
+            raise ValueError("choose one of --template-timeout and --timeout")
+        raw["timeout"] = raw.pop("template_timeout")
+    if args.list and args.dry_run:
+        raise ValueError("--list and --dry-run are mutually exclusive")
+    terminal_flags = [name for name in commands if raw.get(f"cmd__{name}")]
+    if len(terminal_flags) > 1:
+        raise ValueError(f"terminal commands are mutually exclusive: {terminal_flags}")
+    command = None
+    if terminal_flags:
+        name = terminal_flags[0]
+        info = commands[name]
+        if provider not in info.allowed:
+            raise ValueError(f"--{name} is only meaningful with --provider {sorted(info.allowed)}")
+        if args.list or args.dry_run or args.force:
+            raise ValueError(f"--{name} cannot be combined with --list/--dry-run/--force")
+        command = info.command
+    if args.check_config and (args.list or args.dry_run or args.force or command is not None):
+        raise ValueError("--check-config cannot be combined with --list/--dry-run/--force/terminal commands")
+    if not raw.get("scenario") and (
+        (command and command.needs_cases)
+        or not (command or args.check_config or args.list)
+        or "template" in raw
+        or "image" in raw
+    ):
+        available = sm.discover_build_scenarios(raw.get("artifacts_root"))
+        raise ValueError(f"--scenario is required; available: {available}")
+    if "template" in raw and not _split_templates(raw["template"]):
+        raise ValueError("--template requires a name")
+    return command
+
+
+def _build_context(
+    args: argparse.Namespace,
+    spec: ProviderSpec,
+    module: Any,
+    artifacts_root: Path,
+    arch: str,
+    phases: Sequence[str],
+    merged: Mapping[str, Any],
+    mapping_out: Path | None,
+) -> BuildContext:
+    scenario = getattr(args, "scenario", None)
+    scenario_dir = scen.scenario_dir(scenario, artifacts_root) if scenario else None
+    images_dir = scenario_dir / "images" if scenario else None
+    logs_dir = build_dir = None
+    if scenario:
+        logs_dir = Path(merged["log_dir"]) if merged.get("log_dir") else images_dir / "logs" / spec.config_block / arch
+        build_dir = (
+            Path(merged["build_dir"]) if merged.get("build_dir") else images_dir / "build" / spec.config_block / arch
+        )
+        if mapping_out is None and spec.produces_mapping:
+            mapping_out = images_dir / "template-manifests" / f"{spec.config_block}-{arch}.json"
+    return BuildContext(
+        scenario=scenario,
+        scenario_dir=scenario_dir,
+        traces_dir=scenario_dir / "traces" if scenario else None,
+        images_dir=images_dir,
+        artifacts_root=artifacts_root,
+        arch=arch,
+        provider=args.provider,
+        config_block=spec.config_block,
+        phases=tuple(phases),
+        options=merged,
+        dry_run=args.dry_run,
+        force=args.force,
+        jobs=args.jobs,
+        runner=Runner(
+            dry_run=args.dry_run,
+            echo=logger.debug if args.jobs > 1 and not args.dry_run else None,
+            sensitive_values=proxy_secrets(merged),
+        ),
+        logs_dir=logs_dir,
+        build_dir=build_dir,
+        mapping_out=mapping_out,
+        provider_module=module,
+    )
+
+
+def _next_steps(ctx: BuildContext) -> None:
+    if ctx.provider_module.BUILD_PHASE not in ctx.phases:
+        return
+    runtime_provider = _RUNTIME_PROVIDER.get(ctx.provider, ctx.provider)
+    if ctx.provider == "e2b":
+        logger.info("Use replay.mode=exec_only with the stock E2B runtime (config/common/replay-exec-only.yaml).")
+    logger.info(
+        "Next: bench-core --provider %s --config <config> --scenario %s -n 8 --test-duration 600",
+        runtime_provider,
+        ctx.scenario,
+    )
+    logger.info("Runbook: artifacts/%s/README.md", ctx.scenario)
+    if ctx.mapping_out is not None:
+        logger.info("Configure replay.template_manifest: %s", ctx.mapping_out.resolve())
+    if ctx.scenario == "webarena":
+        logger.info("Note: set REPLAY_TARGET_HOST=<site-ip> when running bench-core")
+
+
+def _execute(cases: list[TemplateCase], ctx: BuildContext, args: argparse.Namespace) -> int:
+    module = ctx.provider_module
+    phases = ctx.phases
+    warn_missing_network(ctx.options, phases)
+    static_problems = list(module.preflight(cases, ctx)) if hasattr(module, "preflight") else []
+    if args.check_config and hasattr(module, "check_config"):
+        static_problems += list(module.check_config(cases, ctx))
+    if static_problems and "push" in phases and not args.dry_run:
+        logger.error(REGISTRY_HELP)
+    if args.check_config:
+        for problem in static_problems:
+            logger.error("MISSING: %s", redact(problem))
+        logger.info("configuration %s", "OK" if not static_problems else "NOT ready")
+        return 0 if not static_problems else 1
+    if static_problems:
+        if args.dry_run:
+            for problem in static_problems:
+                logger.warning("WARN: %s", redact(problem))
+        else:
+            for problem in static_problems:
+                logger.error("ERROR: %s", redact(problem))
+            return 1
+    if not args.dry_run and hasattr(module, "prepare"):
+        prepare_problems = list(module.prepare(cases, ctx))
+        if prepare_problems:
+            for problem in prepare_problems:
+                logger.error("ERROR: %s", redact(problem))
+            return 1
+    try:
+        summary = run_pipeline(cases, ctx, module, phases, jobs=ctx.jobs)
+    except KeyboardInterrupt:
+        ctx.runner.cancel_all()
+        logger.error("Interrupted; check backend build status before retrying.")
+        return 130
+    post_rc = 0
+    if not args.dry_run and hasattr(module, "post_run"):
+        try:
+            post_rc = int(module.post_run(cases, ctx) or 0)
+        except (ValueError, OSError) as exc:
+            logger.error("post_run: %s", redact(exc))
+            post_rc = 1
+    if args.dry_run:
+        logger.info("Planned: %d", len(cases))
+        return int(bool(summary.failures))
+    report_summary(ctx, cases, summary, vars(args))
+    if post_rc:
+        logger.error("ERROR: post_run failed (exit %s)", post_rc)
+    if summary.failures or post_rc:
+        return 1
+    _next_steps(ctx)
+    return 0
+
+
+def _main(argv: Sequence[str] | None, registry: Mapping[str, ProviderSpec] | None) -> int:
     if not logging.getLogger().handlers:
         logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     registry = registry or REGISTRY
@@ -222,57 +403,13 @@ def _main(argv, registry):
     except (KeyError, ValueError, ImportError) as exc:
         logger.error("ERROR: %s", redact(exc))
         return 1
-    ownership_error = _check_ownership(raw, owners, provider)
-    if ownership_error:
-        logger.error("ERROR: %s", ownership_error)
-        return 2
-    if "template_timeout" in raw:
-        if "timeout" in raw:
-            logger.error("choose one of --template-timeout and --timeout")
-            return 2
-        raw["timeout"] = raw.pop("template_timeout")
-    if args.list and args.dry_run:
-        logger.error("ERROR: --list and --dry-run are mutually exclusive")
-        return 2
-    terminal_flags = [name for name in commands if raw.get(f"cmd__{name}")]
-    if len(terminal_flags) > 1:
-        logger.error("ERROR: terminal commands are mutually exclusive: %s", terminal_flags)
-        return 2
-    terminal_name = terminal_flags[0] if terminal_flags else None
-    command: TerminalCommand | None = None
-    if terminal_name:
-        command = commands[terminal_name].command
-        if provider not in commands[terminal_name].allowed:
-            logger.error(
-                "ERROR: --%s is only meaningful with --provider %s",
-                terminal_name,
-                sorted(commands[terminal_name].allowed),
-            )
-            return 2
-        if args.list or args.dry_run or args.force:
-            logger.error("ERROR: --%s cannot be combined with --list/--dry-run/--force", terminal_name)
-            return 2
-    if args.check_config and (args.list or args.dry_run or args.force or command is not None):
-        logger.error("ERROR: --check-config cannot be combined with --list/--dry-run/terminal commands")
-        return 2
-
-    scenario = raw.get("scenario")
-    if not scenario and (
-        (command and command.needs_cases)
-        or not (command or args.check_config or args.list)
-        or "template" in raw
-        or "image" in raw
-    ):
-        logger.error("--scenario is required; available: %s", sm.discover_build_scenarios(raw.get("artifacts_root")))
-        return 2
-    if "template" in raw and not _split_templates(raw["template"]):
-        logger.error("--template requires a name")
-        return 2
     try:
+        command = _validate_args(args, owners, commands)
         phases = _resolve_phases(raw.get("phase"), module)
     except ValueError as exc:
-        logger.error("%s", redact(exc))
+        logger.error("ERROR: %s", redact(exc))
         return 2
+    scenario = raw.get("scenario")
     artifacts_root = scen.artifacts_root(raw.get("artifacts_root"), scenario=scenario)
     arch = scen.normalize_arch(raw.get("arch", "x86")) if "arch" in raw else scen.host_arch()
     cli_values = {dest: raw[dest] for dest in owners if not dest.startswith("cmd__") and dest in raw}
@@ -316,7 +453,10 @@ def _main(argv, registry):
         logger.info("network/credential preflight skipped")
     option_problems = []
     if hasattr(module, "validate_phases"):
-        option_problems = module.validate_phases(merged, command.validation_phases if command else phases)
+        validation_phases = command.validation_phases if command else phases
+        if args.check_config and not scenario and "phase" not in raw:
+            validation_phases = getattr(module, "CONFIG_ONLY_VALIDATION_PHASES", phases)
+        option_problems = module.validate_phases(merged, validation_phases)
     elif hasattr(module, "validate_options"):
         option_problems = module.validate_options(merged)
     if option_problems:
@@ -339,37 +479,7 @@ def _main(argv, registry):
                 sm.discover_build_scenarios(artifacts_root),
             )
             return 1
-    scenario_dir = scen.scenario_dir(scenario, artifacts_root) if scenario else None
-    images_dir = scenario_dir / "images" if scenario else None
-    logs_dir = build_dir = None
-    if scenario:
-        logs_dir = Path(merged["log_dir"]) if merged.get("log_dir") else images_dir / "logs" / spec.config_block / arch
-        build_dir = (
-            Path(merged["build_dir"]) if merged.get("build_dir") else images_dir / "build" / spec.config_block / arch
-        )
-        if mapping_out is None and spec.produces_mapping:
-            mapping_out = images_dir / "template-manifests" / f"{spec.config_block}-{arch}.json"
-    ctx = BuildContext(
-        scenario=scenario,
-        scenario_dir=scenario_dir,
-        traces_dir=scenario_dir / "traces" if scenario else None,
-        images_dir=images_dir,
-        artifacts_root=artifacts_root,
-        arch=arch,
-        provider=provider,
-        config_block=spec.config_block,
-        phases=tuple(phases),
-        options=merged,
-        dry_run=args.dry_run,
-        force=args.force,
-        jobs=args.jobs,
-        runner=Runner(dry_run=args.dry_run, echo=logger.debug if args.jobs > 1 and not args.dry_run else None),
-        logs_dir=logs_dir,
-        build_dir=build_dir,
-        mapping_out=mapping_out,
-        provider_module=module,
-    )
-
+    ctx = _build_context(args, spec, module, artifacts_root, arch, phases, merged, mapping_out)
     if scenario and hasattr(module, "validate_targets"):
         # Include unselected owners: a filtered run must not overwrite their tags.
         module.validate_targets(all_cases, ctx)
@@ -399,64 +509,4 @@ def _main(argv, registry):
     if command is not None:
         return command.handler(cases, ctx)
 
-    static_problems = list(module.preflight(cases, ctx)) if hasattr(module, "preflight") else []
-    if args.check_config and hasattr(module, "check_config"):
-        static_problems += list(module.check_config(cases, ctx))
-    if static_problems and "push" in phases and not args.dry_run:
-        logger.error(REGISTRY_HELP)
-    if args.check_config:
-        for problem in static_problems:
-            logger.error("MISSING: %s", redact(problem))
-        logger.info("configuration %s", "OK" if not static_problems else "NOT ready")
-        return 0 if not static_problems else 1
-    if static_problems:
-        if args.dry_run:
-            for problem in static_problems:
-                logger.warning("WARN: %s", redact(problem))
-        else:
-            for problem in static_problems:
-                logger.error("ERROR: %s", redact(problem))
-            return 1
-    if not args.dry_run and hasattr(module, "prepare"):
-        prepare_problems = list(module.prepare(cases, ctx))
-        if prepare_problems:
-            for problem in prepare_problems:
-                logger.error("ERROR: %s", redact(problem))
-            return 1
-    try:
-        summary = run_pipeline(cases, ctx, module, tuple(phases), jobs=args.jobs)
-    except KeyboardInterrupt:
-        ctx.runner.cancel_all()
-        logger.error("Interrupted; check backend build status before retrying.")
-        return 130
-    post_rc = 0
-    if not args.dry_run and hasattr(module, "post_run"):
-        try:
-            post_rc = int(module.post_run(cases, ctx) or 0)
-        except (ValueError, OSError) as exc:
-            logger.error("post_run: %s", redact(exc))
-            post_rc = 1
-    if args.dry_run:
-        logger.info("Planned: %d", len(cases))
-        return int(bool(summary.failures))
-    report_summary(ctx, cases, summary, raw)
-    if post_rc:
-        logger.error("ERROR: post_run failed (exit %s)", post_rc)
-    if not summary.failures and not post_rc:
-        if module.BUILD_PHASE not in phases:
-            return 0
-        runtime_provider = _RUNTIME_PROVIDER.get(provider, provider)
-        if provider == "e2b":
-            logger.info("Use replay.mode=exec_only with the stock E2B runtime (config/common/replay-exec-only.yaml).")
-        logger.info(
-            "Next: bench-core --provider %s --config <config> --scenario %s -n 8 --test-duration 600",
-            runtime_provider,
-            scenario,
-        )
-        logger.info("Runbook: artifacts/%s/README.md", scenario)
-        if spec.produces_mapping and module.BUILD_PHASE in phases and mapping_out is not None:
-            logger.info("Configure replay.template_manifest: %s", mapping_out.resolve())
-        if scenario == "webarena":
-            logger.info("Note: set REPLAY_TARGET_HOST=<site-ip> when running bench-core")
-        return 0
-    return 1
+    return _execute(cases, ctx, args)

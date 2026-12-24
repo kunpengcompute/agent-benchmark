@@ -79,11 +79,6 @@ Two paths:
 
 The loader expects each trajectory JSON to be `{instance_id, environment, trajectory: [{action, delay_time}, ...]}`, truncated at the first `submit` / `finish` / `done`. Convert other formats (for example a raw sweagent trace) to `.replay.json` first.
 
-## Next
-
-- replay modes, ratio configuration, trajectory format, observability sheets: [bench-core usage §8](bench-core-usage.md#8-replay-workflow)
-- oversubscription sweeps: [oversub-bench usage](oversub-bench-usage.md)
-
 ## Scenario template building (template-builder)
 
 Run these five steps from the checkout after authenticating AENV. Docker needs push access and the backend needs pull access to the same registry. Dry runs read local files only and warn about missing tools. Outside a checkout, point a wheel installation at the dataset with `--artifacts-root` or set `AGENT_BENCH_ARTIFACTS_ROOT` for both commands.
@@ -118,16 +113,13 @@ Set `E2B_API_URL` and `E2B_API_KEY`. Use `--check-config` for connectivity, `--i
 
 To add a scenario under `artifacts/<scenario>/`, supply `traces/dataset.yaml`, the replay pool, `traces/image-map.json` mapping filenames to template names, and `images/manifest.csv` with columns `template,image_arm64,image_x86`. SWE-bench retains `instance_id,replay_file,image_arm64,image_x86`. Run `--list` for both architectures to find missing files and mismatched template sets. Filter with `--template`. Renaming via `--name` is unsupported. To add a backend, implement handlers and validation in `src/template_builder/providers/`, register it in REGISTRY and test dry runs and failures.
 
-Exit codes are 0 for success, 1 for configuration or execution failures, 2 for usage errors and 130 for interruption. See `images/logs/<provider>/<arch>/failures.json` for details. Retry commands group templates by failed phase and preserve explicit registry, provider, path and concurrency options. They omit `--force` and do not copy environment variables. Check your environment and `build.yaml` before retrying. Successful retries clear resolved entries while keeping other templates and unselected phases. Check the redacted subprocess output at the end of the failure log.
-
-### Recovery and acceptance
-
-- CubeSandbox writes `request.json` before submitting a job. If `job.json` is missing or the request IDs differ, check `requestID` with CubeMaster. Restore the matching job record before retrying `--phase cube`. Only pass `--force` when a new job is intended, as it can duplicate distribution.
-- E2B stores the source, configuration digest, conversion settings and published digest for `flat` and `e2bready` in `images/state/e2b/<arch>/images/<kind>/<template>.json`. When splitting stages across hosts, transfer the corresponding trusted records and keep the publisher prefix, architecture and conversion settings consistent. If an old image lacks a record or its digest changes, verify both repositories and use `--template <template> --phase pull,flatten,e2b --refresh-config --force` with the original options. For `--image-source e2bready` use `--phase pull,flatten,prebake,e2b`. Running `--phase e2b --force` alone still checks provenance.
-- E2B pins the platform manifest digest for builds. `--status` uses the same checks and exits nonzero if verification fails. The source registry must be reachable by default. With `--local-config`, first verify the local source image. Publishing images and verifying published results require Docker.
-- In the green zone, keep one current deployment per backend. Record the deployed commit, image digests, SDK version and node architecture. For each scenario and architecture, record the dry run, full build from source, repeat build, sandbox creation and short replay. Record prepared-image runs separately. Test stock E2B in `exec_only` mode with `config/common/replay-exec-only.yaml` and `--scenario <scenario>`. Keep results obtained with separate runtime patches outside build acceptance.
-
 ### Staged builds and migration
+
+AgentENV and aenv-go accept `--check-config` without a scenario to check local tools. The `pull` phase needs no destination registry. The `tag`, `push` and `aenv` phases require a registry prefix. Template listing times out after 60 seconds.
+
+AgentENV checks selected names when the aenv phase runs. Ready templates skip pull, tag and push. Explicit image-only phases still run. With `--force`, image phases run again and ready templates are still reused.
+
+Use `--check-config` without a scenario to check local tools and settings for CubeSandbox. The `cube` phase can run independently with a published image of verified platform and digest.
 
 For E2B, `--list` reports the `target` of the last phase in execution order. A pull-only plan shows the source image. `tag,push` shows the publisher address with the original tag. `flatten` and `prebake` show the published references ending in `-flat` and `-e2bready` respectively. When the plan includes `e2b`, the target is the backend image selected by `--image-source`. `--pull-registry` only changes the prefix the backend uses to fetch published images.
 
@@ -148,12 +140,6 @@ E2B deduplicates image config reads by architecture and reference and limits con
 
 The legacy migration command includes any injected artifacts root. Explicit paths and environment overrides take precedence. Otherwise the resolver searches the current directory and its parents for artifacts with the requested scenario traces before falling back to the repository. The builder reads only the metadata needed for pool selection. bench-core resolves working directories and bootstrap steps.
 
-### Incremental builds and recovery
-
-Docker 25 may report `no such manifest` after a successful push to a plain HTTP registry. In secure mode, this message triggers an HTTPS check of `/v2/` on explicitly named registries. The check sends no Docker credentials and follows no redirects. A 200 or 401 allows the missing-tag path to proceed. Other responses, timeouts and certificate errors stop the check for that template. Verify the protocol, Python CA trust and `NO_PROXY` before retrying. Add `--registry-http` only for a trusted plain HTTP registry.
-
-If a CubeSandbox Docker build fails and APT printed an `E:` diagnostic, the terminal and `failures.json` show the first redacted APT error. The case log keeps the full redacted output.
-
 For image preparation on a restricted build host, run the following command with a reachable internal registry. Append `--check-config` to check the selected phases without building.
 
 ```bash
@@ -164,15 +150,7 @@ Only the `e2b` phase needs E2B credentials and contacts the E2B service during c
 
 `--inspect` reads source image configuration without a push registry. `--status` needs the target prefix for derived images. If local inspection or export/import fails, check the redacted message in the case log and `failures.json`.
 
-When upgrading a nonempty CubeSandbox mapping without `bindings`, any missing or invalid template ID or failed case stops publication with exit code 1. Both old files remain intact. Correct the failure and repeat the full cube phase. Each file is replaced separately. If metadata replacement fails, the builder rolls back the map. After a host crash, verify coverage and both files before replay.
-
-- AgentENV checks selected names when the aenv phase runs. Ready templates skip pull, tag and push. Explicit image-only phases still run. With `--force`, image phases run again and ready templates are still reused.
-- CubeSandbox accepts `--check-config` without a scenario for local tool and configuration checks. It saves the job ID on submission. After interruption, repeat `--phase cube` with the same settings. The builder verifies the digest, request settings and live status before restoring the mapping. Use a fresh `--mapping-out` to regenerate a missing map. Use `--force` only to submit a new job. The cube phase alone can use a published image with a verified platform and digest after local cleanup.
-- To use the original image directly, run `template-builder --scenario swe-bench --provider e2b --phase e2b --image-source remote` without a push prefix. Derived images, tag and push require a registry. E2B v2 treats 404 and 410 as a missing build for that template. Authentication failures stop the query. Service errors and identity mismatches fail the affected template without resubmitting. Restore the service or the saved record before retrying. New marker checksums detect accidental edits and cannot authenticate the records.
-- `--image-source remote --check-config` checks direct builds by default. Explicit `--phase flatten` still requires a push prefix. E2B v2 ignores trailing slashes on saved endpoints while preserving the gateway path. It checks any local identity checksum before querying the server.
-- Mapping metadata tracks each replay's logical template and actual ID. Partial builds discard stale IDs for reassigned replays. Check coverage and build missing templates before replay. Upgrade legacy mappings with `--phase cube` without a template filter or choose a fresh `--mapping-out`. Check the server before resubmitting a damaged job record.
-- E2B reads `--local-config` from the local image at build time. To pull the original first, use `--image-source remote --phase pull,e2b --local-config`. Use `--prebake-timeout` for local installation (default 3600 seconds), independently of the child process `--timeout`. Manifest checks use secure defaults. Enable `--registry-http` only for a trusted internal insecure registry.
-- `--list` includes each template's replay files. Automatic discovery looks for the requested scenario. Legacy scripts default to their own checkout unless overridden by `AGENT_BENCH_ARTIFACTS_ROOT`.
+E2B reads `--local-config` from the local image at build time. To pull the original first, use `--image-source remote --phase pull,e2b --local-config`. Use `--prebake-timeout` for local installation (default 3600 seconds), independently of the child process `--timeout`. Manifest checks use secure defaults. Enable `--registry-http` only for a trusted internal insecure registry.
 
 ### Building on restricted networks
 
@@ -186,11 +164,29 @@ AGENT_BENCHMARK_SKIP_GO_BUILD=1 python -m pip install --no-index --find-links /o
 
 Preinstall build requirements and stage offline wheels. Supply a prebuilt worker for aenv-go if you skip Go compilation. Set `GOTOOLCHAIN=local GOPROXY=off` for offline Go probes. Dry runs can show placeholder endpoints without contacting providers.
 
-Configure the CLI, Docker daemon and build containers separately. Keep API keys and proxy credentials in the environment. CubeSandbox image builds and local E2B prebake forward upper- and lowercase proxy variables by default. Loopback proxies enable host networking. Proxy names resolve on the host. Use `--no-build-proxy` to skip forwarding or `--build-network none` to disable networking during build steps. Check Docker client proxy defaults and remote builder settings separately.
+Only CubeSandbox `build` and local E2B `prebake` use build proxies. Each setting comes from the CLI first, then the provider block in `images/build.yaml`, then the host process environment. Configure Docker pull/push and remote E2B builds separately.
+
+| CLI | YAML key | Environment |
+|---|---|---|
+| `--http-proxy URL` | `http_proxy` | `http_proxy` or `HTTP_PROXY` |
+| `--https-proxy URL` | `https_proxy` | `https_proxy` or `HTTPS_PROXY` |
+| `--no-proxy LIST` | `no_proxy` | `no_proxy` or `NO_PROXY` |
+
+```bash
+template-builder --scenario swe-bench --provider e2b --phase prebake --registry registry.internal/bench \
+  --http-proxy http://proxy.example.org:3128 --https-proxy http://proxy.example.org:3128 \
+  --no-proxy localhost,127.0.0.1,.internal --dry-run
+```
+
+Use HTTP or HTTPS proxy URLs. The builder forwards both cases of each variable and honors the host's `ALL_PROXY`. The host resolves proxy names. Loopback proxies select host networking. `--no-build-proxy` or `build_proxy: false` disables forwarding and conflicts with explicit CLI or YAML proxy fields. Use `--build-network none` to disable networking during build steps. Check Docker client proxy defaults separately.
+
+Supply API keys and authenticated proxy URLs through the environment to keep them out of shell history, process arguments and source control. The builder masks proxy values and omits explicit proxy arguments from retry commands. Supply those settings again before retrying.
 
 Use `--apt-mirror http://mirror.internal/ubuntu` for an HTTP(S) mirror matching the distribution and architecture. Temporary apt lists select official Ubuntu or Debian legacy sources and the corresponding distribution .sources file, skipping separate third-party lists. Use `--registry` for pushes and `--pull-registry` for backend access to the same images. Choose only one of `--pull-registry` and `--cube-registry`. Temporary lists preserve the enabled official suites and components, including updates and security. The mirror must serve those suites. For a base-only mirror, explicitly add `--apt-base-only` and check installed library versions first. When both registry addresses are reachable the digests must match. If only one is routable, CubeSandbox and E2B pin the backend reference to the verified digest. Access denial, missing images and mismatches fail validation.
 
 For Debian, use a mirror such as `--apt-mirror http://mirror.internal/debian`. Both legacy and deb822 sources map `/debian-security` to the sibling `http://mirror.internal/debian-security`. Check that both directories are mirrored.
+
+Temporary lists keep only binary package indexes. The builder rewrites mixed deb822 entries to `Types: deb` and skips source-only entries.
 
 ### Plan builds for each backend
 
@@ -258,6 +254,8 @@ e2b:
 
 ### Recovery and troubleshooting
 
+Exit codes are 0 for success, 1 for configuration or execution failures, 2 for usage errors and 130 for interruption. See `images/logs/<provider>/<arch>/failures.json` for details. Retry commands group templates by failed phase and preserve explicit registry, provider, path and concurrency options. They omit `--force` and do not copy environment variables. Check your environment and `build.yaml` before retrying. Successful retries clear resolved entries while keeping other templates and unselected phases. Check the redacted subprocess output at the end of the failure log.
+
 | Symptom | Action |
 | --- | --- |
 | Registry push or backend pull fails | Check credentials, certificates, proxy bypass rules and routes from both ends. For local testing on a trusted isolated host, run `docker run -d -p 5000:5000 --name registry registry:2`. Replace loopback addresses for remote builders. |
@@ -268,6 +266,38 @@ e2b:
 | E2B missing image or platform mismatch | `--image-source registry` requires tag and push, flat requires flatten, and e2bready requires flatten and prebake. Use `--phase pull,flatten,prebake,e2b --image-source e2bready` for a full prebake. Running only e2b requires an existing matching platform. For a changed tag use `--refresh-config --force` with the image generation phases. |
 | Self-hosted E2B v2 times out resuming additional layers | For an already provisioned image only, use `--e2b-api-version v2 --image-source remote --preconfigured-image --phase e2b`. The registry source is also supported. This opt-in mode skips ENV, profile, WORKDIR and USER steps. Verify that the image or replay configuration supplies the required environment. |
 | AENV reuses a name across architectures | Ready templates are reused by name. Verify the target platform and resolve conflicts in AENV. OSWorld selects the replay pool by controller architecture, so mismatched architectures can change coordinates. |
+
+#### Registries and build logs
+
+Docker 25 may report `no such manifest` after a successful push to a plain HTTP registry. In secure mode, this message triggers an HTTPS check of `/v2/` on explicitly named registries. The check sends no Docker credentials and follows no redirects. A 200 or 401 allows the missing-tag path to proceed. Other responses, timeouts and certificate errors stop the check for that template. Verify the protocol, Python CA trust and `NO_PROXY` before retrying. Add `--registry-http` only for a trusted plain HTTP registry.
+
+When pull and push addresses differ, a 120-second `docker manifest inspect` timeout triggers verification using the other address. Verification fails if both are unreachable.
+
+If a CubeSandbox Docker build fails and APT printed an `E:` diagnostic, the terminal and `failures.json` show the first redacted APT error. The case log keeps the full redacted output.
+
+#### CubeSandbox jobs and mappings
+
+CubeSandbox writes `request.json` before submitting a job. If `job.json` is missing or the request IDs differ, check `requestID` with CubeMaster. Restore the matching job record before retrying `--phase cube`. Only pass `--force` when a new job is intended, as it can duplicate distribution.
+
+Mapping metadata tracks each replay's logical template and actual ID. Partial builds discard stale IDs for reassigned replays. Check coverage and build missing templates before replay. Upgrade legacy mappings with `--phase cube` without a template filter or choose a fresh `--mapping-out`. Check the server before resubmitting a damaged job record.
+
+When upgrading a nonempty CubeSandbox mapping without `bindings`, any missing or invalid template ID or failed case stops publication with exit code 1. Both old files remain intact. Correct the failure and repeat the full cube phase. Each file is replaced separately. If metadata replacement fails, the builder rolls back the map. After a host crash, verify coverage and both files before replay.
+
+#### E2B status and image provenance
+
+Set `E2B_API_URL` and `E2B_API_KEY` before using `--e2b-api-version v2 --status`. Missing configuration stops the command before any local marker or image lookup.
+
+To use the original image directly, run `template-builder --scenario swe-bench --provider e2b --phase e2b --image-source remote` without a push prefix. Derived images, tag and push require a registry. E2B v2 treats 404 and 410 as a missing build for that template. Authentication failures stop the query. Service errors and identity mismatches fail the affected template without resubmitting. Restore the service or the saved record before retrying. New marker checksums detect accidental edits and cannot authenticate the records.
+
+`--image-source remote --check-config` checks direct builds by default. Explicit `--phase flatten` still requires a push prefix. E2B v2 ignores trailing slashes on saved endpoints while preserving the gateway path. It checks any local identity checksum before querying the server.
+
+E2B pins the platform manifest digest for builds. `--status` uses the same checks and exits nonzero if verification fails. The source registry must be reachable by default. With `--local-config`, first verify the local source image. Publishing images and verifying published results require Docker.
+
+E2B stores the source, configuration digest, conversion settings and published digest for `flat` and `e2bready` in `images/state/e2b/<arch>/images/<kind>/<template>.json`. When splitting stages across hosts, transfer the corresponding trusted records and keep the publisher prefix, architecture and conversion settings consistent. If an old image lacks a record or its digest changes, verify both repositories and use `--template <template> --phase pull,flatten,e2b --refresh-config --force` with the original options. For `--image-source e2bready` use `--phase pull,flatten,prebake,e2b`. Running `--phase e2b --force` alone still checks provenance.
+
+#### Green zone verification
+
+In the green zone, keep one current deployment per backend. Record the deployed commit, image digests, SDK version and node architecture. For each scenario and architecture, record the dry run, full build from source, repeat build, sandbox creation and short replay. Record prepared-image runs separately. Test stock E2B in `exec_only` mode with `config/common/replay-exec-only.yaml` and `--scenario <scenario>`. Keep results obtained with separate runtime patches outside build acceptance.
 
 ### Legacy migration
 
@@ -280,3 +310,8 @@ e2b:
 | --provider, --arch, --registry, --template, --jobs, --phase, --force, --list, --dry-run, --cpu, --memory, --timeout | Names unchanged. Use CPU cores, MiB and seconds. |
 | CubeSandbox --build-dir, --envd-image, --build-network, --build-proxy, --cube-url, --cube-node, --registry-http, --image-suffix, --writable-layer-size, --http-timeout, --poll-interval, --smoke-timeout | Names unchanged. Replace hyphens with underscores in YAML. |
 | E2B --image-source, --skip-cache, --log-dir, --refresh-config, --status, --inspect, --check-config | Names unchanged. Boolean options support explicit overrides such as `--no-skip-cache`. Logs, cache and state are scoped by scenario and architecture. A failed readiness check exits with 1. |
+
+## Next
+
+- replay modes, ratio configuration, trajectory format, observability sheets: [bench-core usage §8](bench-core-usage.md#8-replay-workflow)
+- oversubscription sweeps: [oversub-bench usage](oversub-bench-usage.md)

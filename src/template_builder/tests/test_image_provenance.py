@@ -126,6 +126,30 @@ def test_prebake_pins_parent_and_tracks_recipe(image_ctx):
         e2b_images.convert(CASE, ctx, True)
 
 
+def test_prebake_passes_explicit_proxy_only_to_disposable_container(image_ctx, monkeypatch):
+    ctx, _, calls = image_ctx
+    proxy = "http://user:password@127.0.0.1:8100"
+    ctx.options.update(build_proxy=True, https_proxy=proxy, no_proxy="mirror.internal")
+    environments = []
+    original = ctx.runner.run
+
+    def run(cmd, **kw):
+        if kw.get("env"):
+            environments.append((cmd, kw["env"]))
+        return original(cmd, **kw)
+
+    monkeypatch.setattr(ctx.runner, "run", run)
+    assert e2b_images.convert(CASE, ctx, False) == 0
+    assert e2b_images.convert(CASE, ctx, True) == 0
+    [(cmd, env)] = environments
+    assert cmd[:2] == ["docker", "create"] and cmd[cmd.index("--network") + 1] == "host"
+    assert cmd[cmd.index("HTTPS_PROXY") - 1] == "-e"
+    assert env["https_proxy"] == env["HTTPS_PROXY"] == proxy
+    assert env["NO_PROXY"] == "mirror.internal"
+    assert "password" not in str(calls)
+    assert "password" not in e2b_images._path(CASE, ctx, "e2bready").read_text()
+
+
 def test_default_build_and_status_use_same_checked_manifest(image_ctx, monkeypatch):
     ctx, store, calls = image_ctx
     e2b_images.convert(CASE, ctx, False)

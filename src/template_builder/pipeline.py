@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
 
 from template_builder.contracts import BuildContext, PhaseOutcome, TemplateCase
+from template_builder.providers.network import proxy_secrets
 from template_builder.runner import generic_handlers, redact
 
 logger = logging.getLogger(__name__)
@@ -52,12 +53,12 @@ def _normalize(value) -> PhaseOutcome:
     return PhaseOutcome(1, error=f"invalid handler result: {value!r}")
 
 
-def _invoke(handler, case: TemplateCase, ctx: BuildContext) -> PhaseOutcome:
+def _invoke(handler, case: TemplateCase, ctx: BuildContext) -> tuple[PhaseOutcome, float]:
     start = time.monotonic()
     try:
         outcome = _normalize(handler(case, ctx))
     except subprocess.CalledProcessError as exc:
-        detail = redact(exc.stderr or "")[-400:] or f"see {ctx.log_path(case)}"
+        detail = redact(exc.stderr or "", proxy_secrets(ctx.options))[-400:] or f"see {ctx.log_path(case)}"
         outcome = PhaseOutcome(1, error=f"{exc.cmd[0]} exited {exc.returncode}: {detail}")
     except Exception as exc:  # noqa: BLE001 - per-case fail-soft
         outcome = PhaseOutcome(1, error=f"{type(exc).__name__}: {exc}")
@@ -67,7 +68,7 @@ def _invoke(handler, case: TemplateCase, ctx: BuildContext) -> PhaseOutcome:
 def _apply_outcome(case, phase, result, ctx, failures, survived):
     outcome, elapsed = result
     if outcome.error:
-        outcome = replace(outcome, error=redact(outcome.error))
+        outcome = replace(outcome, error=redact(outcome.error, proxy_secrets(ctx.options)))
     ctx.record_outcome(case.template, phase, outcome)
     label = {0: "OK", 1: "FAIL", 2: "SKIP"}[outcome.code]
     message = f"{label} {case.template} [{phase}] {elapsed:.2f}s"

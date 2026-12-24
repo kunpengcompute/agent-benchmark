@@ -1,9 +1,12 @@
 """E2B image conversion and provenance. A tag alone cannot prove a cache hit."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 
 from template_builder import runner
+from template_builder.contracts import BuildContext, TemplateCase
 from template_builder.providers.common import save_json
 from template_builder.providers.network import APT, docker_network, pull_ref
 
@@ -20,7 +23,7 @@ id user >/dev/null 2>&1 || useradd -m -s /bin/bash user
 SUFFIX = {"registry": "", "flat": "-flat", "e2bready": "-e2bready"}
 
 
-def validate_targets(cases, ctx):
+def validate_targets(cases: list[TemplateCase], ctx: BuildContext) -> None:
     if not ctx.options.get("registry") or not set(ctx.phases).intersection(
         {"tag", "push", "flatten", "prebake", "e2b"}
     ):
@@ -35,7 +38,7 @@ def validate_targets(cases, ctx):
                 raise ValueError(f"image target conflict: {dest} belongs to both {owner} and {case.template}")
 
 
-def build_image_ref(case, ctx):
+def build_image_ref(case: TemplateCase, ctx: BuildContext) -> str:
     if ctx.options["image_source"] == "remote":
         return case.remote
     target = pull_ref(ctx.target(case), ctx.options)
@@ -69,7 +72,15 @@ def _record(case, ctx, kind, origin, output, parent):
     )
 
 
-def require_provenance(case, ctx, kind, digest, *, origin=None, parent=None):
+def require_provenance(
+    case: TemplateCase,
+    ctx: BuildContext,
+    kind: str,
+    digest: str,
+    *,
+    origin: str | None = None,
+    parent: str | None = None,
+) -> str:
     path = _path(case, ctx, kind)
     phases = "pull,flatten" if kind == "flat" else "pull,flatten,prebake"
     problem = (
@@ -117,7 +128,7 @@ def _published(dest, ctx):
     return digest
 
 
-def convert(case, ctx, bake):
+def convert(case: TemplateCase, ctx: BuildContext, bake: bool) -> int:
     target = ctx.target(case)
     kind = "e2bready" if bake else "flat"
     dest = target + SUFFIX[kind]

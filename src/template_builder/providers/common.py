@@ -1,15 +1,21 @@
 """Shared validation and atomic state persistence."""
 
+from __future__ import annotations
+
 import argparse
+import http.client
 import json
 import math
 import re
 import tempfile
+from collections.abc import Collection, Mapping
 from pathlib import Path
+from typing import Any
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 
-def save_json(path, data):
+def save_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
         tmp = Path(f.name)
@@ -20,7 +26,7 @@ def save_json(path, data):
         tmp.unlink(missing_ok=True)
 
 
-def valid_url(value, *, allow_path=False):
+def valid_url(value: str | None, *, allow_path: bool = False) -> bool:
     try:
         url = urlsplit(value)
         return bool(
@@ -44,7 +50,7 @@ def positive_int(value: str) -> int:
     return number
 
 
-def validate(options, defaults, nullable=()):
+def validate(options: Mapping[str, Any], defaults: Mapping[str, Any], nullable: Collection[str] = ()) -> list[str]:
     problems = []
     for key, value in options.items():
         if key not in defaults:
@@ -85,7 +91,7 @@ class ApiError(ValueError):
         super().__init__(f"API request failed ({self.status or type(cause).__name__})")
 
 
-def api_json(url, key, body=None, timeout=30):
+def api_json(url: str, key: str | None, body: Any = None, timeout: float = 30) -> Any:
     import urllib.request
 
     request = urllib.request.Request(
@@ -99,7 +105,9 @@ def api_json(url, key, body=None, timeout=30):
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return json.loads(response.read() or b"{}")
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            if isinstance(exc, HTTPError):
+                exc.close()
             error = ApiError(exc)
             if body is not None or attempt == 2 or error.status not in (429, 500, 502, 503, 504):
                 raise error from None

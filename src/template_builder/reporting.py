@@ -1,11 +1,18 @@
 """Failure history and reproducible retry commands for template-builder."""
 
+from __future__ import annotations
+
 import collections
 import json
 import logging
 import shlex
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
+from template_builder.contracts import BuildContext, TemplateCase
+from template_builder.pipeline import RunSummary
+from template_builder.providers.network import PROXY_OPTIONS
 from template_builder.runner import redact
 
 logger = logging.getLogger(__name__)
@@ -38,7 +45,7 @@ def _update_failures(path, cases, phases, failures):
         path.unlink(missing_ok=True)
 
 
-def retry_command(ctx, raw, names, phases):
+def retry_command(ctx: BuildContext, raw: Mapping[str, Any], names: Collection[str], phases: Sequence[str]) -> str:
     # Preserve explicitly supplied options, including negative booleans and repeated values.
     # Let build.yaml and environment defaults resolve normally. Never copy the environment.
     args = [
@@ -57,6 +64,8 @@ def retry_command(ctx, raw, names, phases):
         str(ctx.artifacts_root.resolve()),
     ]
     for key, value in raw.items():
+        if key in PROXY_OPTIONS:
+            continue
         if key not in ctx.options and key not in ("jobs", "mapping_out", "image"):
             continue
         flag = key.replace("_", "-")
@@ -70,7 +79,7 @@ def retry_command(ctx, raw, names, phases):
     return redact(shlex.join(args))
 
 
-def report_summary(ctx, cases, summary, raw):
+def report_summary(ctx: BuildContext, cases: list[TemplateCase], summary: RunSummary, raw: Mapping[str, Any]) -> None:
     counts = collections.Counter(summary.statuses.values())
     if ctx.logs_dir is not None:
         _update_failures(ctx.logs_dir / "failures.json", cases, ctx.phases, summary.failures)
@@ -86,6 +95,10 @@ def report_summary(ctx, cases, summary, raw):
         if failure.phase == "push":
             logger.error(REGISTRY_HELP)
     if summary.failures:
+        if any(key in raw for key in PROXY_OPTIONS):
+            logger.warning(
+                "Retry omits explicit proxy values. Restore them via the environment or CLI before retrying."
+            )
         if ctx.force:
             logger.warning("Retry omits --force. Check existing jobs and images before forcing a rebuild.")
         for index, phase in enumerate(ctx.phases):

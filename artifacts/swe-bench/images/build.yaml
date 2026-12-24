@@ -6,7 +6,7 @@ aenv:
   timeout: 1800
 # cubesandbox:
 #   registry: <registry-reachable-by-cubemaster>/swerebench
-#   cube_url: http://<cubemaster>:8080
+#   cube_url: http://<cubemaster>:8089
 #   envd_image: ghcr.io/tencentcloud/cubesandbox-base:2026.16
 #   apt_mirror: http://mirror.internal/ubuntu
 #   apt_base_only: false

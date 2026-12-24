@@ -1,10 +1,14 @@
 """Regression tests for provider protocols, retries, and offline planning."""
 
+import http.client
+import io
 import json
 import subprocess
 import sys
 import urllib.request
 from types import SimpleNamespace
+from unittest.mock import Mock
+from urllib.error import HTTPError
 
 import pytest
 
@@ -12,9 +16,97 @@ from template_builder import cli
 from template_builder.contracts import TemplateCase
 from template_builder.providers import cubesandbox as cube
 from template_builder.providers import e2b
+from template_builder.providers.common import ApiError, api_json
 from template_builder.runner import Runner
 
 CASE = TemplateCase("demo", ("sample.json",), "registry/source:v1", "arm64")
+
+
+@pytest.mark.parametrize("error", [http.client.IncompleteRead(b""), http.client.BadStatusLine("malformed")])
+def test_api_wraps_broken_http_responses(monkeypatch, error):
+    request = Mock(side_effect=error)
+    monkeypatch.setattr(urllib.request, "urlopen", request)
+    with pytest.raises(ApiError, match=type(error).__name__):
+        api_json("https://api.invalid", None, {"requestID": "r1"})
+    request.assert_called_once()
+
+
+def test_api_closes_http_error_before_retry(monkeypatch):
+    stream = io.BytesIO(b"failed")
+    error = HTTPError("https://api.invalid", 503, "unavailable", {}, stream)
+    monkeypatch.setattr(urllib.request, "urlopen", Mock(side_effect=[error, io.BytesIO(b'{"ok":true}')]))
+
+    def check_closed(delay):
+        assert stream.closed
+
+    monkeypatch.setattr("time.sleep", check_closed)
+    assert api_json(error.url, None) == {"ok": True}
+
+
+def test_cube_build_injects_build_args_and_proxy(ctx, monkeypatch):
+    proxy = "http://user:password@127.0.0.1:9000"
+    ctx.options.update(http_proxy=proxy, apt_mirror="http://mirror.invalid", apt_base_only=True)
+    ctx.log_path = lambda case: ctx.logs_dir / "build.log"
+    monkeypatch.setattr(cube.runner, "arch_ok", lambda *args: True)
+    run = Mock()
+    monkeypatch.setattr(ctx.runner, "run", run)
+    assert cube.cube_build(CASE, ctx) == 0
+    folder = ctx.build_dir / CASE.template
+    dockerfile = (folder / "Dockerfile").read_text()
+    assert "COPY --from=base /usr/bin/envd /usr/bin/envd" in dockerfile
+    assert (folder / ".dockerignore").read_text() == "*\n!Dockerfile\n"
+    cmd = run.call_args.args[0]
+    assert cmd[:4] == ["docker", "build", "--platform", "linux/arm64"]
+    assert cmd[-1] == str(folder) and cmd[cmd.index("--network") + 1] == "host"
+    args = [cmd[i + 1] for i, value in enumerate(cmd) if value == "--build-arg"]
+    assert {"APT_MIRROR=http://mirror.invalid", "APT_BASE_ONLY=1", "SOURCE_IMAGE=" + CASE.remote} <= set(args)
+    assert "HTTP_PROXY" in args and "http_proxy" in args
+    assert run.call_args.kwargs["env"]["HTTP_PROXY"] == proxy
+    assert "password" not in dockerfile + " ".join(cmd)
+
+
+@pytest.mark.parametrize("handler", [cube.cube_build, cube.cube_smoke])
+def test_cube_rejects_wrong_arch_before_docker_actions(ctx, monkeypatch, handler):
+    monkeypatch.setattr(cube.runner, "arch_ok", lambda *args: False)
+    monkeypatch.setattr(ctx.runner, "run", lambda *a, **kw: pytest.fail("unexpected docker action"))
+    with pytest.raises(ValueError, match="architecture mismatch"):
+        handler(CASE, ctx)
+    assert not (ctx.build_dir / CASE.template).exists()
+
+
+@pytest.mark.parametrize("mode", ["ready", "timeout", "start-error"])
+def test_cube_smoke_polls_health_and_always_removes_container(ctx, monkeypatch, mode):
+    ctx.log_path = lambda case: ctx.logs_dir / "smoke.log"
+    ctx.options["smoke_timeout"] = 1
+    monkeypatch.setattr(cube.runner, "arch_ok", lambda *args: True)
+    monkeypatch.setattr(cube, "time", SimpleNamespace(monotonic=iter([0, 0.5, 1]).__next__, sleep=lambda _: None))
+    calls = []
+    health = iter(["503", "204" if mode == "ready" else "503"])
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        assert kwargs["timeout"] == 1
+        if cmd[1] == "start" and mode == "start-error":
+            raise OSError("start failed")
+        out = "cid" if cmd[1] == "create" else ""
+        if cmd[-1].endswith("/health"):
+            out = next(health)
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    monkeypatch.setattr(ctx.runner, "run", run)
+    if mode == "ready":
+        assert cube.cube_smoke(CASE, ctx) == 0
+        assert "envd -version" in calls[-2][-1]
+    elif mode == "timeout":
+        with pytest.raises(TimeoutError, match="204"):
+            cube.cube_smoke(CASE, ctx)
+    else:
+        with pytest.raises(OSError, match="start failed"):
+            cube.cube_smoke(CASE, ctx)
+    assert calls[0] == ["docker", "create", "--network", "none", ctx.target(CASE)]
+    assert calls[1] == ["docker", "start", "cid"]
+    assert sum(cmd[-1].endswith("/health") for cmd in calls) == (0 if mode == "start-error" else 2)
+    assert calls[-1] == ["docker", "rm", "-f", "cid"]
 
 
 @pytest.mark.parametrize(
@@ -225,6 +317,7 @@ def test_aenv_selected_duplicates_and_skip(monkeypatch):
 def test_bounded_read_retry(monkeypatch, code, body, attempts):
     import time
     from urllib.error import HTTPError
+
     from template_builder.providers.common import ApiError, api_json
 
     calls = []
@@ -304,6 +397,7 @@ def test_group_only_user_is_not_empty():
 def test_pipe_failure_tail(tmp_path, monkeypatch, producer):
     import subprocess
     import sys
+
     from template_builder.runner import Runner
 
     monkeypatch.setenv("E2B_API_KEY", "secret-value")

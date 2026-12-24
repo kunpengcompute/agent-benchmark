@@ -112,16 +112,11 @@ def dataset_trajectory_dir(traces_dir: Path, arch: str | None = None) -> Path:
         return traces_dir / "replays"
     if not isinstance(directories, dict):
         raise ValueError(f"{traces_dir}/dataset.yaml: trajectory_dirs must map architectures to directory names")
-    if arch is None:
-        machine = platform.machine().lower()
-        architecture = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "x86", "amd64": "x86"}.get(machine, machine)
-        arch_label = machine
-    else:
-        architecture = normalize_arch(arch)
-        arch_label = arch
+    architecture = host_arch() if arch is None else normalize_arch(arch)
     if architecture not in directories:
         raise ValueError(
-            f"replay scenario {traces_dir.name!r} has no trajectory directory for architecture {arch_label!r}"
+            f"replay scenario {traces_dir.parent.name!r} has no trajectory directory for architecture "
+            f"{arch or architecture!r}"
         )
     directory = directories[architecture]
     if not isinstance(directory, str) or not SCENARIO_NAME.fullmatch(directory):

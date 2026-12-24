@@ -15,6 +15,27 @@ from template_builder.providers import e2b
 CASE = TemplateCase("demo", ("a.json",), "source/repo:v1", "arm64")
 
 
+def test_manifest_timeout_uses_reachable_publisher(ctx, monkeypatch):
+    publisher = "push.example/repo:v1"
+    backend = "pull.example/repo:v1"
+    digest = "sha256:" + "a" * 64
+    calls = []
+
+    def inspect(args, **kw):
+        calls.append(args[-1])
+        assert kw["timeout"] == 120
+        if args[-1] == backend:
+            return subprocess.CompletedProcess(args, 124, "", "timeout after 120s")
+        descriptor = dict(digest=digest, platform=dict(os="linux", architecture="arm64"))
+        return subprocess.CompletedProcess(args, 0, json.dumps({"Descriptor": descriptor}), "")
+
+    monkeypatch.setattr(ctx.runner, "run", inspect)
+    assert runner.published_digest(publisher, backend, ctx) == digest
+    assert calls == [backend, publisher]
+    with pytest.raises(runner.RegistryUnreachable, match="timed out"):
+        runner.published_digest(backend, backend, ctx)
+
+
 def test_registry_platform(ctx, monkeypatch):
     def descriptor(cpu):
         return {"Descriptor": {"digest": "sha256:" + cpu, "platform": {"os": "linux", "architecture": cpu}}}
