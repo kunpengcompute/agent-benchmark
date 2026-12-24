@@ -1,5 +1,6 @@
 """Offline regressions for e2b resume."""
 
+import http.client
 import json
 from urllib.error import HTTPError
 
@@ -248,6 +249,42 @@ def test_v2_status_requires_config_before_marker_and_image_lookup(monkeypatch, c
     args = ["--scenario", "osworld", "--provider", "e2b", "--image-source", "remote", "--e2b-api-version", "v2"]
     assert cli.main([*args, "--status"]) == 1
     assert missing in caplog.text
+
+
+@pytest.mark.parametrize("error", [http.client.IncompleteRead(b"partial", 5), http.client.BadStatusLine("bad reply")])
+def test_status_continues_after_broken_manifest_response(ctx, monkeypatch, caplog, error):
+    caplog.set_level("INFO")
+    ctx.options = dict(e2b.DEFAULTS, image_source="remote")
+    other = TemplateCase("other", ("b.json",), "source/other:v1", "arm64")
+    cases = [CASE, other]
+    cfg = dict(env=[], workdir="/", user="root", digest="config")
+    configs = {f"arm64|{case.remote}": cfg for case in cases}
+    info = dict(buildStatus="ready", buildID="build", cpuCount=2, memoryMB=4096)
+    monkeypatch.setattr(e2b, "_existing", lambda *_: {case.template: info for case in cases})
+    monkeypatch.setattr(e2b, "_configs", lambda *_: configs)
+    e2b.save_json(
+        e2b._marker(other, ctx),
+        dict(
+            method=e2b.APPLY_METHOD,
+            build_id="build",
+            spec=e2b.runtime_spec(cfg),
+            image=other.remote,
+            image_digest="config",
+            manifest_digest="manifest",
+        ),
+    )
+
+    def fetch(remote, arch, registry_http, *, manifest_only):
+        assert manifest_only
+        if remote == CASE.remote:
+            raise error
+        return dict(digest="config", manifest_digest="manifest")
+
+    monkeypatch.setattr(e2b, "fetch_image_config", fetch)
+    assert e2b._report(cases, ctx, status=True) == 1
+    assert "unverified demo" in caplog.text
+    assert "ready other" in caplog.text
+    assert "bad reply" not in caplog.text
 
 
 @pytest.mark.parametrize("ssl_reason", ["WRONG_VERSION_NUMBER", "HTTP_REQUEST"])

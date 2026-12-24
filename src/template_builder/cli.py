@@ -14,7 +14,7 @@ from template_builder.contracts import BuildContext, TemplateCase, TerminalComma
 from template_builder.pipeline import run_pipeline, validate_provider_contract
 from template_builder.providers import REGISTRY, ProviderSpec
 from template_builder.providers.common import positive_int as _positive_int
-from template_builder.providers.network import PROXY_OPTIONS, proxy_secrets, warn_missing_network
+from template_builder.providers.network import PROXY_OPTIONS, proxy_secrets, pull_ref, warn_missing_network
 from template_builder.reporting import REGISTRY_HELP, report_summary
 from template_builder.runner import Runner, redact
 
@@ -496,6 +496,8 @@ def _main(argv: Sequence[str] | None, registry: Mapping[str, ProviderSpec] | Non
                 target = case.remote
             else:
                 target = ctx.target(case)
+                if module.BUILD_PHASE in phases:
+                    target = pull_ref(target, ctx.options)
             logger.info(
                 "%s replays=%d remote=%s target=%s",
                 case.template,

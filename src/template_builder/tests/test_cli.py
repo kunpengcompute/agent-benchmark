@@ -299,6 +299,31 @@ def test_missing_registry_reports_actionable_setup(tmp_path, caplog):
 
 
 @pytest.mark.parametrize(
+    "provider,phases,prefix,expected",
+    [
+        ("aenv", "pull", "--pull-registry", "swr/a:v1"),
+        ("aenv", "push,tag", "--pull-registry", "push.invalid/ns/a:v1"),
+        ("aenv", "aenv", "--pull-registry", "pull.invalid/team/a:v1"),
+        ("aenv-go", "aenv,push", "--pull-registry", "pull.invalid/team/a:v1"),
+        ("aenv", "aenv", None, "push.invalid/ns/a:v1"),
+        ("cubesandbox", "pull", "--pull-registry", "swr/a:v1"),
+        ("cubesandbox", "build,smoke,push", "--pull-registry", "push.invalid/ns/a:v1-cube-envd"),
+        ("cubesandbox", "cube", "--pull-registry", "pull.invalid/team/a:v1-cube-envd"),
+        ("cubesandbox", "cube,push", "--cube-registry", "pull.invalid/team/a:v1-cube-envd"),
+        ("cubesandbox", "cube", None, "push.invalid/ns/a:v1-cube-envd"),
+    ],
+)
+def test_list_uses_backend_prefix_only_for_registration(tmp_path, caplog, provider, phases, prefix, expected):
+    args = ["--artifacts-root", str(_scenario(tmp_path)), "--scenario", "demo", "--provider", provider, "--list"]
+    if phases != "pull":
+        args.extend(["--registry", "push.invalid/ns"])
+    if prefix:
+        args.extend([prefix, "pull.invalid/team/"])
+    assert cli.main([*args, "--phase", phases]) == 0
+    assert any(r.message.endswith(f" target={expected}") for r in caplog.records)
+
+
+@pytest.mark.parametrize(
     "phases,source,expected",
     [
         ("pull", "flat", "swr/a:v1"),

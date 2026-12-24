@@ -121,7 +121,9 @@ AgentENV checks selected names when the aenv phase runs. Ready templates skip pu
 
 Use `--check-config` without a scenario to check local tools and settings for CubeSandbox. The `cube` phase can run independently with a published image of verified platform and digest.
 
-For E2B, `--list` reports the `target` of the last phase in execution order. A pull-only plan shows the source image. `tag,push` shows the publisher address with the original tag. `flatten` and `prebake` show the published references ending in `-flat` and `-e2bready` respectively. When the plan includes `e2b`, the target is the backend image selected by `--image-source`. `--pull-registry` only changes the prefix the backend uses to fetch published images.
+`--list` reports the `target` of the last phase in execution order. A pull-only plan shows the source image. Image builds and pushes show the publisher address. When the plan includes template registration, AgentENV and CubeSandbox show the backend pull address with the prefix from `--pull-registry`. CubeSandbox also accepts `--cube-registry`. The list shows the tag. CubeSandbox verifies and pins the digest during registration.
+
+For E2B, `tag,push` shows the publisher address with the original tag. `flatten` and `prebake` show the published references ending in `-flat` and `-e2bready` respectively. When the plan includes `e2b`, the target is the backend image selected by `--image-source`. `--pull-registry` only changes the prefix the backend uses to fetch published images.
 
 CubeSandbox pull needs Docker and the source image. Build, smoke and push also need a destination prefix. Only cube requires `--cube-url` or `CUBE_MASTER_URL`. On a dedicated build host, run the following commands.
 
@@ -291,7 +293,7 @@ To use the original image directly, run `template-builder --scenario swe-bench -
 
 `--image-source remote --check-config` checks direct builds by default. Explicit `--phase flatten` still requires a push prefix. E2B v2 ignores trailing slashes on saved endpoints while preserving the gateway path. It checks any local identity checksum before querying the server.
 
-E2B pins the platform manifest digest for builds. `--status` uses the same checks and exits nonzero if verification fails. The source registry must be reachable by default. With `--local-config`, first verify the local source image. Publishing images and verifying published results require Docker.
+E2B pins the platform manifest digest for builds. `--status` uses the same checks. If a registry truncates a response or returns an invalid HTTP status line during manifest verification, the command reports `unverified` for that template, checks the remaining templates and exits with code 1. The source registry must be reachable by default. With `--local-config`, first verify the local source image. Publishing images and verifying published results require Docker.
 
 E2B stores the source, configuration digest, conversion settings and published digest for `flat` and `e2bready` in `images/state/e2b/<arch>/images/<kind>/<template>.json`. When splitting stages across hosts, transfer the corresponding trusted records and keep the publisher prefix, architecture and conversion settings consistent. If an old image lacks a record or its digest changes, verify both repositories and use `--template <template> --phase pull,flatten,e2b --refresh-config --force` with the original options. For `--image-source e2bready` use `--phase pull,flatten,prebake,e2b`. Running `--phase e2b --force` alone still checks provenance.
 

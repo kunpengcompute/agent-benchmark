@@ -121,7 +121,9 @@ AgentENV 在包含 `aenv` 阶段时查询模板。就绪项跳过拉取、打标
 
 CubeSandbox 可在不指定场景时用 `--check-config` 检查本机工具和配置。单独执行 `cube` 阶段可使用平台及摘要均已验证的远端镜像。
 
-E2B 的 `--list` 按实际执行顺序显示最后一个阶段的 `target`。仅执行 `pull` 时显示源镜像。`tag,push` 显示推送地址和原标签，`flatten` 和 `prebake` 分别显示带 `-flat` 和 `-e2bready` 后缀的发布地址。计划包含 `e2b` 时，显示由 `--image-source` 选择的后端拉取地址。`--pull-registry` 只替换后端访问已发布镜像时使用的前缀。
+`--list` 按执行顺序显示最后一个阶段的 `target`。仅执行 `pull` 时显示源镜像。构建或推送镜像时显示发布地址。计划包含模板注册阶段时，AgentENV 和 CubeSandbox 显示后端拉取地址，采用 `--pull-registry` 指定的前缀。CubeSandbox 也支持 `--cube-registry`。列表保留镜像标签，实际注册 CubeSandbox 模板时再核验并固定摘要。
+
+E2B 的 `tag,push` 显示推送地址和原标签，`flatten` 和 `prebake` 分别显示带 `-flat` 和 `-e2bready` 后缀的发布地址。计划包含 `e2b` 时，显示由 `--image-source` 选择的后端拉取地址。`--pull-registry` 只替换后端访问已发布镜像时使用的前缀。
 
 CubeSandbox 的 `pull` 只需 Docker 和源镜像，`build`、`smoke`、`push` 还需目标仓库前缀。只有 `cube` 阶段要求 `--cube-url` 或 `CUBE_MASTER_URL`。例如在独立构建机上执行以下命令。
 
@@ -291,7 +293,7 @@ E2B 若直接使用原始远端镜像，可运行 `template-builder --scenario s
 
 `--image-source remote --check-config` 默认按直接构建检查。显式选择 `--phase flatten` 仍需推仓前缀。v2 读取旧记录时忽略服务地址末尾的斜杠，保留网关路径。若存在身份校验和，先在本地核对，再查询服务端。
 
-E2B 构建按目标架构的清单摘要固定镜像。`--status` 使用同样的校验，无法核实时返回非零。默认需要访问源仓库；`--local-config` 改用本地源镜像，需要先保证本地镜像正确。发布镜像和校验发布结果需要 Docker。
+E2B 构建按目标架构的清单摘要固定镜像。`--status` 使用同样的校验。复核镜像清单时，若仓库响应被截断或 HTTP 状态行异常，当前模板标记为 `unverified`，其余模板继续检查，命令最终返回 1。默认需要访问源仓库。`--local-config` 改用本地源镜像，需要先保证本地镜像正确。发布镜像和校验发布结果需要 Docker。
 
 E2B 的 `flat` 和 `e2bready` 在 `images/state/e2b/<arch>/images/<类型>/<模板>.json` 记录来源、配置摘要、转换参数和发布摘要。分机构建时同步可信的对应记录，并保持镜像前缀、架构和转换参数一致。旧镜像缺少记录或摘要变化时，核对源和目标后，在原命令中指定 `--template <模板> --phase pull,flatten,e2b --refresh-config --force`。使用 `--image-source e2bready` 时改为 `--phase pull,flatten,prebake,e2b`。单独运行 `--phase e2b --force` 不能绕过来源检查。
 

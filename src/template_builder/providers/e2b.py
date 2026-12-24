@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import importlib.util
 import json
 import logging
@@ -541,8 +542,10 @@ def _report(cases, ctx, status):
             if state == "ready":
                 try:
                     state, _ = _checked_state(case, ctx, cfg, spec, info)
-                except (ValueError, OSError, KeyError) as exc:
-                    logger.error("%s: cannot verify image: %s", case.template, runner.redact(exc))
+                except (ValueError, OSError, KeyError, http.client.HTTPException) as exc:
+                    # A broken registry response affects only this template. Do not log raw status lines.
+                    detail = type(exc).__name__ if isinstance(exc, http.client.HTTPException) else runner.redact(exc)
+                    logger.error("%s: cannot verify image: %s", case.template, detail)
                     state = "unverified"
             logger.info("%s %s %s", state, case.template, info.get("templateID", ""))
             if state != "ready":

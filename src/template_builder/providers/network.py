@@ -126,7 +126,8 @@ def validate_network(options: Mapping[str, Any]) -> list[str]:
 
 
 def pull_ref(ref: str, options: Mapping[str, Any]) -> str:
-    prefix = options.get("pull_registry")
+    """Resolve the backend's image reference, including the legacy CubeSandbox prefix."""
+    prefix = options.get("cube_registry") or options.get("pull_registry")
     return prefix.rstrip("/") + "/" + ref.rsplit("/", 1)[-1] if prefix else ref
 
 

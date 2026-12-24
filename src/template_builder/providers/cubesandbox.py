@@ -19,7 +19,7 @@ from urllib.parse import urlencode
 from template_builder import runner
 from template_builder.contracts import BuildContext, PhaseOutcome, TemplateCase
 from template_builder.providers.common import ApiError, api_json, positive_int, save_json, valid_url, validate
-from template_builder.providers.network import APT, PROXY_OPTIONS, docker_network, validate_network
+from template_builder.providers.network import APT, PROXY_OPTIONS, docker_network, pull_ref, validate_network
 
 logger = logging.getLogger(__name__)
 PHASES = DEFAULT_PHASES = ("pull", "build", "smoke", "push", "cube")
@@ -246,8 +246,7 @@ def _digest(case, ctx):
         raise TimeoutError(f"docker image inspect timed out for {target}")
     repository = target.rsplit(":", 1)[0]
     insecure = ctx.options["registry_http"]
-    prefix = ctx.options.get("cube_registry") or ctx.options.get("pull_registry")
-    remote = prefix.rstrip("/") + "/" + target.rsplit("/", 1)[-1] if prefix else target
+    remote = pull_ref(target, ctx.options)
     sha = runner.published_digest(target, remote, ctx)
     if not sha:
         raise ValueError(f"no published image for {target}; run the push phase first{runner.registry_hint(ctx)}")
