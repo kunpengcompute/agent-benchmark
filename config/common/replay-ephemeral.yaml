@@ -63,7 +63,7 @@ agentsandbox:
   # context: ""                        # kubeconfig context ("" -> current)
   # resources: {cpu: "2", memory: "2Gi"}   # container requests+limits
   # runtime_class_name: "gvisor"       # isolation runtime (gvisor/kata), "" -> cluster default
-  # image_pull_policy: "IfNotPresent"  # "" -> kubelet default
+  image_pull_policy: "IfNotPresent"    # untagged images (swb-*) default to Always otherwise; preloaded images need IfNotPresent
   container_command: ["sleep", "infinity"]  # keep-alive: images whose default CMD exits without a TTY (python3, /bin/bash) crash-loop without it
   # pod_container: ""                  # pod container the exec stream runs in; "" -> single-container pods
   # ready_timeout: 300                 # sec to wait for the Sandbox CR Ready condition (raise for big fleets)
