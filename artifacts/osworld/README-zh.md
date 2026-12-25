@@ -39,36 +39,40 @@ python artifacts/osworld/images/build-template.py  # inspect -> tag -> push -> a
 
 ## 4. 配置
 
-复用共享 profile，场景放在命令行：
+模式 → 配置文件（数据集通过 `--scenario osworld` 选择，或在复制的 sweep 配置里写 `scenario: osworld`）：
 
-```bash
-config/common/replay-ephemeral.yaml + --scenario osworld
-```
+- `lifecycle` → `config/common/replay.yaml`
+- `exec_ephemeral`（ephemeral） → `config/common/replay-ephemeral.yaml`
 
 配置里**不要**写 `replay.trajectory_dir` / `replay.template_manifest`：显式 pool 会绕过场景，架构自动选择也随之失效。
 
 ## 5. 跑法
 
 ```bash
-# 1) 连通性 / 小规模：1 个槽位，思考时间压缩
-bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario osworld -n 1 --test-duration 600
+# 统一入口：oversub-bench --sweep-config + --scenario osworld
+# ephemeral —— base 配置 config/common/replay-ephemeral.yaml
+oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml --scenario osworld
+# lifecycle —— base 配置 config/common/replay.yaml
+oversub-bench --sweep-config config/oversub/lifecycle-1to6.yaml --scenario osworld
 
-# 2) 逐条验证：replay.multiplier: 1，每条轨迹各跑一次
-bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario osworld -n 18
+# 命令行覆盖单个旋钮（CLI 优先于 sweep 配置）
+oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml --scenario osworld \
+  --ratios 1,2 --multiplier 1 --test-duration <秒>
 
-# 3) 超分扫描（N 默认取 base profile 的 384）
-oversub-bench --provider aenv --sweep-config config/oversub/exec-ephemeral-1to3.yaml --scenario osworld
+# 可选：单次冒烟 / 逐条验证（直接 bench-core）
+bench-core --provider aenv-go --config config/common/replay-ephemeral.yaml --scenario osworld -n 1 --test-duration 600
+bench-core --provider aenv-go --config config/common/replay-ephemeral.yaml --scenario osworld -n 18
 ```
 
-配置是 `config/common/replay-ephemeral.yaml`；`--scenario osworld` 选择本数据集。常改的键：
+ephemeral 配置是 `config/common/replay-ephemeral.yaml`（lifecycle 用 `config/common/replay.yaml`）；`--scenario osworld` 选择本数据集。常改的键：
 
 - `replay.scenario` —— 改成 `osworld`，就不用每条命令都带 `--scenario`。
 - `replay.delay_scale` —— 保持 `1.0`（出厂默认），按录制思考时间回放。
 - `replay.multiplier` —— `1` 表示每个槽位只跑一条轨迹（18 条任务在 384 槽位间复用），`2`（出厂默认）用于吞吐。
 - `test.duration` —— 时间窗，必须覆盖一条轨迹的录制时长（每条 342 步）。
-- `sandbox.total_count` —— 优先用 `-n`：它在配置校验之后生效，所以出厂 384 也能 `-n 18`。如果直接改 YAML 的 `total_count`，要同时把 `replay.running_concurrency` 降到 ≤ 它。
+- `sandbox.total_count` —— 优先用 `-n`：它在配置校验之后生效，所以出厂 384 也能 `-n 18`。直接改 YAML 的 `total_count` 也可以（exec_ephemeral 不需要写 `replay.running_concurrency`）。
 
-扫描配置复制 `config/oversub/exec-ephemeral-1to3.yaml`，改 `scenario: osworld`、`ratios`（k 值）、`multiplier`（M；干净的单槽位一遍用 1）、`test_duration`、`provider`。`running_concurrency` 不用写：它默认取 base profile 的 384，384 个槽位会重复回放 18 条任务池。对应的 CLI 覆盖是 `--scenario osworld --ratios 1,2,3 --multiplier 1 --test-duration <秒>`。
+扫描时可以直接在命令行加 `--scenario osworld`（如上），也可以复制 `config/oversub/exec-ephemeral-1to3.yaml` 后改 `scenario: osworld`、`ratios`（k 值）、`multiplier`（M；干净的单槽位一遍用 1）、`test_duration`、`provider`。profile 里 `running_concurrency: 384`（ratio 基准）已固定，只有要改基线时才动它；384 个槽位会重复回放 18 条任务池。对应的 CLI 覆盖是 `--scenario osworld --ratios 1,2,3 --multiplier 1 --test-duration <秒>`。
 
 不要写 `replay.trajectory_dir` 或 `replay.template_manifest`：显式 pool 会绕过场景，架构自动选择也随之失效。
 

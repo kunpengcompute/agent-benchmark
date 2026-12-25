@@ -15,7 +15,7 @@ import threading
 import time
 
 from bench_core.admission import Admission
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.observability.lifecycle_series import LifecycleSeriesWriter
 from bench_core.observability.snapshot_scanner import SnapshotSizeScanner
 from bench_core.schemas import BenchSandbox
@@ -46,14 +46,15 @@ class TaskManager:
 
     def __init__(
         self,
-        config: KernelConfig,
+        config: EngineConfig,
         sandbox_states: dict[int, BenchSandbox],
         stop_event: threading.Event,
         provider: EnvironmentProvider,
         *,
         series: LifecycleSeriesWriter | None = None,
         admission: Admission | None = None,
-        launch_pacer=None,
+        create_gate=None,
+        trajectory_queue=None,
         scanner: SnapshotSizeScanner | None = None,
     ):
         self.config = config
@@ -63,7 +64,8 @@ class TaskManager:
         self.series = series
         self.scanner = scanner
         self.admission = admission
-        self.launch_pacer = launch_pacer
+        self.create_gate = create_gate
+        self.trajectory_queue = trajectory_queue
         self.runners: list[threading.Thread] = []
         self.warmup_runners: list[threading.Thread] = []
         # Import the active workflow's task_runner module so its spec self-registers
@@ -84,7 +86,8 @@ class TaskManager:
             round_id=round_id,
             series=self.series,
             admission=self.admission,
-            launch_pacer=self.launch_pacer,
+            create_gate=self.create_gate,
+            trajectory_queue=self.trajectory_queue,
             scanner=self.scanner,
         )
 

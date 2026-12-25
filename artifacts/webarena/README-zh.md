@@ -45,22 +45,40 @@ python artifacts/webarena/images/build-template.py
 
 ## 4. 配置
 
-`config/common/webarena-replay.yaml` 设置 `replay.scenario: webarena`、`template: browser-webarena`、`mode: exec_ephemeral`、`multiplier: 2`、`target_host: null`、`site_preflight: true`。
+本场景的模式 → 配置文件：
+
+- `lifecycle` → `config/common/replay.yaml` + `--scenario webarena`
+- `exec_ephemeral`（ephemeral） → `config/common/webarena-replay.yaml`
+
+`config/common/webarena-replay.yaml` 设置 `replay.scenario: webarena`、`template: browser-webarena`、`mode: exec_ephemeral`、`multiplier: 2`、`action_timeout: 800`、`create_batch.interval_sec: 0.2`、`target_host: null`、`site_preflight: true`。
 
 ## 5. 跑法
 
 ```bash
-# 连通性 / 小规模
-REPLAY_TARGET_HOST=<站点IP> bench-core --provider aenv --config config/common/webarena-replay.yaml -n 8
+# 统一入口：oversub-bench --sweep-config
+# lifecycle —— base 配置 config/common/replay.yaml，数据集用 --scenario webarena
+REPLAY_TARGET_HOST=<站点IP> oversub-bench \
+  --sweep-config config/oversub/lifecycle-1to6.yaml \
+  --scenario webarena
 
-# 逐条验证：把 replay.multiplier 改成 1，再让 28 条各跑一次
-REPLAY_TARGET_HOST=<站点IP> bench-core --provider aenv --config config/common/webarena-replay.yaml -n 28
+# ephemeral —— 共享 exec_ephemeral profile 指向 WebArena base 配置 + 数据集
+REPLAY_TARGET_HOST=<站点IP> oversub-bench \
+  --sweep-config config/oversub/exec-ephemeral-1to3.yaml \
+  --config config/common/webarena-replay.yaml \
+  --scenario webarena
 
-# 超分扫描
-REPLAY_TARGET_HOST=<站点IP> oversub-bench --sweep-config config/oversub/webarena-exec-ephemeral-1to3.yaml
+# 命令行覆盖扫描旋钮（CLI 优先于 sweep 配置）
+REPLAY_TARGET_HOST=<站点IP> oversub-bench \
+  --sweep-config config/oversub/exec-ephemeral-1to3.yaml \
+  --config config/common/webarena-replay.yaml \
+  --scenario webarena --ratios 1,2 --test-duration 3600
+
+# 可选：单次冒烟 / 逐条验证（直接 bench-core）
+REPLAY_TARGET_HOST=<站点IP> bench-core --provider aenv-go --config config/common/webarena-replay.yaml -n 8
+REPLAY_TARGET_HOST=<站点IP> bench-core --provider aenv-go --config config/common/webarena-replay.yaml -n 28   # 需 replay.multiplier: 1
 ```
 
-标准的 1:1 超分基线是 **384 个沙箱**（1.5 TiB 主机 / 每沙箱 4 GiB）。`config/common/webarena-replay.yaml` 声明 `total_count: 384` / `running_concurrency: 384`，sweep 继承 N=384，因此 ratio k 时 `total_count = k × 384`，384 个槽位会重复回放 28 条任务池。
+标准的 1:1 超分基线是 **384 个沙箱**（1.5 TiB 主机 / 每沙箱 4 GiB）。`config/common/webarena-replay.yaml` 声明 `total_count: 384`；共享扫描 profile 固定 `running_concurrency: 384` 作为 ratio 基准，因此 ratio k 时 `total_count = k × 384`，384 个槽位会重复回放 28 条任务池。`create_batch.interval_sec: 0.2`（5 个/秒）约 77 s 拉起全量。
 
 `target_host` 必须是裸 IP 或主机名——不带端口、不带路径。默认 `multiplier: 2` 时每个槽位连跑两条轨迹，`-n 14` 实测只覆盖 15/28；逐条验证请用 `multiplier: 1`。`site_preflight: true` 会在创建沙箱前探测 `:8023` / `:7770`；站点只在沙箱内可达、不在 AENV 主机上时设为 `false`。
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 import threading
 import time
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.observability.stats_collector import StatsCollector
 from bench_core.task_manager.round_robin import RoundRobinTaskManager
 from bench_core.schemas import BenchSandbox
@@ -37,7 +37,7 @@ def _states(n: int) -> dict[int, BenchSandbox]:
     return {i: _ready_sbx(i) for i in range(n)}
 
 
-def _new_stats(config: KernelConfig, states: dict[int, BenchSandbox]) -> StatsCollector:
+def _new_stats(config: EngineConfig, states: dict[int, BenchSandbox]) -> StatsCollector:
     """Collector with no background thread; start_time seeded for sane elapsed."""
     stats = StatsCollector(config, states, "fake")
     stats.start_time = time.time()
@@ -46,7 +46,7 @@ def _new_stats(config: KernelConfig, states: dict[int, BenchSandbox]) -> StatsCo
 
 class TestPrepareSandboxGroups:
     def test_even_split(self):
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="browser", round_size=2, workflow_config=BrowserConfig(browser_urls=["http://x"])
         )
         states = _states(4)
@@ -58,7 +58,7 @@ class TestPrepareSandboxGroups:
         assert [len(g) for g in mgr.sandbox_groups] == [2, 2]
 
     def test_remainder_distributed_front_loaded(self):
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="browser", round_size=2, workflow_config=BrowserConfig(browser_urls=["http://x"])
         )
         states = _states(5)
@@ -70,7 +70,7 @@ class TestPrepareSandboxGroups:
         assert [len(g) for g in mgr.sandbox_groups] == [2, 2, 1]
 
     def test_empty_when_none_ready(self):
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="browser", round_size=2, workflow_config=BrowserConfig(browser_urls=["http://x"])
         )
         states = _states(3)
@@ -86,7 +86,7 @@ class TestPrepareSandboxGroups:
 
 class TestCalculateRounds:
     def test_explicit_round_count(self):
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="browser", round_count=3, workflow_config=BrowserConfig(browser_urls=["http://x"])
         )
         mgr = RoundRobinTaskManager(
@@ -96,7 +96,7 @@ class TestCalculateRounds:
 
     def test_none_falls_back_to_large_sentinel(self):
         # round_count=None relies on the duration check in run() to stop.
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="browser", round_count=None, workflow_config=BrowserConfig(browser_urls=["http://x"])
         )
         mgr = RoundRobinTaskManager(
@@ -107,7 +107,7 @@ class TestCalculateRounds:
 
 class TestRunTwoRoundsBrowser:
     def test_runs_two_rounds_and_records_baselines(self):
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="browser",
             round_count=2,
             round_size=2,
@@ -132,7 +132,7 @@ class TestRunTwoRoundsBrowser:
         assert 1 in stats.round_snapshots
 
     def test_stops_on_stop_event(self):
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="browser",
             round_count=5,
             round_size=2,
@@ -153,7 +153,7 @@ class TestRunTwoRoundsBrowser:
         assert stats._round_start_totals == {}
 
     def test_no_groups_returns_early(self):
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="browser",
             round_count=2,
             round_size=2,
@@ -181,7 +181,7 @@ class TestRoundRobinReplayWorkflow:
         reset_pool_cache()
         fixtures_dir = pathlib.Path(__file__).parent.parent / "fixtures" / "replay"
 
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="replay",
             round_size=1,
             round_count=1,
@@ -217,7 +217,7 @@ class TestRoundRobinReplayWorkflow:
         """
         import logging
 
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type="replay",
             round_size=1,
             round_count=1,

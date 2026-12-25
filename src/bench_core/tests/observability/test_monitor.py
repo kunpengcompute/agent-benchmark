@@ -3,12 +3,12 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.observability.monitor import LogRotationConfig, MonitorConfig, MonitorController
 
 
 def test_monitor_config_defaults_when_absent():
-    cfg = KernelConfig.from_raw({"sandbox": {"total_count": 1}})
+    cfg = EngineConfig.from_raw({"sandbox": {"total_count": 1}})
     assert isinstance(cfg.monitor, MonitorConfig)
     assert cfg.monitor.enabled == "auto"
     assert cfg.monitor.vmm == "auto"
@@ -41,7 +41,7 @@ def test_monitor_config_from_raw_overrides():
             "skip_charts": True,
         },
     }
-    cfg = KernelConfig.from_raw(raw)
+    cfg = EngineConfig.from_raw(raw)
     assert cfg.monitor.enabled == "true"
     assert cfg.monitor.vmm == "qemu"
     assert cfg.monitor.interval == 5
@@ -59,7 +59,7 @@ def test_monitor_config_yaml_boolean_enabled_normalized():
     """An unquoted YAML `enabled: true` (bool True) must read as enabled, not
     str(True)="True" which misses the `== "true"` check and silently disables."""
     raw = {"sandbox": {"total_count": 1}, "monitor": {"enabled": True, "capture": True}}
-    cfg = KernelConfig.from_raw(raw)
+    cfg = EngineConfig.from_raw(raw)
     assert cfg.monitor.enabled == "true"
     assert cfg.monitor.capture == "true"
     prov = _StubProvider(name="cubesandbox", vmm_type="cubesandbox")
@@ -80,7 +80,7 @@ def _cfg(**over):
     raw = {"sandbox": {"total_count": 1}, "report": {"output_dir": "out"}}
     if over:
         raw["monitor"] = over
-    return KernelConfig.from_raw(raw)
+    return EngineConfig.from_raw(raw)
 
 
 def test_start_skips_when_no_vmm(caplog):
@@ -181,7 +181,7 @@ def test_command_hostproc_skip_stem_forwarded(monkeypatch, tmp_path):
 
 
 def test_log_rotation_config_defaults_when_absent():
-    cfg = KernelConfig.from_raw({"sandbox": {"total_count": 1}})
+    cfg = EngineConfig.from_raw({"sandbox": {"total_count": 1}})
     assert cfg.monitor.log_rotation is None
 
 
@@ -196,7 +196,7 @@ def test_log_rotation_config_from_raw_full_block():
             },
         },
     }
-    lr = KernelConfig.from_raw(raw).monitor.log_rotation
+    lr = EngineConfig.from_raw(raw).monitor.log_rotation
     assert isinstance(lr, LogRotationConfig)
     assert lr.enabled is True
     assert lr.interval_sec == 30
@@ -205,12 +205,12 @@ def test_log_rotation_config_from_raw_full_block():
 
 def test_log_rotation_config_shorthand_and_defaults():
     # `log_rotation: true` shorthand -> enabled with defaults (no events).
-    lr = KernelConfig.from_raw({"sandbox": {"total_count": 1}, "monitor": {"log_rotation": True}}).monitor.log_rotation
+    lr = EngineConfig.from_raw({"sandbox": {"total_count": 1}, "monitor": {"log_rotation": True}}).monitor.log_rotation
     assert lr is not None and lr.enabled is True
     assert lr.interval_sec == 15
     assert lr.perf_events is None
     # A present dict implies enabled; perf_events accepts a comma string too.
-    lr2 = KernelConfig.from_raw(
+    lr2 = EngineConfig.from_raw(
         {"sandbox": {"total_count": 1}, "monitor": {"log_rotation": {"perf_events": "cycles, instructions"}}}
     ).monitor.log_rotation
     assert lr2.enabled is True
@@ -219,11 +219,11 @@ def test_log_rotation_config_shorthand_and_defaults():
 
 def test_log_rotation_config_tools_parses_list_or_string():
     # tools accepts a YAML list or comma string; unknown names are dropped.
-    lr = KernelConfig.from_raw(
+    lr = EngineConfig.from_raw(
         {"sandbox": {"total_count": 1}, "monitor": {"log_rotation": {"tools": ["devkit", "perf"]}}}
     ).monitor.log_rotation
     assert lr.tools == ["devkit", "perf"]
-    lr2 = KernelConfig.from_raw(
+    lr2 = EngineConfig.from_raw(
         {"sandbox": {"total_count": 1}, "monitor": {"log_rotation": {"tools": "devkit, banana, perf"}}}
     ).monitor.log_rotation
     assert lr2.tools == ["devkit", "perf"]
@@ -232,7 +232,7 @@ def test_log_rotation_config_tools_parses_list_or_string():
 def test_log_rotation_config_invalid_tools_warns_and_drops(caplog):
     # A non-iterable tools value must warn + fall back to all tools, never
     # raise out of config parsing.
-    lr = KernelConfig.from_raw(
+    lr = EngineConfig.from_raw(
         {"sandbox": {"total_count": 1}, "monitor": {"log_rotation": {"tools": 42}}}
     ).monitor.log_rotation
     assert lr.tools is None
@@ -241,7 +241,7 @@ def test_log_rotation_config_invalid_tools_warns_and_drops(caplog):
 
 def test_log_rotation_config_intervals_accepts_uprof():
     # uprof joins devkit/ksys/perf as a valid per-tool interval key.
-    lr = KernelConfig.from_raw(
+    lr = EngineConfig.from_raw(
         {"sandbox": {"total_count": 1}, "monitor": {"log_rotation": {"intervals": {"devkit": 20, "uprof": 10}}}}
     ).monitor.log_rotation
     assert lr.intervals == {"devkit": 20, "uprof": 10}
@@ -250,14 +250,14 @@ def test_log_rotation_config_intervals_accepts_uprof():
 def test_log_rotation_config_uprof_metrics_parses_list_or_string():
     # uprof_metrics accepts a YAML list or comma string; both normalize to the
     # comma-joined str that --rotation-uprof-metrics receives verbatim.
-    lr = KernelConfig.from_raw(
+    lr = EngineConfig.from_raw(
         {
             "sandbox": {"total_count": 1},
             "monitor": {"log_rotation": {"uprof_metrics": ["memory", "pipeline_util"]}},
         }
     ).monitor.log_rotation
     assert lr.uprof_metrics == "memory,pipeline_util"
-    lr2 = KernelConfig.from_raw(
+    lr2 = EngineConfig.from_raw(
         {"sandbox": {"total_count": 1}, "monitor": {"log_rotation": {"uprof_metrics": "memory, pipeline_util "}}}
     ).monitor.log_rotation
     assert lr2.uprof_metrics == "memory,pipeline_util"
@@ -266,18 +266,18 @@ def test_log_rotation_config_uprof_metrics_parses_list_or_string():
 def test_log_rotation_config_uprof_metrics_empty_falls_back_to_builtin():
     # None/empty -> no --rotation-uprof-metrics flag downstream (vm-monitor's
     # built-in set applies).
-    lr = KernelConfig.from_raw(
+    lr = EngineConfig.from_raw(
         {"sandbox": {"total_count": 1}, "monitor": {"log_rotation": {"uprof_metrics": ""}}}
     ).monitor.log_rotation
     assert lr.uprof_metrics is None
-    lr2 = KernelConfig.from_raw({"sandbox": {"total_count": 1}, "monitor": {"log_rotation": True}}).monitor.log_rotation
+    lr2 = EngineConfig.from_raw({"sandbox": {"total_count": 1}, "monitor": {"log_rotation": True}}).monitor.log_rotation
     assert lr2.uprof_metrics is None
 
 
 def test_log_rotation_config_uprof_metrics_scalar_warns_and_drops(caplog):
     # A scalar value (YAML typo like `uprof_metrics: true`) must warn + fall
     # back to the built-in set, never crash config parsing.
-    lr = KernelConfig.from_raw(
+    lr = EngineConfig.from_raw(
         {"sandbox": {"total_count": 1}, "monitor": {"log_rotation": {"uprof_metrics": True}}}
     ).monitor.log_rotation
     assert lr.uprof_metrics is None
@@ -287,7 +287,7 @@ def test_log_rotation_config_uprof_metrics_scalar_warns_and_drops(caplog):
 def test_log_rotation_config_perf_events_scalar_warns_and_drops(caplog):
     # The same typo-proofing uprof_metrics got: a scalar `perf_events: 42`
     # warns + falls back to the built-in set instead of crashing from_raw.
-    lr = KernelConfig.from_raw(
+    lr = EngineConfig.from_raw(
         {"sandbox": {"total_count": 1}, "monitor": {"log_rotation": {"perf_events": 42}}}
     ).monitor.log_rotation
     assert lr.perf_events is None
@@ -296,7 +296,7 @@ def test_log_rotation_config_perf_events_scalar_warns_and_drops(caplog):
 
 def test_log_rotation_config_interval_sec_bad_value_warns_and_keeps_default(caplog):
     # interval_sec: "abc" (or null) warns + keeps 15 instead of crashing from_raw.
-    lr = KernelConfig.from_raw(
+    lr = EngineConfig.from_raw(
         {"sandbox": {"total_count": 1}, "monitor": {"log_rotation": {"interval_sec": "abc"}}}
     ).monitor.log_rotation
     assert lr.interval_sec == 15
@@ -304,7 +304,7 @@ def test_log_rotation_config_interval_sec_bad_value_warns_and_keeps_default(capl
 
 
 def test_log_rotation_config_invalid_warns_and_drops(caplog):
-    cfg = KernelConfig.from_raw({"sandbox": {"total_count": 1}, "monitor": {"log_rotation": "banana"}})
+    cfg = EngineConfig.from_raw({"sandbox": {"total_count": 1}, "monitor": {"log_rotation": "banana"}})
     assert cfg.monitor.log_rotation is None
     assert any("log_rotation" in r.message for r in caplog.records)
 

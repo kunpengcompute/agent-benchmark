@@ -23,16 +23,20 @@ base_config: config/common/replay-ephemeral.yaml
 
 provider: aenv-go
 
-# N running slots stays fixed; total_count = N * ratio scales per trial.
-# N defaults to base replay.running_concurrency (384 for the aenv 1.5 TiB host).
-# running_concurrency: 384   # uncomment to override N
+scenario: swe-bench           # replay dataset under artifacts/<scenario>/traces/; written into
+                              # every trial's replay.scenario. Sweep via this file to switch datasets.
+
+# N is the ratio basis; total_count = N * ratio scales per trial.
+# N defaults to the base profile's total_count (384 for the aenv 1.5 TiB host).
+running_concurrency: 384
 
 ratios: [1, 2, 3]              # k values: total_count = k * N per trial
 modes: [exec_ephemeral]        # ephemeral create_one/kill_one per round, no lifecycle
-multiplier: 2                 # per-sandbox M: each slot runs exactly 2 trajectories (fixed + stop-when-done)
+multiplier: 2                 # M trajectories per shell of work, claimed from one shared fleet queue (fixed + stop-when-done)
 repeats: 1                    # repeats per (mode, ratio) for medians
+pause_after_delay_sec: 0      # lifecycle only; 0 = normal pause every step, >0 skips short pauses
 
-test_duration: 3600           # hard ceiling per trial (sec); exec_ephemeral runs
+test_duration: 60000          # hard ceiling per trial (sec); exec_ephemeral runs
                               # M*k*N create+exec+kill cycles, scale up if they
                               # don't all finish in-window (compute_valid's
                               # succeeded-floor catches a genuine stall, not a
@@ -41,10 +45,10 @@ failure_tolerance: 0.0        # max failure_rate for a trial to count as valid (
 cooldown_sec: 30              # settle time between trials
 cleanup_between_trials: on    # pre-trial teardown of leftovers so they don't corrupt the ratio
 # trial_timeout_sec: 0          # omit -> inherits the 6h built-in default (a defense-in-depth
-                                # backstop so a hung kernel subprocess cannot block the sweep). 0 = off.
+                                # backstop so a hung engine subprocess cannot block the sweep). 0 = off.
 # output_root: null           # null = results/oversub/oversub-N{N}-{timestamp}/
 
 reuse: false                  # skip completed-valid trials (restart safety)
 stop_on_failure: false        # halt on first invalid trial
 no_vm_monitor: false          # pass --no-vm-monitor through to bench-core
-bench_core_bin: [bench-core]  # kernel subprocess command (tests point at a stub)
+bench_core_bin: [bench-core]  # engine subprocess command (tests point at a stub)

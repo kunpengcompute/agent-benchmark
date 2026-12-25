@@ -1,9 +1,9 @@
-"""Host-agnostic benchmark kernel.
+"""Host-agnostic benchmark engine.
 
-The kernel drives any EnvironmentProvider (e2b, docker, ...) through a single
+The engine drives any EnvironmentProvider (e2b, docker, ...) through a single
 exec() primitive. Provider implementations live in their own packages
 (e2b_bench, docker_bench); the contract they all speak lives in ``env_provider``
-(kernel and providers both depend on it, neither owns it). The re-exports below
+(engine and providers both depend on it, neither owns it). The re-exports below
 are a convenience alias so ``from bench_core import EnvironmentProvider`` keeps
 working.
 """

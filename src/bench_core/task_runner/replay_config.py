@@ -11,7 +11,7 @@ import os
 import re
 from dataclasses import dataclass, field
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.workflow_registry import WorkflowConfigBase, WorkflowConfigError
 
 logger = logging.getLogger(__name__)
@@ -62,7 +62,7 @@ class ReplayConfig(WorkflowConfigBase):
     Range checks (``replay_running_concurrency`` / ``control_plane_*`` / lifecycle
     knobs) and the ``replay_mode`` allowed-set live in ``validate`` -- the sole view
     with real cross-section checks (``running_concurrency <= total_count`` reads
-    ``kernel_config``). The ``exec_only -> ready_probe=False`` normalization lives
+    ``engine_config``). The ``exec_only -> ready_probe=False`` normalization lives
     in ``__post_init__``."""
 
     replay_trajectory_dir: str = "trajectories"
@@ -83,12 +83,15 @@ class ReplayConfig(WorkflowConfigBase):
     # a global first-N could starve a template whose trajectories sort after
     # another's.
     replay_trajectory_limit: int | None = None
-    # Per-sandbox trajectory count (M) for fixed exec_ephemeral: each of the N
-    # running slots runs exactly M trajectories (total = M * concurrency), then
-    # the run stops -- continuous (no barrier) + stop-when-done. Corresponds to
-    # reference B's ``--total-multiplier`` (renamed for brevity; reference B is a
-    # separate script). Ignored outside fixed+exec_ephemeral (the bound lives in
-    # the fixed runner's exec_ephemeral branch; round_robin uses round_count).
+    # Per-sandbox trajectory count (M) for fixed exec_ephemeral: the fleet runs
+    # M trajectories per shell of work (total = M * concurrency), then the run
+    # stops -- continuous (no barrier) + stop-when-done. The work is drawn from
+    # one fleet-shared queue, so a shell that finishes early runs more than M
+    # while a slower sibling runs fewer; the totals stay M * concurrency.
+    # Corresponds to reference B's ``--total-multiplier`` (renamed for brevity;
+    # reference B is a separate script). Ignored outside fixed+exec_ephemeral
+    # (the bound lives in the fixed runner's exec_ephemeral branch; round_robin
+    # uses round_count).
     replay_multiplier: int | None = None
     replay_template_manifest: str | None = None
     replay_workdir: str = "/"
@@ -98,20 +101,21 @@ class ReplayConfig(WorkflowConfigBase):
     # step 0 is the injected ``ln -sfn /<repo> /testbed`` bootstrap, so set 1
     # alongside ``workdir: /testbed``. 0 (default) = the workdir pre-exists;
     # apply it from step 0 (unchanged behavior). Scenario-declared, not
-    # inferred -- the kernel stays host/scenario-agnostic.
+    # inferred -- the engine stays host/scenario-agnostic.
     replay_workdir_bootstrap_steps: int = 0
-    # Materialize /testbed as a REAL directory instead of a symlink.
+    # Materialize the workdir as a REAL directory instead of a symlink.
     # swe-bench step 0 injects ``ln -sfn /<repo> /testbed``; GNU find does
-    # not follow a starting-point symlink, so ``find /testbed ...`` returns
-    # empty (exit 0) and ``ls -la /testbed`` shows only the link. When true,
-    # the loader rewrites that bootstrap to ``rm -rf /testbed && cp -al
-    # /<repo> /testbed`` (hardlink copy: real dir, near-zero extra disk).
-    # In-memory only; trace files stay pristine. Default true so an
-    # unmodified config replays faithfully; set false to keep the recorded
-    # symlink verbatim.
-    replay_testbed_real_dir: bool = True
+    # not follow a starting-point symlink, so ``find <workdir> ...`` returns
+    # empty (exit 0) and ``ls -la <workdir>`` shows only the link. When true,
+    # the loader rewrites any ``ln -sfn <repo> <workdir>`` to ``rm -rf
+    # <workdir> && cp -al <repo> <workdir>`` (hardlink copy: real dir,
+    # near-zero extra disk; self-contained, so per-trajectory replays in one
+    # sandbox stay correct). In-memory only; trace files stay pristine.
+    # Default false because the workdir shape is scenario-specific:
+    # artifacts/swe-bench/traces/dataset.yaml enables it for its runs.
+    replay_workdir_real_dir: bool = False
     replay_env: dict[str, str] = field(default_factory=dict)
-    replay_action_timeout: int = 300
+    replay_action_timeout: int = 800
     replay_delay_scale: float = 1.0
     replay_stop_on_error: bool = False
     replay_mode: str | None = None
@@ -119,9 +123,18 @@ class ReplayConfig(WorkflowConfigBase):
     replay_control_plane_qps: float | None = None
     replay_control_plane_inflight_cap: int | None = None
     replay_ready_probe: bool = True
+    # Transient control-plane retries (lifecycle resume/pause, and the
+    # per-trajectory kill in exec_ephemeral). A kill that stays unconfirmed
+    # after these attempts retires its slot so the live sandbox count cannot
+    # exceed the slot count.
     replay_lifecycle_retries: int = 2
-    replay_launch_interval_sec: float = 0.0
     replay_pause_duration_sec: float = 0.0
+    # Lifecycle pause-skipping threshold (seconds, scaled think time): 0 =
+    # normal mode (pause immediately after every step). >0 keeps the sandbox
+    # running when the next step's delay is below this value; for delays at or
+    # above it, wait this long before pausing and sleep only the remainder.
+    # Always pauses at trajectory exit.
+    replay_pause_after_delay_sec: float = 0.0
     # Runtime host retargeting. The repo's webArena traces canonically record
     # the site pair as http://127.0.0.1:{7770,8023}; set this to the host that
     # actually serves the sites and every action's placeholder host is replaced
@@ -152,6 +165,16 @@ class ReplayConfig(WorkflowConfigBase):
     @classmethod
     def from_raw(cls, raw: dict) -> ReplayConfig:
         r = raw or {}
+        # !25 shipped this knob as testbed_real_dir. Map the legacy key beneath
+        # the new one and warn, so an upgraded config never silently falls back
+        # to the default and changes replay behavior.
+        workdir_real_dir = r.get("workdir_real_dir")
+        if workdir_real_dir is None and "testbed_real_dir" in r:
+            workdir_real_dir = r.get("testbed_real_dir")
+            logger.warning(
+                "replay.testbed_real_dir is deprecated (renamed to replay.workdir_real_dir); "
+                f"applied its value {workdir_real_dir!r} -- rename the key in the config"
+            )
         return cls(
             replay_trajectory_dir=r.get("trajectory_dir", "trajectories"),
             replay_trajectory_glob=r.get("trajectory_glob", "*.replay.json"),
@@ -161,9 +184,9 @@ class ReplayConfig(WorkflowConfigBase):
             replay_template_manifest=r.get("template_manifest"),
             replay_workdir=r.get("workdir", "/"),
             replay_workdir_bootstrap_steps=r.get("workdir_bootstrap_steps", 0),
-            replay_testbed_real_dir=r.get("testbed_real_dir", True),
+            replay_workdir_real_dir=workdir_real_dir if workdir_real_dir is not None else False,
             replay_env=r.get("env", {}),
-            replay_action_timeout=r.get("action_timeout", 300),
+            replay_action_timeout=r.get("action_timeout", 800),
             replay_delay_scale=r.get("delay_scale", 1.0),
             replay_stop_on_error=r.get("stop_on_error", False),
             replay_mode=r.get("mode"),
@@ -172,15 +195,15 @@ class ReplayConfig(WorkflowConfigBase):
             replay_control_plane_inflight_cap=r.get("control_plane_inflight_cap"),
             replay_ready_probe=r.get("ready_probe", True),
             replay_lifecycle_retries=r.get("lifecycle_retries", 2),
-            replay_launch_interval_sec=r.get("launch_interval_sec", 0.0),
             replay_pause_duration_sec=r.get("pause_duration_sec", 0.0),
+            replay_pause_after_delay_sec=r.get("pause_after_delay_sec", 0.0),
             replay_target_host=_normalize_target_host(
                 os.environ.get("REPLAY_TARGET_HOST") or r.get("target_host")
             ),
             replay_site_preflight=r.get("site_preflight", True),
         )
 
-    def validate(self, kernel_config: KernelConfig) -> None:
+    def validate(self, engine_config: EngineConfig) -> None:
         """Range checks + the sole cross-section (running_concurrency <= total_count)."""
         if self.replay_scenario == "webarena" and self.replay_target_host is None:
             logger.warning(
@@ -189,15 +212,25 @@ class ReplayConfig(WorkflowConfigBase):
                 "steps will fail unless the sites live there -- pass "
                 "REPLAY_TARGET_HOST=<site-host> or set replay.target_host"
             )
+        if self.replay_workdir_real_dir and self.replay_workdir in {"", "/"}:
+            raise WorkflowConfigError(
+                "replay.workdir_real_dir requires replay.workdir to name the bootstrapped directory; "
+                "a scenario's dataset.yaml may supply these keys -- set replay.workdir explicitly to override"
+            )
+        if self.replay_workdir_real_dir and self.replay_workdir_bootstrap_steps < 1:
+            raise WorkflowConfigError(
+                "replay.workdir_real_dir requires replay.workdir_bootstrap_steps >= 1: the rewritten "
+                "bootstrap step must run without cwd (a scenario's dataset.yaml may supply these keys)"
+            )
         if self.replay_running_concurrency is not None:
             if self.replay_running_concurrency < 1:
                 raise WorkflowConfigError(
                     f"replay_running_concurrency must be >= 1, got {self.replay_running_concurrency}"
                 )
-            if self.replay_running_concurrency > kernel_config.total_count:
+            if self.replay_running_concurrency > engine_config.total_count:
                 raise WorkflowConfigError(
                     f"replay_running_concurrency ({self.replay_running_concurrency}) must be <= "
-                    f"total_count ({kernel_config.total_count})"
+                    f"total_count ({engine_config.total_count})"
                 )
         if self.replay_trajectory_limit is not None and self.replay_trajectory_limit < 1:
             raise WorkflowConfigError(f"replay_trajectory_limit must be >= 1, got {self.replay_trajectory_limit}")
@@ -208,14 +241,14 @@ class ReplayConfig(WorkflowConfigBase):
         # exec_ephemeral branch; round_robin uses round_count). Warn so a stray
         # value under another mode surfaces instead of being silently ignored.
         if self.replay_multiplier is not None and (
-            self.replay_mode != "exec_ephemeral" or kernel_config.benchmark_mode != "fixed"
+            self.replay_mode != "exec_ephemeral" or engine_config.benchmark_mode != "fixed"
         ):
             logger.warning(
                 "replay.multiplier=%d set but mode=%r / benchmark_mode=%r -- consulted only "
                 "in fixed+exec_ephemeral; ignoring.",
                 self.replay_multiplier,
                 self.replay_mode,
-                kernel_config.benchmark_mode,
+                engine_config.benchmark_mode,
             )
         if self.replay_control_plane_qps is not None and self.replay_control_plane_qps <= 0:
             raise WorkflowConfigError(f"replay_control_plane_qps must be > 0, got {self.replay_control_plane_qps}")
@@ -223,10 +256,18 @@ class ReplayConfig(WorkflowConfigBase):
             raise WorkflowConfigError("replay_control_plane_inflight_cap must be >= 1")
         if self.replay_lifecycle_retries < 0:
             raise WorkflowConfigError(f"replay_lifecycle_retries must be >= 0, got {self.replay_lifecycle_retries}")
-        if self.replay_launch_interval_sec < 0:
-            raise WorkflowConfigError(f"replay_launch_interval_sec must be >= 0, got {self.replay_launch_interval_sec}")
         if self.replay_pause_duration_sec < 0:
             raise WorkflowConfigError(f"replay_pause_duration_sec must be >= 0, got {self.replay_pause_duration_sec}")
+        if self.replay_pause_after_delay_sec < 0:
+            raise WorkflowConfigError(
+                f"replay_pause_after_delay_sec must be >= 0, got {self.replay_pause_after_delay_sec}"
+            )
+        if self.replay_pause_after_delay_sec > 0 and self.replay_mode != "lifecycle":
+            logger.warning(
+                "replay.pause_after_delay_sec=%s set but mode=%r -- consulted only in lifecycle; ignoring.",
+                self.replay_pause_after_delay_sec,
+                self.replay_mode,
+            )
         if self.replay_mode not in (None, "exec_only", "exec_ephemeral", "lifecycle"):
             raise WorkflowConfigError(
                 f"replay_mode must be None, 'exec_only', 'exec_ephemeral', or 'lifecycle', got {self.replay_mode!r}"

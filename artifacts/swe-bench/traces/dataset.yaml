@@ -1,6 +1,16 @@
 # Dataset metadata for the swe-bench scenario. Consumed by bench-core
 # `--scenario swe-bench` (and the oversub driver's `scenario:` passthrough):
-# the kernel resolves replay.trajectory_dir / template_manifest / trajectory_glob
+# the engine resolves replay.trajectory_dir / template_manifest / trajectory_glob
 # from here when a config omits them. A YAML-explicit replay.trajectory_dir wins
 # over the scenario entirely.
 glob: "*.replay.json"
+# Scenario-specific replay knobs -- recording conditions only, applied beneath
+# the config (an explicit config value wins). The three keys are coupled:
+# swe-bench traces were recorded from /testbed, and step 0 is the injected
+# `ln -sfn /<repo> /testbed` bootstrap; workdir_real_dir turns that symlink
+# into a hardlink copy so find/ls resolve through it, and requires
+# workdir_bootstrap_steps >= 1 so the bootstrap step runs before cwd applies.
+replay:
+  workdir: /testbed
+  workdir_bootstrap_steps: 1
+  workdir_real_dir: true

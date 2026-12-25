@@ -8,7 +8,7 @@ openpyxl = pytest.importorskip("openpyxl", reason="openpyxl is a core dep")
 
 from openpyxl import load_workbook  # noqa: E402
 
-from bench_core.config import KernelConfig  # noqa: E402
+from bench_core.config import EngineConfig  # noqa: E402
 
 from bench_core.task_runner.replay import ReplayConfig  # noqa: E402
 
@@ -23,7 +23,7 @@ from env_provider import SandboxInstance  # noqa: E402
 
 def _seeded_observability(
     *, replay_mode="lifecycle", with_retry=True, natural_delay_sec=0.0
-) -> tuple[ReplayObservability, KernelConfig]:
+) -> tuple[ReplayObservability, EngineConfig]:
     state = BenchSandbox.from_instance(SandboxInstance(id="x", index=0), "replay")
     m = ReplayMetrics()
     for i in range(3):
@@ -42,7 +42,7 @@ def _seeded_observability(
         m.record_retry_event("retry_queued", operation="resume", time_lost_sec=0.05)
         m.append_retries_per_slice(1)
     state.replay_metrics = m
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=2,
         test_duration=300,
@@ -757,7 +757,7 @@ def test_lifecycle_overhead_property_aggregates_ratio():
 def test_lifecycle_overhead_property_none_without_slices():
     """No sandboxes -> no slices -> None; the Overview section is skipped
     (exec_only with no recorded steps, or a fully-failed run)."""
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=1,
         test_duration=10,
@@ -840,7 +840,7 @@ def test_paused_gaps_gate_follows_replay_mode():
     snapshot. The series cannot carry that distinction (exec_ephemeral's no-op
     pause still burns ~1us, so its timestamp pairs are non-zero-width), so the
     renderer must read it off the run's replay mode -- the same signal the
-    kernel already resolved before dispatch."""
+    engine already resolved before dispatch."""
     for mode, expected in (
         ("lifecycle", True),
         ("exec_only", False),
@@ -850,4 +850,4 @@ def test_paused_gaps_gate_follows_replay_mode():
         assert XlsxReportRenderer(obs)._paused_gaps() is expected, mode
     # No workflow_config (non-replay / hand-built config): gate closed rather
     # than raising -- a reporting path must never fail a finished run.
-    assert XlsxReportRenderer(ReplayObservability(KernelConfig(workflow_type="replay"), {}))._paused_gaps() is False
+    assert XlsxReportRenderer(ReplayObservability(EngineConfig(workflow_type="replay"), {}))._paused_gaps() is False

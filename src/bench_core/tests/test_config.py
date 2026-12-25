@@ -1,28 +1,33 @@
-"""KernelConfig tests (host-agnostic core fields only)."""
+"""EngineConfig tests (host-agnostic core fields only)."""
 import pytest
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig, KernelConfig
 from bench_core.task_runner.browser import BrowserConfig
 from bench_core.task_runner.replay import ReplayConfig
 
 
 def test_defaults():
-    c = KernelConfig()
+    c = EngineConfig()
     assert c.total_count == 100
     assert c.detect_existing is False
     assert c.create_only is False
     assert c.benchmark_mode == "fixed"
     assert c.workflow_type == "browser"
     assert c.test_duration == 600
+    assert c.output_dir == "results/engine"
+
+
+def test_legacy_kernel_config_alias_points_to_engine_config():
+    assert KernelConfig is EngineConfig
 
 
 def test_benchmark_count():
-    c = KernelConfig(total_count=100, benchmark_percent=0.5)
+    c = EngineConfig(total_count=100, benchmark_percent=0.5)
     assert c.benchmark_count == 50
 
 
 def test_benchmark_count_floor_is_one():
-    c = KernelConfig(total_count=1, benchmark_percent=0.0)
+    c = EngineConfig(total_count=1, benchmark_percent=0.0)
     assert c.benchmark_count == 1
 
 
@@ -30,26 +35,24 @@ def test_validation_rejects_bad_workflow():
     # V1 reads WORKFLOW_REGISTRY (populated by the task_runner imports above);
     # an unknown workflow_type is rejected.
     with pytest.raises(ValueError):
-        KernelConfig(workflow_type="bogus").validate()
+        EngineConfig(workflow_type="bogus").validate()
 
 
 def test_validation_rejects_bad_round_size():
     with pytest.raises(ValueError):
-        KernelConfig(round_size=0).validate()
+        EngineConfig(round_size=0).validate()
 
 
-def test_create_batch_count_concurrent_when_unset():
-    assert KernelConfig().create_batch_count == 1
+def test_create_batch_validation_rejects_bad_values():
+    with pytest.raises(ValueError):
+        EngineConfig(create_batch_size=0).validate()
+    with pytest.raises(ValueError):
+        EngineConfig(create_batch_interval_sec=-0.1).validate()
 
 
-def test_create_batch_count_rounds_up():
-    c = KernelConfig(total_count=10, create_batch_size=3)
-    assert c.create_batch_count == 4
-
-
-# --- KernelConfig.from_raw: the shared loader (unified YAML schema) ---
+# --- EngineConfig.from_raw: the shared loader (unified YAML schema) ---
 # Mirrors the nested->flat mapping the e2b/docker Configs used to each carry.
-# This is what load_config calls, so the kernel actually reads create_batch /
+# This is what load_config calls, so the engine actually reads create_batch /
 # test / browser / sandbox sections instead of running on defaults.
 
 
@@ -58,7 +61,7 @@ def _unified_raw(**overrides):
     raw = {
         "workflow_type": "browser",
         "sandbox": {"total_count": 100, "detect_existing": False, "create_only": False},
-        "create_batch": {"size": 20, "interval": 3},
+        "create_batch": {"size": 20, "interval_sec": 3},
         "task_batch": {"size": 10, "interval": 5},
         "browser": {
             "urls": ["http://x/page.html"],
@@ -86,7 +89,7 @@ def _unified_raw(**overrides):
 
 
 def test_from_raw_reads_nested_sections():
-    c = KernelConfig.from_raw(_unified_raw())
+    c = EngineConfig.from_raw(_unified_raw())
 
     # sandbox -> shared control
     assert c.total_count == 100
@@ -94,7 +97,7 @@ def test_from_raw_reads_nested_sections():
     assert c.create_only is False
     # create_batch / task_batch
     assert c.create_batch_size == 20
-    assert c.create_batch_interval == 3
+    assert c.create_batch_interval_sec == 3
     assert c.task_batch_size == 10
     assert c.task_batch_interval == 5
     # browser (incl warmup) -> BrowserConfig view
@@ -119,21 +122,22 @@ def test_from_raw_reads_nested_sections():
 
 def test_from_raw_missing_sections_use_defaults():
     # An empty dict (no shared sections) must not raise; every field falls back
-    # to its KernelConfig default, so a backend-only YAML still loads.
-    c = KernelConfig.from_raw({})
+    # to its EngineConfig default, so a backend-only YAML still loads.
+    c = EngineConfig.from_raw({})
 
     assert c.total_count == 100  # default
     assert c.create_batch_size is None
     assert c.test_duration == 600
     assert c.benchmark_mode == "fixed"
     assert c.workflow_type == "browser"
+    assert c.output_dir == "results/engine"
 
 
 def test_from_raw_partial_sections_fill_gaps():
     # Partial sections merge with defaults (only the keys present are applied).
     raw = {"sandbox": {"total_count": 7}, "test": {"duration": 30}}
 
-    c = KernelConfig.from_raw(raw)
+    c = EngineConfig.from_raw(raw)
 
     assert c.total_count == 7
     assert c.test_duration == 30
@@ -143,16 +147,16 @@ def test_from_raw_partial_sections_fill_gaps():
 
 def test_from_raw_workflow_type_legacy_top_level():
     # workflow_type may appear top-level OR as workflow.type (legacy); both resolve.
-    assert KernelConfig.from_raw({"workflow_type": "coding"}).workflow_type == "coding"
-    assert KernelConfig.from_raw({"workflow": {"type": "document"}}).workflow_type == "document"
+    assert EngineConfig.from_raw({"workflow_type": "coding"}).workflow_type == "coding"
+    assert EngineConfig.from_raw({"workflow": {"type": "document"}}).workflow_type == "document"
 
 
 def test_from_raw_ignores_backend_block():
-    # Backend sections (e2b: / docker:) are passed through untouched; the kernel
+    # Backend sections (e2b: / docker:) are passed through untouched; the engine
     # never reads them, so from_raw must not choke on or copy them.
     raw = _unified_raw(e2b={"template": "t", "numa_bind": 2}, docker={"image": "img"})
 
-    c = KernelConfig.from_raw(raw)
+    c = EngineConfig.from_raw(raw)
 
     assert not hasattr(c, "template")
     assert not hasattr(c, "docker_image")
@@ -173,7 +177,7 @@ def test_from_raw_replay_section():
             "mode": "exec_only",
         },
     }
-    cfg = KernelConfig.from_raw(raw)
+    cfg = EngineConfig.from_raw(raw)
     assert cfg.workflow_type == "replay"
     assert isinstance(cfg.workflow_config, ReplayConfig)
     rc = cfg.workflow_config
@@ -194,44 +198,44 @@ def test_validate_accepts_replay():
     # Direct construction (no from_raw -> workflow_config stays None); validate()
     # only checks shared fields + the workflow_type registry set. replay_mode
     # validation lives on ReplayConfig.validate (exercised via from_raw below).
-    cfg = KernelConfig(workflow_type="replay")
+    cfg = EngineConfig(workflow_type="replay")
     cfg.validate()  # must not raise
 
 
 def test_replay_defaults():
-    cfg = KernelConfig.from_raw({"workflow_type": "replay"})
+    cfg = EngineConfig.from_raw({"workflow_type": "replay"})
     assert isinstance(cfg.workflow_config, ReplayConfig)
     rc = cfg.workflow_config
     assert rc.replay_trajectory_dir == "trajectories"
     assert rc.replay_trajectory_glob == "*.replay.json"
     assert rc.replay_workdir == "/"
     assert rc.replay_workdir_bootstrap_steps == 0
-    assert rc.replay_testbed_real_dir is True  # out-of-box: /testbed is a real dir
+    assert rc.replay_workdir_real_dir is False  # scenario metadata, not a global default
     assert rc.replay_env == {}
-    assert rc.replay_action_timeout == 300
+    assert rc.replay_action_timeout == 800
     assert rc.replay_delay_scale == 1.0
     assert rc.replay_stop_on_error is False
     assert rc.replay_mode is None
 
 
 def test_validate_accepts_replay_lifecycle():
-    cfg = KernelConfig.from_raw({"workflow_type": "replay", "replay": {"mode": "lifecycle"}})
+    cfg = EngineConfig.from_raw({"workflow_type": "replay", "replay": {"mode": "lifecycle"}})
     cfg.validate()  # must not raise
 
 
 def test_validate_accepts_replay_none_sentinel():
-    cfg = KernelConfig.from_raw({"workflow_type": "replay"})
+    cfg = EngineConfig.from_raw({"workflow_type": "replay"})
     assert cfg.workflow_config.replay_mode is None
     cfg.validate()  # must not raise (None = pre-resolution sentinel)
 
 
 def test_validate_rejects_bad_replay_mode():
     with pytest.raises(ValueError, match="replay_mode"):
-        KernelConfig.from_raw({"workflow_type": "replay", "replay": {"mode": "bogus"}})
+        EngineConfig.from_raw({"workflow_type": "replay", "replay": {"mode": "bogus"}})
 
 
 def test_from_raw_replay_mode_none_when_absent():
-    cfg = KernelConfig.from_raw({"workflow_type": "replay", "replay": {"trajectory_dir": "t"}})
+    cfg = EngineConfig.from_raw({"workflow_type": "replay", "replay": {"trajectory_dir": "t"}})
     assert cfg.workflow_config.replay_mode is None
 
 
@@ -241,47 +245,71 @@ def test_from_raw_replay_mode_none_when_absent():
 def test_config_defaults_replay_retries_and_pacing():
     rc = ReplayConfig()
     assert rc.replay_lifecycle_retries == 2
-    assert rc.replay_launch_interval_sec == 0.0
     assert rc.replay_pause_duration_sec == 0.0
+    assert rc.replay_pause_after_delay_sec == 0.0
+
+
+def test_config_reads_and_validates_pause_after_delay_sec():
+    cfg = EngineConfig.from_raw(
+        {"workflow_type": "replay", "replay": {"mode": "lifecycle", "pause_after_delay_sec": 5.0}}
+    )
+    assert cfg.workflow_config.replay_pause_after_delay_sec == 5.0
+    with pytest.raises(ValueError):
+        EngineConfig.from_raw(
+            {"workflow_type": "replay", "replay": {"mode": "lifecycle", "pause_after_delay_sec": -1.0}}
+        )
 
 
 def test_config_validates_lifecycle_mode():
-    cfg = KernelConfig.from_raw({"workflow_type": "replay", "replay": {"mode": "lifecycle"}})
+    cfg = EngineConfig.from_raw({"workflow_type": "replay", "replay": {"mode": "lifecycle"}})
     cfg.validate()  # must not raise
 
 
 def test_config_rejects_negative_retries():
     with pytest.raises(ValueError):
-        KernelConfig.from_raw({"workflow_type": "replay", "replay": {"lifecycle_retries": -1}})
+        EngineConfig.from_raw({"workflow_type": "replay", "replay": {"lifecycle_retries": -1}})
 
 
 def test_config_rejects_negative_launch_interval():
+    cfg = EngineConfig.from_raw({"create_batch": {"interval_sec": -0.1}})
     with pytest.raises(ValueError):
-        KernelConfig.from_raw({"workflow_type": "replay", "replay": {"launch_interval_sec": -0.1}})
+        cfg.validate()
 
 
 def test_config_rejects_negative_pause_duration():
     with pytest.raises(ValueError):
-        KernelConfig.from_raw({"workflow_type": "replay", "replay": {"pause_duration_sec": -0.5}})
+        EngineConfig.from_raw({"workflow_type": "replay", "replay": {"pause_duration_sec": -0.5}})
 
 
 def test_config_rejects_removed_trajectory_mode():
     # trajectory was removed as a replay mode; it must now fail validation.
     with pytest.raises(ValueError, match="replay_mode"):
-        KernelConfig.from_raw({"workflow_type": "replay", "replay": {"mode": "trajectory"}})
+        EngineConfig.from_raw({"workflow_type": "replay", "replay": {"mode": "trajectory"}})
 
 
 def test_config_from_raw_reads_lifecycle_knobs():
     raw = {
         "workflow_type": "replay",
-        "replay": {"mode": "lifecycle", "lifecycle_retries": 5, "launch_interval_sec": 1.5},
+        "create_batch": {"interval_sec": 1.5},
+        "replay": {"mode": "lifecycle", "lifecycle_retries": 5},
     }
-    cfg = KernelConfig.from_raw(raw)
+    cfg = EngineConfig.from_raw(raw)
     assert isinstance(cfg.workflow_config, ReplayConfig)
     rc = cfg.workflow_config
     assert rc.replay_mode == "lifecycle"
     assert rc.replay_lifecycle_retries == 5
-    assert rc.replay_launch_interval_sec == 1.5
+    assert cfg.create_batch_interval_sec == 1.5
+
+
+def test_config_maps_legacy_create_launch_keys(caplog):
+    cfg = EngineConfig.from_raw({"create_batch": {"interval": 2}})
+    assert cfg.create_batch_interval_sec == 2
+    assert "create_batch.interval is deprecated" in caplog.text
+
+    caplog.clear()
+    cfg = EngineConfig.from_raw({"replay": {"launch_interval_sec": 0.5}})
+    assert cfg.create_batch_interval_sec == 0.5
+    assert "replay.launch_interval_sec is deprecated" in caplog.text
 
 
 # --- exec_ephemeral multiplier (M) + stop-when-done ---
@@ -291,7 +319,7 @@ def test_stop_when_done_property():
     """stop_when_done is True iff the triple holds: fixed mode + exec_ephemeral
     + replay.multiplier set. Any one off -> False. Non-replay workflows are a
     safe no-op (getattr defaults over a browser config / None)."""
-    on = KernelConfig(
+    on = EngineConfig(
         workflow_type="replay",
         benchmark_mode="fixed",
         workflow_config=ReplayConfig(replay_mode="exec_ephemeral", replay_multiplier=3),
@@ -299,7 +327,7 @@ def test_stop_when_done_property():
     assert on.stop_when_done is True
 
     # benchmark_mode != fixed
-    off_mode = KernelConfig(
+    off_mode = EngineConfig(
         workflow_type="replay",
         benchmark_mode="round_robin",
         workflow_config=ReplayConfig(replay_mode="exec_ephemeral", replay_multiplier=3),
@@ -307,7 +335,7 @@ def test_stop_when_done_property():
     assert off_mode.stop_when_done is False
 
     # replay_mode != exec_ephemeral
-    off_replay = KernelConfig(
+    off_replay = EngineConfig(
         workflow_type="replay",
         benchmark_mode="fixed",
         workflow_config=ReplayConfig(replay_mode="lifecycle", replay_multiplier=3),
@@ -315,7 +343,7 @@ def test_stop_when_done_property():
     assert off_replay.stop_when_done is False
 
     # multiplier unset
-    off_m = KernelConfig(
+    off_m = EngineConfig(
         workflow_type="replay",
         benchmark_mode="fixed",
         workflow_config=ReplayConfig(replay_mode="exec_ephemeral"),
@@ -323,13 +351,49 @@ def test_stop_when_done_property():
     assert off_m.stop_when_done is False
 
     # non-replay workflow -> getattr defaults -> False, no crash
-    assert KernelConfig(workflow_type="browser").stop_when_done is False
+    assert EngineConfig(workflow_type="browser").stop_when_done is False
 
 
 def test_replay_multiplier_validation_rejects_zero():
     """multiplier < 1 is rejected at validate time (from_raw runs validate)."""
     with pytest.raises(ValueError, match="replay_multiplier"):
-        KernelConfig.from_raw({"workflow_type": "replay", "replay": {"mode": "exec_ephemeral", "multiplier": 0}})
+        EngineConfig.from_raw({"workflow_type": "replay", "replay": {"mode": "exec_ephemeral", "multiplier": 0}})
+
+
+def test_replay_workdir_real_dir_requires_a_named_workdir():
+    """The flag rewrites `ln -sfn <repo> <workdir>`; "/" or "" would silently no-op."""
+    with pytest.raises(ValueError, match="workdir_real_dir"):
+        EngineConfig.from_raw({"workflow_type": "replay", "replay": {"workdir_real_dir": True}})
+
+
+def test_replay_legacy_testbed_real_dir_maps_with_warning(caplog):
+    """!25 shipped the knob as testbed_real_dir; the legacy key keeps working
+    and warns, so an upgraded config never silently changes replay behavior."""
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="bench_core.task_runner.replay_config"):
+        cfg = EngineConfig.from_raw(
+            {
+                "workflow_type": "replay",
+                "replay": {"workdir": "/testbed", "workdir_bootstrap_steps": 1, "testbed_real_dir": True},
+            }
+        )
+    assert cfg.workflow_config.replay_workdir_real_dir is True
+    assert "testbed_real_dir" in caplog.text and "workdir_real_dir" in caplog.text
+
+
+def test_replay_workdir_real_dir_requires_bootstrap_step():
+    """The rewrite targets the bootstrap step; with bootstrap_steps=0 step 0
+    runs with cwd=/testbed, which cd-fails before the rewrite can create it."""
+    with pytest.raises(ValueError, match="workdir_bootstrap_steps"):
+        EngineConfig.from_raw({"workflow_type": "replay", "replay": {"workdir": "/testbed", "workdir_real_dir": True}})
+
+
+def test_replay_workdir_real_dir_wins_over_legacy_key():
+    cfg = EngineConfig.from_raw(
+        {"workflow_type": "replay", "replay": {"workdir": "/testbed", "testbed_real_dir": True, "workdir_real_dir": False}}
+    )
+    assert cfg.workflow_config.replay_workdir_real_dir is False
 
 
 def test_replay_multiplier_ignored_warning(caplog):
@@ -339,6 +403,6 @@ def test_replay_multiplier_ignored_warning(caplog):
     import logging
 
     with caplog.at_level(logging.WARNING, logger="bench_core.task_runner.replay_config"):
-        cfg = KernelConfig.from_raw({"workflow_type": "replay", "replay": {"mode": "lifecycle", "multiplier": 3}})
+        cfg = EngineConfig.from_raw({"workflow_type": "replay", "replay": {"mode": "lifecycle", "multiplier": 3}})
     assert any("replay.multiplier" in r.message and "ignoring" in r.message for r in caplog.records)
     assert cfg.workflow_config.replay_multiplier == 3

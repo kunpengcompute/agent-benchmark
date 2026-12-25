@@ -7,8 +7,8 @@ gohugoio/hugo, django/django from swe_bench_multilingual), the shared verify
 template pool, and the per-language :class:`CodingLanguageProfile` registry.
 
 This is benchmark content, not provider plumbing: the same pairs verify the
-same way on e2b, docker, or kata. It lives in the kernel so provider packages
-depend on the kernel (not the reverse). The metric machinery stays in
+same way on e2b, docker, or kata. It lives in the engine so provider packages
+depend on the engine (not the reverse). The metric machinery stays in
 :mod:`bench_core.schemas`; the command-issuing runners live in
 :mod:`bench_core.coding_task_runner`.
 

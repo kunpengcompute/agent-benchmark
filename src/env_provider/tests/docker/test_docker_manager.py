@@ -20,7 +20,7 @@ import pytest
 docker = pytest.importorskip("docker")
 from docker.errors import NotFound  # noqa: E402
 
-from bench_core.config import KernelConfig  # noqa: E402
+from bench_core.config import EngineConfig  # noqa: E402
 from env_provider.docker.config import Config  # noqa: E402
 from env_provider.docker.manager import SandboxManager  # noqa: E402
 
@@ -87,9 +87,9 @@ def _client(monkeypatch) -> _FakeClient:
     return client
 
 
-def _kc(**kw) -> KernelConfig:
+def _kc(**kw) -> EngineConfig:
     kw.setdefault("workflow_type", "browser")
-    return KernelConfig(total_count=kw.pop("total_count", 2), **kw)
+    return EngineConfig(total_count=kw.pop("total_count", 2), **kw)
 
 
 # --------------------------------------------------------------------- _create_single

@@ -31,15 +31,15 @@ artifacts/<scenario>/
 
 Selection precedence: `--scenario <name>` (CLI) > `replay.scenario` (YAML) > `swe-bench`.
 
-When the YAML does not set `replay.trajectory_dir`, the kernel resolves:
+When the YAML does not set `replay.trajectory_dir`, the bench-core engine resolves:
 
 - `replay.trajectory_dir` → `artifacts/<scenario>/traces/replays` (or the architecture pool named by `dataset.yaml`);
 - `replay.template_manifest` → `artifacts/<scenario>/traces/image-map.json`;
 - `replay.trajectory_glob` → the `glob` in `dataset.yaml`.
 
-An explicit `replay.trajectory_dir` bypasses the scenario entirely (custom-pool escape hatch).
+An explicit `replay.trajectory_dir` overrides the pool pointers (custom-pool escape hatch); the scenario's recording conditions (workdir / bootstrap) still apply when its dataset metadata is readable. For custom traces that do not use the scenario's workdir layout, set `replay.workdir: "/"` — that opts out of the dataset's coupled bootstrap/materialization defaults as well (same for `workdir_bootstrap_steps: 0`).
 
-`dataset.yaml` carries `glob` plus an optional `trajectory_dirs` map (architecture → pool directory; OSWorld ships `replays-arm` / `replays-x86`). `image-map.json` maps trajectory filename → template name and is the **authoritative run set**: a trajectory absent from it (or mapped to a non-string) is skipped, never defaulted to the provider template. Omit the manifest to fall back to the legacy single-template path.
+`dataset.yaml` carries `glob` plus an optional `trajectory_dirs` map (architecture → pool directory; OSWorld ships `replays-arm` / `replays-x86`) and an optional `replay:` block of scenario-specific recording-condition knobs (swe-bench declares its `/testbed` workdir, workdir bootstrap and hardlink bootstrap there; the key set is restricted, so a dataset can never tune the shared mode/profile settings). Scenario knobs sit beneath the config: an explicit config value always wins. `image-map.json` maps trajectory filename → template name and is the **authoritative run set**: a trajectory absent from it (or mapped to a non-string) is skipped, never defaulted to the provider template. Omit the manifest to fall back to the legacy single-template path.
 
 AENV needs a template per create: SWE-bench ships one per trajectory, WebArena and OSWorld one shared template. `fake` and `docker` need no templates.
 
@@ -49,21 +49,25 @@ Success is `exit_code == 0 and not timed_out`. Replay is real execution, not a s
 
 | Scenario | Workload | Size | Template(s) | Config | Runbook |
 |---|---|---|---|---|---|
-| `swe-bench` | coding agent tasks | 55 trajectories | 55 `swb-*` | `config/common/replay-ephemeral.yaml` | [swe-bench](../../artifacts/swe-bench/README.md) |
-| `webarena` | browser tasks on GitLab + Magento | 28 trajectories, 410 steps | `browser-webarena` | `config/common/webarena-replay.yaml` | [webarena](../../artifacts/webarena/README.md) |
-| `osworld` | desktop GUI tasks | 18 trajectories, 342 steps each | `osworld` | `replay-ephemeral.yaml` + `--scenario osworld` | [osworld](../../artifacts/osworld/README.md) |
+| `swe-bench` | coding agent tasks | 55 trajectories | 55 `swb-*` | lifecycle: `config/common/replay.yaml`; ephemeral: `config/common/replay-ephemeral.yaml` | [swe-bench](../../artifacts/swe-bench/README.md) |
+| `webarena` | browser tasks on GitLab + Magento | 28 trajectories, 410 steps | `browser-webarena` | ephemeral: `config/common/webarena-replay.yaml` | [webarena](../../artifacts/webarena/README.md) |
+| `osworld` | desktop GUI tasks | 18 trajectories, 342 steps each | `osworld` | shared profiles + `--scenario osworld` | [osworld](../../artifacts/osworld/README.md) |
 
-One command per scenario:
+All scenarios use the unified `oversub-bench --sweep-config` entry:
 
 ```bash
-# SWE-bench
-bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8
+# SWE-bench (ephemeral / lifecycle)
+oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml
+oversub-bench --sweep-config config/oversub/lifecycle-1to6.yaml
 
 # WebArena (sites must be reachable; see the runbook)
-REPLAY_TARGET_HOST=<site-ip> bench-core --provider aenv --config config/common/webarena-replay.yaml -n 8
+REPLAY_TARGET_HOST=<site-ip> oversub-bench \
+  --sweep-config config/oversub/exec-ephemeral-1to3.yaml \
+  --config config/common/webarena-replay.yaml --scenario webarena
 
 # OSWorld
-bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario osworld -n 18
+oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml --scenario osworld
+oversub-bench --sweep-config config/oversub/lifecycle-1to6.yaml --scenario osworld
 ```
 
 ## Custom data

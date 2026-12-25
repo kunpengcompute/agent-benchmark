@@ -1,6 +1,6 @@
 """Host-agnostic environment-provider contract + shared state types.
 
-The contract (this ``__init__``) is the shared seam the benchmark kernel
+The contract (this ``__init__``) is the shared seam the benchmark engine
 (``bench_core``) and every provider implementation depend on. It stays pure --
 no SDK imports -- so ``from env_provider import EnvironmentProvider`` never
 pulls in the e2b / docker SDKs.
@@ -8,9 +8,9 @@ pulls in the e2b / docker SDKs.
 Provider implementations live as opt-in submodules alongside the contract:
 ``env_provider.e2b``, ``env_provider.docker``, ``env_provider.fake``. Each is a
 leaf imported only by ``bench_core.bench._build_provider`` (and the e2b
-delegate) when that provider is selected, so the kernel never loads a backend
+delegate) when that provider is selected, so the engine never loads a backend
 it does not use. Adding a provider (kata, agentenv, ...) is one new submodule;
-the contract and the kernel are untouched.
+the contract and the engine are untouched.
 
 Design notes
 ------------
@@ -18,8 +18,8 @@ Design notes
   script) go through ``exec`` as a heredoc/``cat`` -- no separate upload method,
   so adding a provider is implementing one method.
 * Browser automation rides HTTP on top of a backend the provider starts via
-  :meth:`prepare_env` / :meth:`prepare`; the kernel never speaks the SDK.
-* The provider keeps any SDK handle internally (``id -> handle``); the kernel
+  :meth:`prepare_env` / :meth:`prepare`; the engine never speaks the SDK.
+* The provider keeps any SDK handle internally (``id -> handle``); the engine
   holds only the host-agnostic :class:`SandboxInstance`.
 """
 from __future__ import annotations
@@ -89,7 +89,7 @@ class SandboxInstance:
     """Host-agnostic sandbox/instance state.
 
     Unifies ``SandboxState`` (e2b) and ``ContainerState`` (docker). The provider
-    keeps any SDK handle internally (a ``{index: handle}`` table); the kernel
+    keeps any SDK handle internally (a ``{index: handle}`` table); the engine
     touches only the fields below, so adding a provider means holding your own
     handle table -- not subclassing this type.
     """
@@ -125,13 +125,12 @@ class EphemeralCapable(Protocol):
     """Provider that can create/destroy a single sandbox on demand (exec_ephemeral mode).
 
     Replay's exec_ephemeral mode creates one sandbox per trajectory and kills it at
-    the trajectory's end; create/kill are admission-free (the kernel builds the
+    the trajectory's end; create/kill are admission-free (the engine builds the
     Admission controller only for lifecycle).
     Providers that don't implement it stay on exec_only/lifecycle (persistent
     pool); ``replay_mode: exec_ephemeral`` on a non-capable provider fails fast in
     ``run_benchmark``. ``metadata`` carries runner/trajectory labels for operator
-    visibility only -- it is NOT a create-idempotency key (see the Phase 1 spec,
-    G3 deferred).
+    visibility only -- it is NOT a create-idempotency key (idempotency is deferred).
     """
 
     def create_one(
@@ -158,7 +157,7 @@ class SnapshotSizeCapable(Protocol):
 
 
 class EnvironmentProvider(ABC):
-    """Contract a sandbox backend implements so the benchmark kernel can drive it.
+    """Contract a sandbox backend implements so the benchmark engine can drive it.
 
     Subclasses set ``name`` (a stable identifier such as ``"e2b"`` / ``"docker"``)
     and implement the abstract lifecycle + ``exec`` methods. The optional hooks
@@ -199,7 +198,7 @@ class EnvironmentProvider(ABC):
         host monitor to sample the fleet the provider believes it holds: the
         process-level ``Concurrent VMs`` gauge cannot see a paused sandbox (no
         VMM process) or one still booting. ``None`` = the backend has no list
-        API (default) -- the kernel skips the series.
+        API (default) -- the engine skips the series.
         """
         return None
 
@@ -278,8 +277,19 @@ class EnvironmentProvider(ABC):
 
         Returns a unified :class:`CommandResult`. Timeout semantics are
         provider-native (e2b supports it directly; docker uses a watchdog);
-        the kernel is unaware of the difference.
+        the engine is unaware of the difference.
         """
+
+
+class SandboxCreateUnconfirmed(RuntimeError):
+    """A create request timed out (or 5xx'd) and the server-side outcome is unknown.
+
+    Create is cancellation-safe on the server: a client timeout does not abort
+    the launch, so the sandbox may still appear after the caller gave up. The
+    provider reconciles by a unique metadata token; when that cannot decide the
+    outcome, the caller must treat the slot as unsafe (no further create) so the
+    live sandbox count cannot exceed the slot count.
+    """
 
 
 __all__ = [
@@ -288,6 +298,7 @@ __all__ = [
     "CommandResult",
     "SandboxInstance",
     "EnvironmentProvider",
+    "SandboxCreateUnconfirmed",
     "LifecycleCapable",
     "EphemeralCapable",
     "SnapshotSizeCapable",

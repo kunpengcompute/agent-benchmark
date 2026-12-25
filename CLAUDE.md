@@ -6,14 +6,14 @@ guidelines for AI assistants working on this codebase.
 ## What is agent-benchmark
 
 A performance-testing framework for virtualization scenarios. The **`bench_core`
-kernel + `env_provider` contract** (under `src/`) is the host-agnostic core: one
+engine + `env_provider` contract** (under `src/`) is the host-agnostic core: one
 stress profile drives any sandbox backend by swapping `--provider`, and the same
 `config/common/*.yaml` runs on either e2b or docker. The **`oversub-bench`**
 driver runs a set of overcommit-ratio trials against a backend and emits
 degradation curves.
 
 Scenarios / providers (all behind the SDK-free `env_provider` contract):
-- **Fake** — in-memory, no SDK, drives the kernel in unit tests (`--provider fake`)
+- **Fake** — in-memory, no SDK, drives the engine in unit tests (`--provider fake`)
 - **E2B Sandbox** — Firecracker microVMs via the E2B API (`--provider e2b`)
 - **Docker Containers** — browser automation in containers (`--provider docker`)
 - **AgentENV** — e2b SDK pointed at an AgentENV server; adds pause/resume + snapshots (`--provider aenv`)
@@ -39,9 +39,9 @@ entirely.
 
 Host-level resource collection is provided by the bundled **`vm_monitor`**
 package (`src/vm_monitor/`, registered as the `vm-monitor` CLI by
-`pip install -e .`). The kernel calls it as a subprocess around the stress
-phase; when the binary is absent the kernel skips host collection and
-task-level metrics still produce. The kernel-side call layer
+`pip install -e .`). The engine calls it as a subprocess around the stress
+phase; when the binary is absent the engine skips host collection and
+task-level metrics still produce. The engine-side call layer
 (`bench_core/observability/monitor.py`, oversub `start_host_monitor` /
 `ShardStressBracket`, the `monitor:` config section, `--no-vm-monitor`) lives
 in `bench_core`; the collector itself is `src/vm_monitor/`.
@@ -100,7 +100,7 @@ python -m pip install -e .          # registers bench-core + oversub-bench + ove
 
 bench-core --provider fake --config config/common/browser.yaml --create-only -n 1   # smoke (no SDK)
 python -m pytest                     # full suite
-python -m pytest src/bench_core/tests src/env_provider/tests   # kernel + providers only
+python -m pytest src/bench_core/tests src/env_provider/tests   # engine + providers only
 ruff check .                         # lint (target-version py311, line-length 120)
 ruff format --check .                # format check
 ```
@@ -135,11 +135,11 @@ entries are `bench-core = "bench_core.bench_cli:main"`,
             ┌─────────────┴─────────────┐
             ▼                           ▼
 ┌────────────────────────┐   ┌──────────────────────────────┐
-│  bench_core (kernel)   │   │  env_provider (contract)      │
+│  bench_core (engine)   │   │  env_provider (contract)      │
 │  run_benchmark spine    │◀──│  EnvironmentProvider ABC       │
 │  stats / round_robin    │   │  SandboxInstance / Metrics    │
 │  task_manager / runners │   │  CommandResult / SandboxStatus │
-│  KernelConfig.from_raw  │   │  (SDK-free)                    │
+│  EngineConfig.from_raw  │   │  (SDK-free)                    │
 └────────────────────────┘   └──────────────────────────────┘
                                           │
                 ┌───────────────┬────────┴──────────┬────────────┐
@@ -150,18 +150,18 @@ entries are `bench-core = "bench_core.bench_cli:main"`,
          env_provider.sandboxsched (OpenSandbox SDK bridge + envd data plane)
 ```
 
-The kernel (`bench_core`) and every provider impl depend on the contract
+The engine (`bench_core`) and every provider impl depend on the contract
 (`env_provider`); neither owns it. The contract stays **SDK-free** —
 `from env_provider import EnvironmentProvider` never imports the e2b, docker, or
 cubesandbox SDK. Providers are **opt-in leaf submodules** loaded only by
-`bench_core.bench_cli._build_provider` when selected, so the kernel never loads a
+`bench_core.bench_cli._build_provider` when selected, so the engine never loads a
 backend it does not use. Adding a backend is one new `env_provider` submodule;
-contract + kernel untouched.
+contract + engine untouched.
 
-**`bench_core` kernel** (`src/bench_core/`):
-- `bench.py` — `run_benchmark(config, provider)` spine: `prepare_env → create/detect → (create-only | warmup-only | cleanup-only | benchmark) → stop → report`. `_build_provider` lazy-imports the selected provider submodule. `_promote` lifts provider `SandboxInstance` → kernel `BenchSandbox` (attaches workflow metrics).
+**`bench_core` engine** (`src/bench_core/`):
+- `bench.py` — `run_benchmark(config, provider)` spine: `prepare_env → create/detect → (create-only | warmup-only | cleanup-only | benchmark) → stop → report`. `_build_provider` lazy-imports the selected provider submodule. `_promote` lifts provider `SandboxInstance` → engine `BenchSandbox` (attaches workflow metrics).
 - `bench_cli.py` — argparse entry; `__main__.py` wraps it.
-- `config.py` — `KernelConfig`. `KernelConfig.from_raw(raw)` is the **single reader** of the shared stress sections (`sandbox` / `create_batch` / `task_batch` / `browser` / `coding` / `document` / `test` / `report` / `workflow_type`).
+- `config.py` — `EngineConfig`. `EngineConfig.from_raw(raw)` is the **single reader** of the shared stress sections (`sandbox` / `create_batch` / `task_batch` / `browser` / `coding` / `document` / `test` / `report` / `workflow_type`).
 - `task_manager/{fixed,round_robin}.py` — the workflow dispatchers.
 - `task_runner/{browser,coding,document,replay}.py` — the four workflows. Browser rides HTTP on top of a backend the provider starts; coding/document are pure `exec`; replay consumes the trajectory pool.
 - `observability/` — `run_summary.py`, `obs_xlsx.py` (8-sheet observability workbook), `monitor.py` (host-level `vm-monitor` orchestration around the stress phase), `trajectory_export.py`, `lifecycle_reconstruct.py`.
@@ -169,7 +169,7 @@ contract + kernel untouched.
 - `oversub.py` / `oversub_run.py` / `oversub_merge.py` / `oversub_shards.py` / `compare_sweeps.py` — the oversub sweep driver, shard planner, artifact merger, and sweep-comparison tool.
 - `admission.py` (lifecycle admission controller), `transients.py` (transient error detection), `schemas.py` (`BenchSandbox`, `ReplayMetrics`), `utils.py`, `workflow_registry.py`.
 
-**`env_provider` contract** (`src/env_provider/__init__.py`): `EnvironmentProvider` ABC (`create_all`, `detect_existing`, `detect_from_ids`, `save_ids`, `check_alive`, `cleanup_all`, `cleanup_existing`, `prepare_env`, `prepare`, `exec`) + `SandboxInstance` / `CreationMetrics` / `CommandResult` / `SandboxStatus`. `exec()` is the **sole command primitive** — file writes go through `exec` as a heredoc, no separate upload method, so adding a provider is implementing `exec`. The provider keeps any SDK handle internally (`id → handle`); the kernel holds only the host-agnostic `SandboxInstance`. Optional capability Protocols gate lifecycle features: `LifecycleCapable` (`pause`/`resume`), `EphemeralCapable` (`create_one`/`kill_one`), `SnapshotSizeCapable` (`snapshot_sizes`) — `aenv`/`cubesandbox` satisfy these; `sandboxsched` declares lifecycle + ephemeral only (no `snapshot_sizes`: the SDK model carries no snapshot byte size; `replay.mode=lifecycle` is vetoed at provider build until validated live); `e2b`/`docker`/`fake` are exec-only; `agentsandbox` is exec-only + ephemeral (its CRD's `Suspended` mode drops process state, so no lifecycle).
+**`env_provider` contract** (`src/env_provider/__init__.py`): `EnvironmentProvider` ABC (`create_all`, `detect_existing`, `detect_from_ids`, `save_ids`, `check_alive`, `cleanup_all`, `cleanup_existing`, `prepare_env`, `prepare`, `exec`) + `SandboxInstance` / `CreationMetrics` / `CommandResult` / `SandboxStatus`. `exec()` is the **sole command primitive** — file writes go through `exec` as a heredoc, no separate upload method, so adding a provider is implementing `exec`. The provider keeps any SDK handle internally (`id → handle`); the engine holds only the host-agnostic `SandboxInstance`. Optional capability Protocols gate lifecycle features: `LifecycleCapable` (`pause`/`resume`), `EphemeralCapable` (`create_one`/`kill_one`), `SnapshotSizeCapable` (`snapshot_sizes`) — `aenv`/`cubesandbox` satisfy these; `sandboxsched` declares lifecycle + ephemeral only (no `snapshot_sizes`: the SDK model carries no snapshot byte size; `replay.mode=lifecycle` is vetoed at provider build until validated live); `e2b`/`docker`/`fake` are exec-only; `agentsandbox` is exec-only + ephemeral (its CRD's `Suspended` mode drops process state, so no lifecycle).
 
 **Shared backend infra** (`src/env_provider/_base.py`, `_ready.py`):
 - `_ready.py` — `ReadyChecker`: workflow-driven poll-until-ready; backend supplies `_exec_probe`. browser=port scan, coding=`uname -a`, document=`document-bench-validate`. Constants `READY_MAX_WAIT=300`, `READY_INTERVAL=5`.
@@ -177,7 +177,7 @@ contract + kernel untouched.
 
 **Provider impls**: `env_provider/e2b/` (`config.py` `setup_e2b_env` + placeholder-credential fallback to `~/.e2b/config.json`, `manager.py`, `schemas.py`), `env_provider/docker/`, `env_provider/aenv/` (`AenvProvider` subclasses `E2BProvider` and reuses the E2B `SandboxManager` handle table + SDK — AENV has no separate SDK, it is the E2B SDK pointed at an AENV server via `E2B_API_URL`; adds `pause`/`resume`, `snapshot_sizes`, `create_one`/`kill_one`), `env_provider/aenv_go/` (`AenvGoProvider` over a resident Go worker subprocess, `go-client/main.go`; a sync `GoBridge` multiplexes the worker's line protocol, no e2b SDK), `env_provider/sandboxsched/` (`SandboxSchedProvider` over the OpenSandbox SDK — async client driven from sync code through one bridge loop with a bounded, shutdown-able lifecycle; envd data plane via a vendored stdlib-only client (exec/health, truncation as its own error type/exit 125); state-gated pause/resume; kills bypass attach so paused fleets clean up; `--cleanup`/`--detect` scope to the fleet tagged at create (`managed_by` + `sandbox_group` metadata filter); replay.mode=lifecycle vetoed at provider build until validated live), `env_provider/cubesandbox/`, `env_provider/agentsandbox/` (`AgentSandboxProvider` over the kubernetes-sigs/agent-sandbox `Sandbox` CRD (`agents.x-k8s.io/v1beta1`) — kubernetes python client for control-plane CRUD, API-server pod-exec streams for the data plane; exec-only + `EphemeralCapable`), `env_provider/fake.py`.
 
-**Config layering**: one `config/common/*.yaml` per workflow carries the per-backend blocks it drives; `--provider` selects which block `Config.from_raw` reads. Browser/coding/document configs carry **both** `e2b:` and `docker:` blocks; replay configs carry `e2b:` / `docker:` / `aenv:` / `aenv_go:` / `cubesandbox:` / `sandboxsched:` / `agentsandbox:` blocks, and `agentsandbox:` ships ONLY in `replay-exec-only.yaml` / `replay-ephemeral.yaml` (the lifecycle `replay.yaml` does not advertise it: agentsandbox has no pause/resume). The kernel reads only the shared sections. Credential placeholders (`your_e2b_access_token_here` / `your_e2b_api_key_here`) are treated as unset → fall back to `~/.e2b/config.json`.
+**Config layering**: one `config/common/*.yaml` per workflow carries the per-backend blocks it drives; `--provider` selects which block `Config.from_raw` reads. Browser/coding/document configs carry **both** `e2b:` and `docker:` blocks; replay configs carry `e2b:` / `docker:` / `aenv:` / `aenv_go:` / `cubesandbox:` / `sandboxsched:` / `agentsandbox:` blocks, and `agentsandbox:` ships ONLY in `replay-exec-only.yaml` / `replay-ephemeral.yaml` (the lifecycle `replay.yaml` does not advertise it: agentsandbox has no pause/resume). The engine reads only the shared sections. Credential placeholders (`your_e2b_access_token_here` / `your_e2b_api_key_here`) are treated as unset → fall back to `~/.e2b/config.json`.
 
 ### Replay workflow (replay modes)
 
@@ -199,7 +199,7 @@ Outputs: a text report (`<output_dir>/<prefix>_<ts>.txt`), a JSONL lifecycle ser
 
 - PEP 8; type hints on public APIs; max line length **120**.
 - f-strings for formatting; `pathlib.Path` over `os.path`.
-- `from __future__ import annotations` at the top of kernel/provider modules (PEP 604 `int | None` in annotations).
+- `from __future__ import annotations` at the top of engine/provider modules (PEP 604 `int | None` in annotations).
 - Ruff config in `pyproject.toml`: **`target-version = "py311"`**, `line-length = 120`. Do not lower it casually.
 - English-only comments and commit messages.
 
@@ -219,7 +219,7 @@ One bar: **the next reader (or you in three months) changes the code correctly w
 - All configs in YAML under `config/`; backend-agnostic workflows go in `config/common/` (one file per workflow, both `e2b:` + `docker:` blocks). Oversub sweep profiles go in `config/oversub/`.
 - Template configs use `{{PLACEHOLDER}}` or `your_*_here` for dynamic values; the e2b provider treats credential placeholders as unset and falls back to `~/.e2b/config.json`.
 - Never hardcode paths — use config or `.env`.
-- Never declare per-backend readiness (port/timing) knobs in YAML — readiness is provider-transparent (kernel constants).
+- Never declare per-backend readiness (port/timing) knobs in YAML — readiness is provider-transparent (engine constants).
 
 ### Logging
 
@@ -240,7 +240,7 @@ One bar: **the next reader (or you in three months) changes the code correctly w
 
 | Script | Purpose | CLI |
 |--------|---------|-----|
-| `bench-core` (`bench_core.bench_cli:main`) | host-agnostic kernel | `--config`, `--provider {fake,e2b,docker,aenv,cubesandbox,sandboxsched,agentsandbox}`, `--create-only`, `--detect`, `--warmup-only`, `--cleanup`, `-n`, `--test-duration`, `--no-vm-monitor`, `--log-level {debug,info,warning}` |
+| `bench-core` (`bench_core.bench_cli:main`) | host-agnostic engine | `--config`, `--provider {fake,e2b,docker,aenv,cubesandbox,sandboxsched,agentsandbox}`, `--create-only`, `--detect`, `--warmup-only`, `--cleanup`, `-n`, `--test-duration`, `--no-vm-monitor`, `--log-level {debug,info,warning}` |
 | `oversub-bench` (`bench_core.oversub_run:main`) | oversub sweep driver | `--sweep-config`, `--config`, `--provider`, `--ratios`, `--modes`, `--running-concurrency`, `--multiplier`, `--shards`, `--repeats`, `--test-duration`, `--output-root`, `--reuse`, `--dry-run`, `--no-vm-monitor` |
 | `oversub-compare` (`bench_core.compare_sweeps:main`) | join sweep dirs into a comparison report | manifest-driven |
 | `vm-monitor` (`vm_monitor.cli:main`) | host-level resource collector (Linux, run as root) | `-t`, `-i`, `--vmm {qemu,firecracker,cubesandbox}`, `--stress-file`, `--enable-capture`, `--host-proc`, `--log-rotation`, `raw-report <log_dir>` |
@@ -257,8 +257,8 @@ One bar: **the next reader (or you in three months) changes the code correctly w
 2. If it has an SDK manager with create/detect/cleanup, subclass `BaseSandboxManager` (`_base.py`) and supply the SDK seams + class attrs; put config/schemas under `src/env_provider/<name>/`. For a lifecycle-capable backend that reuses an existing SDK, subclass that provider directly (see `env_provider/aenv/` — `AenvProvider` subclasses `E2BProvider` and only adds the capability methods, no new manager).
 3. Register the provider in **two** places (both must be kept in sync):
    - the `_PROVIDERS` roster in `bench_core.bench` — drives the `--provider` argparse `choices` and the capability hint;
-   - the `_build_provider` dispatch in `bench_core.bench_cli` (lazy import — the kernel never imports a backend statically).
-4. Add `config/common/*.yaml` blocks (`<name>:`) as needed — the kernel reads only shared sections.
+   - the `_build_provider` dispatch in `bench_core.bench_cli` (lazy import — the engine never imports a backend statically).
+4. Add `config/common/*.yaml` blocks (`<name>:`) as needed — the engine reads only shared sections.
 5. Add unit tests under `src/env_provider/tests/` (drive via `FakeProvider`-style stubs; no live SDK needed).
 
 ### Adding a new workflow
@@ -270,7 +270,7 @@ One bar: **the next reader (or you in three months) changes the code correctly w
 ## File Locations
 
 ```
-src/bench_core/              host-agnostic kernel + oversub driver
+src/bench_core/              host-agnostic engine + oversub driver
 src/env_provider/            provider contract + e2b/docker/aenv/cubesandbox/sandboxsched/agentsandbox/fake impls
 src/vm_monitor/              host-level resource collector (vm-monitor CLI: base + sampling,
                              procfs, vmm/ adapters, capture/, export/ incl. export/raw/)
@@ -285,7 +285,7 @@ artifacts/osworld/traces/                 18 desktop trajectories (arm/x86 pools
 artifacts/<scenario>/images/              image manifest + download / build scripts
 artifacts/<scenario>/README{,-zh}.md      scenario runbook (EN / zh)
 docs/guide/                  bench-core, oversub-bench and vm-monitor usage guides (EN + zh)
-docs/dev/                    metrics-reference.md (kernel + vm_monitor metrics & formulas)
+docs/dev/                    metrics-reference.md (engine + vm_monitor metrics & formulas)
 agent_replay/                early replay impl, kept for reference (to be deprecated)
 ```
 
@@ -298,4 +298,4 @@ bench-core reports go to each config's `report.output_dir` + `filename_prefix`. 
 - [docs/guide/bench-core-usage-zh.md](docs/guide/bench-core-usage-zh.md) / [docs/guide/bench-core-usage.md](docs/guide/bench-core-usage.md) — install→config→CLI→cleanup→troubleshooting (CN / EN)
 - [docs/guide/oversub-bench-usage-zh.md](docs/guide/oversub-bench-usage-zh.md) / [docs/guide/oversub-bench-usage.md](docs/guide/oversub-bench-usage.md) — oversub sweep driver + oversub-compare (CN / EN)
 - [docs/guide/vm-monitor-usage-zh.md](docs/guide/vm-monitor-usage-zh.md) / [docs/guide/vm-monitor-usage.md](docs/guide/vm-monitor-usage.md) — vm-monitor collector CLI, `.env` tool paths, capture modes (CN / EN)
-- [docs/dev/metrics-reference.md](docs/dev/metrics-reference.md) / [docs/dev/metrics-reference-zh.md](docs/dev/metrics-reference-zh.md) — bench_core kernel + vm_monitor sheet metrics, `/proc` & `/sys` collection sources, calculation formulas (EN / CN)
+- [docs/dev/metrics-reference.md](docs/dev/metrics-reference.md) / [docs/dev/metrics-reference-zh.md](docs/dev/metrics-reference-zh.md) — bench_core engine + vm_monitor sheet metrics, `/proc` & `/sys` collection sources, calculation formulas (EN / CN)

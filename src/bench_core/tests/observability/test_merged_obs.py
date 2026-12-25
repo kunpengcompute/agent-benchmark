@@ -1,7 +1,7 @@
 """Fleet-wide obs workbook for a sharded trial: series -> model -> workbook.
 
 The parity test is the load-bearing one: a sharded trial's accumulators die
-with their kernel process, so the merged workbook is rebuilt from the series.
+with their engine process, so the merged workbook is rebuilt from the series.
 If that reconstruction ever diverges from what ``ReplayMetrics.add`` would have
 accumulated live, a sharded trial's Overview silently reports different numbers
 than the same fleet run single-process.
@@ -78,7 +78,7 @@ def _retry_event(operation: str, *, rate: float, inflight: float, api: float, in
 
 
 def _native(steps: list[dict], retries: list[tuple[str, float]] = ()) -> ReplayMetrics:
-    """The same inputs through the kernel's live accumulator (the oracle)."""
+    """The same inputs through the engine's live accumulator (the oracle)."""
     m = ReplayMetrics()
     for e in steps:
         timed_out = bool(e["timed_out"])
@@ -166,7 +166,7 @@ def _trial_cfg() -> dict:
         "workflow_type": "replay",
         "sandbox": {"total_count": 4},
         "test": {"duration": 30},
-        "report": {"format": "both"},  # the kernel's own workbook gate
+        "report": {"format": "both"},  # the engine's own workbook gate
         "replay": {"mode": "exec_ephemeral", "running_concurrency": 2},
     }
 

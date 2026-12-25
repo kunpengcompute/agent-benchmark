@@ -2,7 +2,7 @@
 
 Mechanism units (planning, per-shard config, merge algebra, group supervision)
 are pure/stdlib-only; the e2e test drives ``oversub.main`` with a stub
-bench-core (the established ``--bench-core-bin`` pattern) so no kernel, SDK,
+bench-core (the established ``--bench-core-bin`` pattern) so no real engine process, SDK,
 or host is needed."""
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ pfx = cfg["report"]["filename_prefix"]
 out = Path(cfg["report"]["output_dir"])
 out.mkdir(parents=True, exist_ok=True)
 (out / "argv.json").write_text(json.dumps(sys.argv[1:]))
-# Stand in for the kernel's stress bracket: publish this shard's marker for a
+# Stand in for the engine's stress bracket: publish this shard's marker for a
 # window that differs per shard, so a union bracket is distinguishable from
 # one shard's window. (The driver-owned collector watches exactly this.)
 lock = Path((cfg.get("monitor") or {}).get("stress_file", "/dev/shm/stub.lock"))
@@ -79,7 +79,7 @@ run_dir = out / f"{pfx}_{time.strftime('%Y%m%d-%H%M%S')}"
 (run_dir / "trajectories").mkdir(parents=True, exist_ok=True)
 total = cfg["sandbox"]["total_count"]
 m = (cfg.get("replay") or {}).get("multiplier") or 1
-# Real wall-clock epochs, like the kernel writes: the driver scopes artifact
+# Real wall-clock epochs, like the engine writes: the driver scopes artifact
 # selection to the current attempt by started_epoch (a stale-summary guard).
 finished = time.time()
 summary = {
@@ -297,7 +297,7 @@ def test_build_shard_config_gives_every_shard_a_marker_and_no_collector(tmp_path
 def test_build_shard_config_keeps_one_fleet_gauge_and_clamps_concurrency(tmp_path):
     """Shard 0 samples the fleet gauge unless explicitly disabled; other shards
     never poll the provider API. On the P > ratio slot split a shard's
-    running_concurrency clamps to its own total_count so the kernel's config
+    running_concurrency clamps to its own total_count so the engine's config
     validate does not reject the shard at startup."""
     plan = plan_shards(trial_dir=tmp_path, mode="exec_ephemeral", ratio=2, n=4, setting=4)  # P = 4 > ratio
     assert [s.size for s in plan.specs] == [2, 2, 2, 2]
@@ -334,9 +334,20 @@ def test_build_shard_config_leaves_monitor_alone_when_driver_does_not_own_it(tmp
 def test_build_shard_config_scales_launch_interval_to_preserve_global_rate(tmp_path):
     plan = plan_shards(trial_dir=tmp_path, mode="exec_ephemeral", ratio=3, n=4, setting="auto")
     cfg_in = _trial_cfg()
-    cfg_in["replay"]["launch_interval_sec"] = 0.5
+    cfg_in["create_batch"] = {"interval_sec": 0.5}
     cfg = build_shard_config(cfg_in, plan.specs[0], count=plan.count)
-    assert cfg["replay"]["launch_interval_sec"] == pytest.approx(1.5)  # P * interval
+    assert cfg["create_batch"]["interval_sec"] == pytest.approx(1.5)  # P * interval
+
+
+def test_build_shard_config_scales_legacy_pacing_keys_to_preserve_global_rate(tmp_path):
+    # Legacy keys still map in EngineConfig; shard scaling must cover them too.
+    plan = plan_shards(trial_dir=tmp_path, mode="exec_ephemeral", ratio=3, n=4, setting="auto")
+    cfg_in = _trial_cfg()
+    cfg_in["replay"]["launch_interval_sec"] = 0.5
+    cfg_in["create_batch"] = {"interval": 1}
+    cfg = build_shard_config(cfg_in, plan.specs[0], count=plan.count)
+    assert cfg["replay"]["launch_interval_sec"] == pytest.approx(1.5)
+    assert cfg["create_batch"]["interval"] == 3
 
 
 def test_build_shard_config_scales_batch_intervals_to_preserve_global_rate(tmp_path):
@@ -344,10 +355,10 @@ def test_build_shard_config_scales_batch_intervals_to_preserve_global_rate(tmp_p
     # global rate: create_batch/task_batch intervals scale by P too.
     plan = plan_shards(trial_dir=tmp_path, mode="exec_ephemeral", ratio=2, n=4, setting="auto")
     cfg_in = _trial_cfg()
-    cfg_in["create_batch"] = {"interval": 1}
+    cfg_in["create_batch"] = {"interval_sec": 1}
     cfg_in["task_batch"] = {"interval": 2}
     cfg = build_shard_config(cfg_in, plan.specs[0], count=plan.count)
-    assert cfg["create_batch"]["interval"] == 2
+    assert cfg["create_batch"]["interval_sec"] == 2
     assert cfg["task_batch"]["interval"] == 4
 
 
@@ -362,7 +373,7 @@ def test_write_shard_configs_materializes_one_yaml_per_shard(tmp_path):
 
 def test_write_shard_configs_removes_a_stale_stress_marker(tmp_path):
     """A prior attempt killed hard leaves shard-XX/stress.lock behind (a fresh
-    kernel clears it only at monitor start, after create + warmup). The driver's
+    engine clears it only at monitor start, after create + warmup). The driver's
     bracket polls marker EXISTENCE, so the next attempt must start clean or it
     opens the host window on its first poll, over create/warmup."""
     plan = plan_shards(trial_dir=tmp_path, mode="exec_ephemeral", ratio=2, n=4, setting="auto")

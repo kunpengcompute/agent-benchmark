@@ -198,10 +198,10 @@ def test_load_pool_concurrent_start_share_one_build(tmp_path, monkeypatch):
     calls: list[Path] = []
     real_load = replay_payload.load_trajectory
 
-    def slow_load(path, target_host=None, testbed_real_dir=True):
+    def slow_load(path, target_host=None, workdir_real_dir=None):
         calls.append(path)
         time.sleep(0.01)  # widen the I/O window: an unlocked cache races here
-        return real_load(path, target_host, testbed_real_dir)
+        return real_load(path, target_host, workdir_real_dir)
 
     monkeypatch.setattr(replay_payload, "load_trajectory", slow_load)
     replay_payload.reset_pool_cache()
@@ -294,7 +294,7 @@ def test_load_pool_trajectory_limit_caps_per_template(tmp_path):
 
 def test_load_pool_limit_clamped_to_fleet_share(tmp_path):
     """Oversub linearity clamp: 3 templates, trajectory_limit=N=6, running_concurrency=6.
-    The kernel clamps N to N//T = 6//3 = 2 (the ratio-1 per-template fleet share)
+    The engine clamps N to N//T = 6//3 = 2 (the ratio-1 per-template fleet share)
     so count_t <= fleet_t(ratio 1) and the issue set stays fixed across ratios.
     Without the clamp each template would keep 6 but only 2 run at ratio 1
     (drifting with ratio until k>=T)."""
@@ -434,7 +434,7 @@ def test_load_pool_ratio_invariant_under_clamp(tmp_path):
     used total_count//T (ratio-dependent) would make the pools differ and fail."""
     import json
 
-    from bench_core.config import KernelConfig
+    from bench_core.config import EngineConfig
     from bench_core.payload.replay_payload import load_pool, reset_pool_cache
     from bench_core.task_runner.replay import ReplayConfig
 
@@ -452,7 +452,7 @@ def test_load_pool_ratio_invariant_under_clamp(tmp_path):
     pools = {}
     for k in (1, 2, 3):
         reset_pool_cache()
-        cfg = KernelConfig(
+        cfg = EngineConfig(
             workflow_type="replay",
             total_count=k * n,  # the oversub variable (concurrency)
             benchmark_mode="fixed",
@@ -488,12 +488,12 @@ def _cfg_for_manifest(
     glob: str = "*.replay.json",
     limit: int | None = None,
     rc: int | None = None,
-) -> KernelConfig:
-    """Minimal KernelConfig for manifest tests; all other fields use defaults."""
-    from bench_core.config import KernelConfig
+) -> EngineConfig:
+    """Minimal EngineConfig for manifest tests; all other fields use defaults."""
+    from bench_core.config import EngineConfig
     from bench_core.task_runner.replay import ReplayConfig
 
-    return KernelConfig(
+    return EngineConfig(
         workflow_type="replay",
         total_count=2,
         benchmark_mode="fixed",
@@ -835,20 +835,33 @@ def test_template_at_matches_template_fleet_on_zero_based():
         assert template_at(pool, k) == fleet[k]
 
 
-def test_load_trajectory_testbed_real_dir_rewrites_bootstrap(tmp_path):
-    """Default: the swe-bench `ln -sfn /<repo> /testbed` bootstrap becomes a
-    hardlink copy so /testbed is a real directory (find/ls resolve through it).
-    testbed_real_dir=False leaves the recorded symlink untouched; non-bootstrap
-    steps are never rewritten."""
+@pytest.mark.parametrize("workdir", ["/testbed", "/workspace"])
+def test_load_trajectory_workdir_real_dir_rewrites_bootstrap(tmp_path, workdir):
+    """Opt-in: `ln -sfn <repo> <workdir>` becomes a hardlink copy so the workdir
+    is a real directory (find/ls resolve through it). Default (None) leaves the
+    recorded symlink untouched; other steps are never rewritten."""
     p = tmp_path / "sucrase.replay.json"
     p.write_text(json.dumps({"environment": "main", "trajectory": [
-        {"action": "ln -sfn /sucrase /testbed && ls /testbed | head -3", "delay_time": 0},
+        {"action": f"ln -sfn /sucrase {workdir} && ls {workdir} | head -3", "delay_time": 0},
         {"action": "ls -la", "delay_time": 0},
     ]}), encoding="utf-8")
-    real = load_trajectory(p)
+    raw = load_trajectory(p)
+    assert raw.steps[0].action.startswith(f"ln -sfn /sucrase {workdir}")
+    real = load_trajectory(p, workdir_real_dir=workdir)
     assert real.steps[0].action == (
-        "rm -rf /testbed && cp -al /sucrase /testbed && ls /testbed | head -3"
+        f"rm -rf {workdir} && cp -al /sucrase {workdir} && ls {workdir} | head -3"
     )
     assert real.steps[1].action == "ls -la"
-    raw = load_trajectory(p, testbed_real_dir=False)
-    assert raw.steps[0].action.startswith("ln -sfn /sucrase /testbed")
+
+
+@pytest.mark.parametrize("other_dir", ["/testbed2", "/testbed-old", "/testbed/sub"])
+def test_load_trajectory_workdir_real_dir_requires_tail_boundary(tmp_path, other_dir):
+    """A path that merely shares the workdir's prefix stays verbatim: without
+    the tail boundary, `ln -sfn /repo /testbed2` rewrites into
+    `rm -rf /testbed && cp -al /repo /testbed2` (workdir destroyed)."""
+    p = tmp_path / "prefix.replay.json"
+    p.write_text(json.dumps({"environment": "main", "trajectory": [
+        {"action": f"ln -sfn /repo {other_dir} && ls {other_dir}", "delay_time": 0},
+    ]}), encoding="utf-8")
+    real = load_trajectory(p, workdir_real_dir="/testbed")
+    assert real.steps[0].action == f"ln -sfn /repo {other_dir} && ls {other_dir}"

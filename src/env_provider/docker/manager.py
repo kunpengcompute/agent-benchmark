@@ -41,7 +41,7 @@ class SandboxManager(BaseSandboxManager):
     """Container lifecycle: SDK seams over the shared lifecycle template.
 
     Shared stress params (total_count, create_batch_*) are read from
-    ``kernel_config``; backend knobs (image, prefix, resources) from
+    ``engine_config``; backend knobs (image, prefix, resources) from
     ``docker_config``. Readiness is delegated to :class:`ReadyChecker` via the
     base (provider-transparent ``_ready_config`` -- no docker readiness knobs);
     docker now gets the full workflow-driven probe set (coding/document/browser),
@@ -54,8 +54,8 @@ class SandboxManager(BaseSandboxManager):
     # Docker's original remove_all set status=KILLED on cleanup; preserve that.
     _set_killed_on_cleanup = True
 
-    def __init__(self, kernel_config, docker_config: Config, stop_event: Event) -> None:
-        super().__init__(kernel_config, stop_event)
+    def __init__(self, engine_config, docker_config: Config, stop_event: Event) -> None:
+        super().__init__(engine_config, stop_event)
         self.config = docker_config
         # Built here (not lazily) to match the original behavior: construction
         # itself validates the daemon is reachable. SDK-free environments never
@@ -134,7 +134,7 @@ class SandboxManager(BaseSandboxManager):
 
     def _external_id(self, listed: Any) -> str:
         # The container name is docker's stable identifier (the numeric
-        # container_id is the kernel index, not a docker id).
+        # container_id is the engine index, not a docker id).
         return listed.name
 
     def _attach(self, listed: Any) -> Any:

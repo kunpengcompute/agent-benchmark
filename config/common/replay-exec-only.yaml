@@ -9,15 +9,12 @@
 # pause, no snapshot.
 #
 # CAVEAT: admission controllers (running_concurrency / control_plane_qps /
-# control_plane_inflight_cap) are wired ONLY for lifecycle mode
-# (bench.py wires Admission when replay_mode == "lifecycle").
-# In exec_only they are NO-OPS — kept below for config parity with replay.yaml
-# but they do not gate anything. At ratio 1:1 this is equivalent (lifecycle's
-# running_concurrency=384 == total_count also means no queueing), so the two
-# configs are directly comparable. exec_only CANNOT express memory
-# overcommit (ratio 1:k, k>1): with no pause to free RAM, k*N sandboxes just
-# run concurrently — there is no multiplexing. For overcommit use replay.yaml
-# (lifecycle).
+# control_plane_inflight_cap) are wired ONLY for lifecycle mode; they are absent
+# here because exec_only has no admission. At ratio 1:1 exec_only and lifecycle
+# are directly comparable (lifecycle's running_concurrency=384 == total_count
+# also means no queueing). exec_only CANNOT express memory overcommit (ratio
+# 1:k, k>1): with no pause to free RAM, k*N sandboxes just run concurrently --
+# there is no multiplexing. For overcommit use replay.yaml (lifecycle).
 #
 #   bench-core --provider aenv --config config/common/replay-exec-only.yaml -n 384
 
@@ -74,10 +71,8 @@ docker:
 aenv:
   template: "openclaw-coding-python-v1"  # AENV snapshot-capable image (same /testbed shape)
   create_timeout: 86400
-  # allow_internet_access: false  # offline network (no guest outbound internet); default true
-  # dns_fail_fast: true  # pair with allow_internet_access: false -- rewrites each new
-  #                      # sandbox's /etc/resolv.conf to 127.0.0.1 so DNS lookups fail
-  #                      # immediately instead of waiting out resolver timeouts; default false
+  allow_internet_access: false  # replay workloads default offline (no guest internet)
+  dns_fail_fast: true           # offline DNS: /etc/resolv.conf -> 127.0.0.1, fail fast
   sandbox_ids_file: "sandboxs_replay_aenv.txt"
   # AENV server home path -- primary source for the snapshot-scan base. Irrelevant
   # in exec_only (no pause/snapshot), kept for config parity with replay.yaml.
@@ -114,23 +109,15 @@ cubesandbox:
     CUBE_API_KEY: "your_cube_api_key_here"     # optional (placeholder -> no X-API-Key header)
     CUBE_SANDBOX_DOMAIN: "cube.app"           # sandbox data-plane domain (get_host)
 
-# === shared stress sections (all -> KernelConfig) ===
+# === shared stress sections (all -> EngineConfig) ===
 sandbox:
   total_count: 384          # same as lifecycle baseline
   detect_existing: false
   create_only: false
 
 create_batch:
-  size: 96
-  interval: 1              # NOTE: int seconds. Fine-grained per-VM launch pacing
-                           # (launch_interval_sec) is exec_ephemeral-mode only; lifecycle
-                           # pre-creates via create_all in batches, so use batch
-                           # intervals as a coarse approximation. exec_only reuses
-                           # the same pre-created fleet for the whole run. See §8.1.
-
-task_batch:
-  size: 5
-  interval: 1
+  interval_sec: 0.2        # 0.2s per sandbox (5 creates/s, global), shared by
+                           # exec_only pre-create and exec_ephemeral create_one.
 
 # Replay configuration (host-agnostic; the sandbox runs the recorded commands).
 replay:
@@ -140,31 +127,29 @@ replay:
   # is organized as one artifacts/<scenario>/traces/ dir. Set
   # replay.trajectory_dir explicitly to point at a custom pool instead.
   scenario: swe-bench
-  # --- DIY alternative (legacy behavior, bypasses the scenario entirely):
+  # --- DIY alternative (legacy behavior, overrides the pool pointers; the
+  # scenario's recording conditions still apply -- set workdir: "/" below to
+  # opt out of the scenario's workdir bootstrap/materialization block):
   # point the pool + template map at your own data instead of a scenario dir:
   #   trajectory_dir: /srv/my-traces
   #   template_manifest: /srv/my-traces/image-map.json
   #   trajectory_glob: "*.json"            # omit -> *.replay.json
+  #   workdir: "/"                         # custom traces: skip swe-bench /testbed defaults
   # Cap the pool to the first N trajectories PER TEMPLATE (natural sort within
   # each template). Set by the oversub driver to running_concurrency (N) so each
   # template's issue set stays fixed across ratios (per-issue execution count
   # then scales linearly with k); without it a large pool lets the issue mix
   # drift with ratio and confounds linearity. For a MULTI-template pool (T>1)
-  # the kernel further clamps N to N//T (the ratio-1 per-template fleet share)
+  # the engine further clamps N to N//T (the ratio-1 per-template fleet share)
   # so count_t <= fleet_t(ratio 1) and the running issue set stays fixed
   # (capping to N alone would let only N/T issues run at ratio 1 and grow with
   # ratio until k>=T). Per-template (not a global first-N) keeps every template
   # covered in a multi-template manifest. Omit / null = use the whole pool.
   # trajectory_limit: 20
-  workdir: "/testbed"                     # swe-bench traces were recorded from /testbed
-  workdir_bootstrap_steps: 1              # step 0 is the `ln -sfn /<repo> /testbed` bootstrap --
-                                          # it creates /testbed, so run it with no cwd; the
-                                          # workdir applies from step 1 onward
-  testbed_real_dir: true                  # materialize /testbed as a real dir (cp -al hardlink
-                                          # copy of the repo) so `find /testbed` / `ls -la /testbed`
-                                          # resolve through it instead of hitting the symlink itself
+  # workdir defaults to "/" (exec cwd, no shell wrap); a scenario dataset may
+                                          # set it (swe-bench: /testbed).
   env: {}                                   # optional {PAGER: cat, ...} via exec env param
-  action_timeout: 300                       # per-action exec timeout (same as lifecycle)
+  action_timeout: 800                       # per-action exec timeout (same as lifecycle)
   delay_scale: 1.0                          # 1.0=realtime; 0=no delay; 0.1=10x compressed
   stop_on_error: false                      # abort current trajectory, advance to next (not the sandbox)
 
@@ -172,19 +157,6 @@ replay:
   # aenv, which requires a LifecycleCapable provider). Set explicitly to override.
   mode: exec_only   # <-- the only real difference from replay.yaml: no pause/resume.
                      # aenv's default is lifecycle, so set this explicitly.
-                     # KernelConfig.__post_init__ force-disables ready_probe in exec_only.
-
-  # The knobs below are NO-OPS in exec_only (admission + launch pacer are
-  # lifecycle / exec_ephemeral only). Kept for parity with replay.yaml; at ratio 1:1
-  # the comparison is fair (lifecycle's running_concurrency=384 == total_count
-  # means no queueing either).
-  running_concurrency: 384             # ignored in exec_only (no admission)
-  control_plane_qps: 1000.0           # ignored in exec_only (no QPS limiter)
-  control_plane_inflight_cap: 1024     # ignored in exec_only (no inflight cap)
-  pause_duration_sec: 0.0             # ignored in exec_only (no pause phase)
-  ready_probe: true                   # force-disabled by __post_init__ in exec_only
-  lifecycle_retries: 2                # ignored in exec_only (no lifecycle calls)
-  # launch_interval_sec: 0.0          # exec_ephemeral-mode only; no effect here either.
 
 test:
   duration: 3600      # hard time ceiling: round_robin stops at duration OR when all

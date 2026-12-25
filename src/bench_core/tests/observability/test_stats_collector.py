@@ -1,7 +1,7 @@
 """Tests for the host-agnostic stats collector.
 
 Ported from ``e2b_bench/tests/test_stats_collector.py``; the collector now reads
-:class:`bench_core.schemas.BenchSandbox` state and a :class:`KernelConfig`, with
+:class:`bench_core.schemas.BenchSandbox` state and an :class:`EngineConfig`, with
 the provider identity carried by the ``provider_label`` string instead of
 ``config.template``.
 """
@@ -11,7 +11,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.observability.stats_collector import ErrorClassifier, ReportFormatter, StatsCollector
 from bench_core.schemas import BenchSandbox
 from bench_core.task_runner.document import DocumentConfig
@@ -24,7 +24,7 @@ class TestStatsCollectorErrorClassification:
 
     def setup_method(self) -> None:
         """Set up test fixtures."""
-        self.config = Mock(spec=KernelConfig)
+        self.config = Mock(spec=EngineConfig)
         self.config.workflow_type = "browser"
         self.config.total_count = 5
         self.config.detect_existing = False
@@ -149,7 +149,7 @@ class TestStatsCollectorErrorClassification:
 
     @staticmethod
     def _format_workflow_error(workflow_type: str, error_msg: str) -> str:
-        config = Mock(spec=KernelConfig)
+        config = Mock(spec=EngineConfig)
         config.workflow_type = workflow_type
         state = BenchSandbox(id="sbx-1", index=1, workflow_type=workflow_type)
         state.task_metrics.add(latency=1.0, success=False)
@@ -191,7 +191,7 @@ class TestStatsCollectorErrorClassification:
 class TestStatsCollectorConfigurationCompatibility:
     @staticmethod
     def _generate_report(workflow_type: str) -> str:
-        config = KernelConfig(
+        config = EngineConfig(
             workflow_type=workflow_type,
             workflow_config=DocumentConfig(document_case_kind="pdf") if workflow_type == "document" else None,
         )
@@ -215,7 +215,7 @@ class TestStatsCollectorConfigurationCompatibility:
 class TestSandboxRuntimeStatusReporting:
     @staticmethod
     def _format_status(state: BenchSandbox) -> str:
-        config = KernelConfig(workflow_type="document", workflow_config=DocumentConfig(document_case_kind="pdf"))
+        config = EngineConfig(workflow_type="document", workflow_config=DocumentConfig(document_case_kind="pdf"))
         return "\n".join(ReportFormatter(config, {state.index: state}).format_sandbox_status_section())
 
     def test_normal_cleanup_is_not_reported_as_runtime_offline(self):
@@ -245,7 +245,7 @@ class TestStatsCollectorRoundComparison:
 
     def setup_method(self) -> None:
         """Set up test fixtures."""
-        self.config = Mock(spec=KernelConfig)
+        self.config = Mock(spec=EngineConfig)
         self.config.workflow_type = "browser"
         self.config.total_count = 3
         self.config.detect_existing = False
@@ -348,7 +348,7 @@ class TestStatsCollectorRoundBaselineTiming:
 
     def setup_method(self) -> None:
         """Set up test fixtures."""
-        self.config = Mock(spec=KernelConfig)
+        self.config = Mock(spec=EngineConfig)
         self.config.workflow_type = "browser"
         self.config.total_count = 4
         self.config.detect_existing = False
@@ -505,7 +505,7 @@ class TestStatsCollectorRoundLatencyDelta:
     """Tests for round latency delta calculation using get_latencies_since."""
 
     def setup_method(self) -> None:
-        self.config = Mock(spec=KernelConfig)
+        self.config = Mock(spec=EngineConfig)
         self.config.workflow_type = "browser"
         self.config.total_count = 2
         self.config.detect_existing = False
@@ -561,7 +561,7 @@ class TestStatsCollectorTailLatency:
     """Tests for tail latency analysis in reports."""
 
     def setup_method(self) -> None:
-        self.config = Mock(spec=KernelConfig)
+        self.config = Mock(spec=EngineConfig)
         self.config.workflow_type = "browser"
         self.config.total_count = 2
         self.config.detect_existing = False
@@ -664,8 +664,8 @@ class TestStatsCollectorTailLatency:
 class TestReplayInitialPauseReport:
     """Initial Pause line in the replay stats section (P2 lifecycle)."""
 
-    def _replay_config(self) -> KernelConfig:
-        cfg = Mock(spec=KernelConfig)
+    def _replay_config(self) -> EngineConfig:
+        cfg = Mock(spec=EngineConfig)
         cfg.workflow_type = "replay"
         cfg.total_count = 2
         cfg.detect_existing = False
@@ -713,8 +713,8 @@ class TestReplayInitialPauseReport:
 class TestReplayLifecycleOverheadByRound:
     """Per-round lifecycle overhead sub-table (multi-round replay lifecycle)."""
 
-    def _config(self, replay_mode: str = "lifecycle") -> KernelConfig:
-        cfg = Mock(spec=KernelConfig)
+    def _config(self, replay_mode: str = "lifecycle") -> EngineConfig:
+        cfg = Mock(spec=EngineConfig)
         cfg.workflow_type = "replay"
         cfg.total_count = 1
         cfg.detect_existing = False
@@ -862,7 +862,7 @@ class TestReplayLifecycleOverheadByRound:
 
 def test_percentile_section_renders_p90_between_p50_and_p95():
     """P90 line sits between P50 and P95 with the nearest-rank value (91 of 1..100)."""
-    config = Mock(spec=KernelConfig)
+    config = Mock(spec=EngineConfig)
     config.workflow_type = "browser"  # real value: ReportFormatter imports the workflow's format strategy
     formatter = ReportFormatter(config, {}, "")
     lines = formatter.format_percentile_section("Sandbox.create Performance", [float(v) for v in range(1, 101)])

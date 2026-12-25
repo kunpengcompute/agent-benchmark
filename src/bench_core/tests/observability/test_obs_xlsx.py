@@ -8,7 +8,7 @@ openpyxl = pytest.importorskip("openpyxl", reason="openpyxl is a core dep")
 
 from openpyxl import load_workbook  # noqa: E402
 
-from bench_core.config import KernelConfig  # noqa: E402
+from bench_core.config import EngineConfig  # noqa: E402
 
 from bench_core.task_runner.replay import ReplayConfig  # noqa: E402
 
@@ -23,7 +23,7 @@ from env_provider import SandboxInstance  # noqa: E402
 
 def _seeded_observability(
     *, replay_mode="lifecycle", with_retry=True, natural_delay_sec=0.0
-) -> tuple[ReplayObservability, KernelConfig]:
+) -> tuple[ReplayObservability, EngineConfig]:
     state = BenchSandbox.from_instance(SandboxInstance(id="x", index=0), "replay")
     m = ReplayMetrics()
     for i in range(3):
@@ -42,7 +42,7 @@ def _seeded_observability(
         m.record_retry_event("retry_queued", operation="resume", time_lost_sec=0.05)
         m.append_retries_per_slice(1)
     state.replay_metrics = m
-    cfg = KernelConfig(
+    cfg = EngineConfig(
         workflow_type="replay",
         total_count=2,
         test_duration=300,
@@ -193,7 +193,7 @@ class TestXlsxReportRenderer:
         for _ in range(3):
             m.add(0.1, success=False)
         state.replay_metrics = m
-        cfg = KernelConfig(
+        cfg = EngineConfig(
             workflow_type="replay",
             total_count=1,
             test_duration=10,

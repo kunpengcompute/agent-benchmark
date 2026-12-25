@@ -20,7 +20,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.observability.report_helpers import BROWSER_ERROR_DISPLAY, TableFormatter
 from bench_core.schemas import BROWSER_STEP_ORDER, BrowserMetrics
 from bench_core.utils import (
@@ -478,7 +478,7 @@ class BrowserConfig(WorkflowConfigBase):
     """Typed view of the ``browser:`` YAML section (browser + warmup *content* knobs).
 
     ``warmup_only`` is a bench-mode toggle (``--warmup-only``), consumed by the
-    orchestrator, so it stays on ``KernelConfig``; the warmup *content* knobs
+    orchestrator, so it stays on ``EngineConfig``; the warmup *content* knobs
     (urls / loops / delay) live here with the browser knobs they accompany.
     """
 
@@ -508,7 +508,7 @@ class BrowserConfig(WorkflowConfigBase):
             warmup_delay=b.get("warmup_delay", 10),
         )
 
-    def validate(self, kernel_config: KernelConfig) -> None:
+    def validate(self, engine_config: EngineConfig) -> None:
         """No cross-section checks today (browser / warmup are self-contained)."""
         return None
 

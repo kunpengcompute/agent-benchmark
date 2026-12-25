@@ -1,7 +1,7 @@
 """In-memory :class:`EnvironmentProvider` -- the ``--provider fake`` smoke path
-and a reference double for kernel unit tests.
+and a reference double for engine unit tests.
 
-``FakeProvider`` lets the benchmark kernel be exercised end-to-end with no e2b
+``FakeProvider`` lets the benchmark engine be exercised end-to-end with no e2b
 or docker backend. Instances live in a dict; ``exec`` returns a canned
 :class:`CommandResult` (echoing the command's last token by default, or a
 caller-configured result for a given command). It is intentionally simple --
