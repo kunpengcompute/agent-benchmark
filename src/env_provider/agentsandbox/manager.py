@@ -108,7 +108,7 @@ class SandboxManager(BaseSandboxManager):
     """Sandbox CR lifecycle: SDK seams over the shared lifecycle template.
 
     Shared stress params (total_count, create_batch_*) are read from
-    ``kernel_config``; backend knobs (image, prefix, sandbox_group, resources,
+    ``engine_config``; backend knobs (image, prefix, sandbox_group, resources,
     TTL) from ``agentsandbox_config``. Readiness is delegated to
     :class:`ReadyChecker` via the base (provider-transparent
     ``_ready_config`` -- no agentsandbox readiness knobs).
@@ -121,8 +121,8 @@ class SandboxManager(BaseSandboxManager):
     # status on cleanup so stats read the same across backends.
     _set_killed_on_cleanup = True
 
-    def __init__(self, kernel_config: Any, agentsandbox_config: Config, stop_event: Event) -> None:
-        super().__init__(kernel_config, stop_event)
+    def __init__(self, engine_config: Any, agentsandbox_config: Config, stop_event: Event) -> None:
+        super().__init__(engine_config, stop_event)
         self.config = agentsandbox_config
         core, custom = self._build_clients()
         self.core = core

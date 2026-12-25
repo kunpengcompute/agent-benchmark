@@ -14,7 +14,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider import EphemeralCapable, LifecycleCapable, SandboxInstance, SandboxStatus
 from env_provider._base import BackendCreationMetrics, BackendSandboxStatus
 from env_provider.agentsandbox import AgentSandboxProvider, build_provider
@@ -23,8 +23,8 @@ from env_provider.agentsandbox.schemas import SandboxState
 
 
 # -------------------------------------------------------------------- fixtures
-def _kernel_config():
-    cfg = KernelConfig()
+def _engine_config():
+    cfg = EngineConfig()
     cfg.total_count = 2
     cfg.workflow_type = "coding"
     return cfg
@@ -43,7 +43,7 @@ def _state(index: int, *, ready: bool = True, cr_name: str = "agentsbx-1") -> Sa
 
 @pytest.fixture
 def provider():
-    p = AgentSandboxProvider(_kernel_config(), Config(sandbox_group="sg-1"), Event())
+    p = AgentSandboxProvider(_engine_config(), Config(sandbox_group="sg-1"), Event())
     p._manager = MagicMock()
     return p
 
@@ -62,7 +62,7 @@ def _kernel_cli_module():
 # -------------------------------------------------------------------- identity
 class TestIdentity:
     def test_name_and_capabilities(self):
-        p = AgentSandboxProvider(_kernel_config(), Config(sandbox_group="sg-1"), Event())
+        p = AgentSandboxProvider(_engine_config(), Config(sandbox_group="sg-1"), Event())
         assert p.name == "agentsandbox"
         assert isinstance(p, EphemeralCapable)
         # Suspended = pod torn down, volumes only (no process/memory state) --
@@ -72,7 +72,7 @@ class TestIdentity:
         assert p.default_replay_mode == "exec_only"
 
     def test_manager_lazy(self):
-        p = AgentSandboxProvider(_kernel_config(), Config(sandbox_group="sg-1"), Event())
+        p = AgentSandboxProvider(_engine_config(), Config(sandbox_group="sg-1"), Event())
         assert p._manager is None  # built on first access, never in __init__
 
 
@@ -130,12 +130,12 @@ class TestLifecycle:
         assert provider.check_alive(SandboxInstance(id="x", index=9)) is False
 
     def test_cleanup_all_no_manager_is_noop(self):
-        p = AgentSandboxProvider(_kernel_config(), Config(sandbox_group="sg-1"), Event())
+        p = AgentSandboxProvider(_engine_config(), Config(sandbox_group="sg-1"), Event())
         p.cleanup_all()  # must not raise / must not build the manager
         assert p._manager is None
 
     def test_list_sandbox_states_none_without_manager(self):
-        p = AgentSandboxProvider(_kernel_config(), Config(sandbox_group="sg-1"), Event())
+        p = AgentSandboxProvider(_engine_config(), Config(sandbox_group="sg-1"), Event())
         assert p.list_sandbox_states() is None
 
     def test_list_sandbox_states_delegates(self, provider):
@@ -253,7 +253,7 @@ class TestBuildProvider:
                 "container_command": ["sleep", "infinity"],
             }
         }
-        p = build_provider(_kernel_config(), raw)
+        p = build_provider(_engine_config(), raw)
         assert isinstance(p, AgentSandboxProvider)
         assert p._config.sandbox_group == "sg-1"
         assert p._config.template == "python:3.11"
@@ -264,7 +264,7 @@ class TestBuildProvider:
     def test_build_from_empty_raw_raises_for_sandbox_group(self):
         # sandbox_group is validated at config load (required + k8s label value)
         with pytest.raises(ValueError, match="sandbox_group"):
-            build_provider(_kernel_config(), {})
+            build_provider(_engine_config(), {})
 
     def test_roster_entry_matches_module_class(self):
         from bench_core.bench import _PROVIDERS
@@ -277,6 +277,6 @@ class TestBuildProvider:
     def test_build_provider_dispatch_wired(self):
         cli = _kernel_cli_module()
         raw = {"agentsandbox": {"sandbox_group": "sg-1"}}
-        provider = cli._build_provider("agentsandbox", _kernel_config(), raw)
+        provider = cli._build_provider("agentsandbox", _engine_config(), raw)
         assert isinstance(provider, AgentSandboxProvider)
         assert provider._config.sandbox_group == "sg-1"

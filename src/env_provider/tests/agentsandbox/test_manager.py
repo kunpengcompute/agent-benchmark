@@ -20,7 +20,7 @@ from threading import Event
 
 import pytest
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from bench_core.workflow_registry import ensure_workflow_registered
 from env_provider.agentsandbox import manager as manager_module
 from env_provider.agentsandbox.config import Config
@@ -87,8 +87,8 @@ class _FakeCustom:
 
 
 # --------------------------------------------------------------------- helpers
-def _kc(total_count: int = 2, workflow: str = "coding") -> KernelConfig:
-    return KernelConfig(total_count=total_count, workflow_type=workflow)
+def _kc(total_count: int = 2, workflow: str = "coding") -> EngineConfig:
+    return EngineConfig(total_count=total_count, workflow_type=workflow)
 
 
 def _config(**kw) -> Config:

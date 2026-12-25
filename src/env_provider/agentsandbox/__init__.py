@@ -37,7 +37,7 @@ import logging
 import threading
 from collections.abc import Mapping
 
-from bench_core.config import KernelConfig
+from bench_core.config import EngineConfig
 from env_provider import (
     CommandResult,
     CreationMetrics,
@@ -76,7 +76,7 @@ _STATUS_MAP: dict[str, SandboxStatus] = {
 class AgentSandboxProvider(EnvironmentProvider):
     """EnvironmentProvider backed by an AgentSandbox :class:`SandboxManager`.
 
-    The adapter holds the kernel's :class:`KernelConfig` (shared stress params)
+    The adapter holds the kernel's :class:`EngineConfig` (shared stress params)
     plus the agentsandbox :class:`Config` (cluster access, image, ownership
     group) plus the stop event. The :class:`SandboxManager` (and its k8s
     clients) is constructed lazily on first use -- so the kernel can run
@@ -86,8 +86,8 @@ class AgentSandboxProvider(EnvironmentProvider):
 
     name = "agentsandbox"
 
-    def __init__(self, kernel_config: KernelConfig, config: Config, stop_event: threading.Event) -> None:
-        self._kernel_config = kernel_config
+    def __init__(self, engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> None:
+        self._engine_config = engine_config
         self._config = config
         self._stop_event = stop_event
         # Guards the lazy build below (first access can race under a
@@ -105,7 +105,7 @@ class AgentSandboxProvider(EnvironmentProvider):
         """
         with self._manager_lock:
             if self._manager is None:
-                self._manager = SandboxManager(self._kernel_config, self._config, self._stop_event)
+                self._manager = SandboxManager(self._engine_config, self._config, self._stop_event)
         return self._manager
 
     # ------------------------------------------------------------------ lifecycle
@@ -197,7 +197,7 @@ class AgentSandboxProvider(EnvironmentProvider):
             mgr._slot_templates[index] = result.get("template")
             ready = mgr._ready_checker().check(
                 mgr._handle_of(state),
-                self._kernel_config.workflow_type,
+                self._engine_config.workflow_type,
                 label,
             )
             mgr._apply_ready(state, ready, create_elapsed=result["create_elapsed"])
@@ -273,20 +273,20 @@ class AgentSandboxProvider(EnvironmentProvider):
         return CommandResult(exit_code=exit_code, stdout=stdout, stderr=stderr)
 
 
-def from_config(kernel_config: KernelConfig, config: Config, stop_event: threading.Event) -> AgentSandboxProvider:
-    """Build an :class:`AgentSandboxProvider` from a KernelConfig + Config.
+def from_config(engine_config: EngineConfig, config: Config, stop_event: threading.Event) -> AgentSandboxProvider:
+    """Build an :class:`AgentSandboxProvider` from a EngineConfig + Config.
 
     The SandboxManager is constructed lazily on first use, so this is cheap
     and does not talk to the cluster yet.
     """
-    return AgentSandboxProvider(kernel_config, config, stop_event)
+    return AgentSandboxProvider(engine_config, config, stop_event)
 
 
-def build_provider(config: KernelConfig, raw_config: dict) -> AgentSandboxProvider:
+def build_provider(config: EngineConfig, raw_config: dict) -> AgentSandboxProvider:
     """Construct an :class:`AgentSandboxProvider` from a raw YAML dict.
 
-    ``config`` is the already-built :class:`KernelConfig` (shared stress params
-    from :meth:`KernelConfig.from_raw`); the agentsandbox backend Config is
+    ``config`` is the already-built :class:`EngineConfig` (shared stress params
+    from :meth:`EngineConfig.from_raw`); the agentsandbox backend Config is
     rebuilt here from the ``agentsandbox:`` block of the same raw dict. Both
     are passed to the provider: the kernel drives ``config``, the manager reads
     backend knobs from the agentsandbox Config.
