@@ -213,6 +213,7 @@ def main() -> None:
             print(f"[import] ({i}/{len(todo)}) {ref}", flush=True)
             if not import_image(node, ref):
                 raise SystemExit(f"IMPORT FAILED {ref}")
+        present = node_images(node)
         print(
             f"[import] node now holds {sum(f'docker.io/library/{ref}' in present for ref in local)} of {len(local)} swb images"
         )
