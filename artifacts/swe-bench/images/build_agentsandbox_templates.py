@@ -34,7 +34,11 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
+# machine arch -> manifest.csv column suffix (image_arm64 / image_x86)
 ARCHES = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x86", "amd64": "x86"}
+# manifest column suffix -> Docker/OCI platform name (docker pull --platform
+# linux/<oci>): "x86" is only the column suffix, the OCI name is "amd64".
+OCI_ARCHES = {"arm64": "arm64", "x86": "amd64"}
 
 TEMPLATE_DOC = """apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate
@@ -178,7 +182,7 @@ def main() -> None:
         print(f"[pull] {len(missing)} image(s) missing from local docker")
         for ref in missing:
             print(f"[pull] docker pull {ref}")
-            rc = sh(["docker", "pull", "--platform", f"linux/{arch}", ref])
+            rc = sh(["docker", "pull", "--platform", f"linux/{OCI_ARCHES[arch]}", ref])
             if rc.returncode != 0:
                 raise SystemExit(f"PULL FAILED {ref}: {rc.stderr.strip()[:200]}")
 
