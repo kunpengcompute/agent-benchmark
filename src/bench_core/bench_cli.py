@@ -3,17 +3,16 @@
 Split out of :mod:`bench_core.bench` so the spine (``run_benchmark``) stays
 importable without argparse. Installed as the ``bench-core`` console script.
 """
+
 from __future__ import annotations
 
 import argparse
-import importlib
 import logging
-import platform
-import re
 import time
 from pathlib import Path
 from typing import Any
 
+from bench_core import scenario as scenario_module
 from bench_core.bench import _PROVIDERS, run_benchmark
 from bench_core.config import EngineConfig
 from bench_core.task_runner.replay import ReplayConfig
@@ -83,94 +82,6 @@ def _resolve_scenario(raw: dict[str, Any], cli_scenario: str | None) -> tuple[st
     return "swe-bench", False
 
 
-# artifacts/ ships with the checkout, one directory per scenario
-# (``artifacts/<scenario>/{traces,images,README.md}``). Anchor it to the repo
-# root (this file lives in src/bench_core/) so the dataset resolves identically
-# from any working directory; a pip-installed package carries no traces, and
-# there the explicit replay.trajectory_dir is the supported path.
-SCENARIOS_ROOT = Path(__file__).resolve().parents[2] / "artifacts"
-
-# A scenario names a dataset directory, nothing else: no separators, no ``..``,
-# no absolute paths (build_template.py applies the same rule to image tags).
-_SCENARIO_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
-
-
-def _scenario_traces_dir(scenario: str) -> Path:
-    """The replay dataset directory of one scenario: ``artifacts/<scenario>/traces/``."""
-    return SCENARIOS_ROOT / scenario / "traces"
-
-
-def _dataset_metadata(scenario_dir: Path) -> dict[str, Any]:
-    """Read optional dataset metadata; malformed or absent metadata uses defaults."""
-    import yaml
-
-    try:
-        meta_doc = yaml.safe_load((scenario_dir / "dataset.yaml").read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
-        return {}
-    return meta_doc if isinstance(meta_doc, dict) else {}
-
-
-def _dataset_glob(scenario_dir: Path) -> str:
-    """``glob`` from ``artifacts/<scenario>/traces/dataset.yaml``; fallback default."""
-    default = "*.replay.json"
-    dataset_glob = _dataset_metadata(scenario_dir).get("glob")
-    return dataset_glob if isinstance(dataset_glob, str) and dataset_glob else default
-
-
-def _dataset_trajectory_dir(scenario_dir: Path) -> Path:
-    """Select an optional native-architecture pool, otherwise use ``replays/``."""
-    directories = _dataset_metadata(scenario_dir).get("trajectory_dirs")
-    if directories is None:
-        return scenario_dir / "replays"
-    if not isinstance(directories, dict):
-        raise ValueError(f"{scenario_dir}/dataset.yaml: trajectory_dirs must map architectures to directory names")
-    machine = platform.machine().lower()
-    architecture = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "x86", "amd64": "x86"}.get(machine, machine)
-    if architecture not in directories:
-        raise ValueError(f"replay scenario {scenario_dir.name!r} has no trajectory directory for architecture {machine!r}")
-    directory = directories[architecture]
-    if not isinstance(directory, str) or not _SCENARIO_NAME.fullmatch(directory):
-        raise ValueError(f"{scenario_dir}/dataset.yaml: trajectory_dirs values must be a single relative directory name")
-    return scenario_dir / directory
-
-
-def _scenario_dataset_problem(scenario: str) -> str | None:
-    """Why ``scenario`` cannot serve as a dataset, or None when it can.
-
-    Checked once here, at resolution time: the selected trajectory pool and the
-    manifest (``image-map.json``) are what the loader needs, and failing now
-    (with the available scenarios) beats a later ``not readable at ...`` from
-    ``load_pool`` or -- worse -- a silently empty pool that replays 0 steps.
-    """
-    scenario_dir = _scenario_traces_dir(scenario)
-    if not scenario_dir.is_dir():
-        available = (
-            sorted(p.name for p in SCENARIOS_ROOT.iterdir() if _scenario_traces_dir(p.name).is_dir())
-            if SCENARIOS_ROOT.is_dir()
-            else []
-        )
-        return (
-            f"replay scenario {scenario!r} has no dataset directory under "
-            f"{SCENARIOS_ROOT.as_posix()}/<scenario>/traces/; "
-            f"available: {available}. Omit --scenario (default swe-bench) or set "
-            "replay.trajectory_dir in the config to override."
-        )
-    trajectory_dir = _dataset_trajectory_dir(scenario_dir)
-    missing = []
-    if not trajectory_dir.is_dir():
-        missing.append(trajectory_dir.name + "/")
-    if not (scenario_dir / "image-map.json").is_file():
-        missing.append("image-map.json")
-    if missing:
-        return (
-            f"replay scenario {scenario!r} is missing {', '.join(missing)} under {scenario_dir.as_posix()}/; "
-            "a dataset dir needs a trajectory pool directory and image-map.json (trajectory -> template), "
-            "or set replay.trajectory_dir explicitly for a custom pool."
-        )
-    return None
-
-
 # dataset.yaml may tune only recording-condition knobs: the scenario is a data
 # axis; mode/profile settings stay in the shared config.
 _SCENARIO_REPLAY_KEYS = frozenset({"workdir", "workdir_bootstrap_steps", "workdir_real_dir"})
@@ -180,7 +91,7 @@ def _dataset_replay_defaults(scenario_dir: Path) -> dict[str, Any]:
     """Scenario-specific ``replay:`` knobs from ``dataset.yaml`` (e.g. swe-bench's
     ``workdir: /testbed`` + hardlink bootstrap). Applied with ``setdefault``:
     an explicit config value always wins."""
-    defaults = _dataset_metadata(scenario_dir).get("replay")
+    defaults = scenario_module.dataset_metadata(scenario_dir).get("replay")
     if defaults is None:
         return {}
     if not isinstance(defaults, dict):
@@ -233,18 +144,18 @@ def _apply_scenario_override(raw: dict[str, Any], scenario: str, *, explicit: bo
                 "If it predates the per-scenario layout, use --scenario <name> "
                 "(the pool now lives under artifacts/<name>/traces/)."
             )
-    if not _SCENARIO_NAME.match(scenario):
+    if not scenario_module.SCENARIO_NAME.fullmatch(scenario):
         if explicit_pool:
             logger.warning(
-                f"replay scenario {scenario!r} must match {_SCENARIO_NAME.pattern}; "
+                f"replay scenario {scenario!r} must match {scenario_module.SCENARIO_NAME.pattern}; "
                 "the explicit replay.trajectory_dir is used and scenario recording defaults are skipped"
             )
             return
         raise ValueError(
-            f"replay scenario {scenario!r} must match {_SCENARIO_NAME.pattern} "
+            f"replay scenario {scenario!r} must match {scenario_module.SCENARIO_NAME.pattern} "
             "(it names a directory under artifacts/, so no path separators)"
         )
-    scenario_dir = _scenario_traces_dir(scenario)
+    scenario_dir = scenario_module.scenario_traces_dir(scenario)
     if scenario_dir.is_dir():
         # Recording conditions (workdir / bootstrap / materialization) describe
         # how the traces were recorded, so they follow the scenario even when
@@ -289,7 +200,7 @@ def _apply_scenario_override(raw: dict[str, Any], scenario: str, *, explicit: bo
         if scenario_dir.is_dir():
             replay["scenario"] = scenario
         return
-    problem = _scenario_dataset_problem(scenario)
+    problem = scenario_module.scenario_dataset_problem(scenario)
     if problem is not None:
         if explicit:
             raise ValueError(problem)
@@ -299,9 +210,9 @@ def _apply_scenario_override(raw: dict[str, Any], scenario: str, *, explicit: bo
         # asked for a dataset.
         logger.warning(f"{problem} -- continuing without a scenario dataset (every sandbox replays 0 steps)")
         return
-    replay.setdefault("trajectory_dir", _dataset_trajectory_dir(scenario_dir).as_posix())
+    replay.setdefault("trajectory_dir", scenario_module.dataset_trajectory_dir(scenario_dir).as_posix())
     replay.setdefault("template_manifest", (scenario_dir / "image-map.json").as_posix())
-    replay.setdefault("trajectory_glob", _dataset_glob(scenario_dir))
+    replay.setdefault("trajectory_glob", scenario_module.dataset_glob(scenario_dir))
     replay["scenario"] = scenario
 
 
@@ -354,7 +265,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--log-level",
         default="info",
         choices=["debug", "info", "warning"],
-        help="root log level (default info; debug also surfaces per-step " "stderr for non-zero exits)",
+        help="root log level (default info; debug also surfaces per-step stderr for non-zero exits)",
     )
     parser.add_argument("-n", "--total-count", type=int)
     parser.add_argument("--workflow-type", choices=["browser", "coding", "document", "replay"])

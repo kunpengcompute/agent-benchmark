@@ -2,6 +2,10 @@
 
 [English](README.md)
 
+ARM64 实机验证覆盖 AgentENV、E2B 和 CubeSandbox 各 55 个模板，每端回放 55 条轨迹、4,543 个执行步骤。逐步比对退出码，保留原轨迹中的 319 个非零退出，另有 55 个终止提交事件不计入执行步骤。
+
+验证使用预备镜像、独立的回放运行时修复及模板环境配置。E2B 使用自托管 v2 和预配置镜像，其中 Go 竞态检测样本使用 48 位客户机内核。复现时请确认这些前置条件。构建工具不安装回放补丁，也不切换内核。
+
 回放 55 条 SWE-bench 代码 Agent 任务的完整轨迹。属于 [E2E Bench](../../docs/guide/e2e-bench-zh.md)；本页是该场景的完整 runbook。
 
 ## 1. 负载与规模
@@ -30,12 +34,22 @@ traces/
 在 AENV 主机上、仓库根目录执行；需要 Docker、已 `aenv auth` 的 `aenv` CLI，以及 AENV 能访问的可写 Registry：
 
 ```bash
-bash artifacts/swe-bench/images/download-images.sh              # 按本机架构拉 55 个镜像
-python artifacts/swe-bench/images/build_template.py --dry-run   # 预览将执行的命令
-python artifacts/swe-bench/images/build_template.py             # 校验架构 -> tag -> push -> aenv pull，建 55 个模板
+template-builder --scenario swe-bench --provider aenv --list
+template-builder --scenario swe-bench --provider aenv --jobs 4
 ```
 
-`build_template.py` 会校验本地镜像架构与 `manifest.csv` / `image-map.json` 一致。常用参数：`--template <name>`（可重复）、`--registry`（推送前缀，默认 `127.0.0.1:5000/swerebench`）、`--arch`、`--timeout`（默认 1800）、`--list`、`--dry-run`。已 ready 的模板会复用，不重建。
+场景的 `traces/image-map.json` 决定逻辑模板名，后端的 `template` 仅在没有映射时兜底。受信任的单机隔离环境可用 `docker run -d -p 5000:5000 --name registry registry:2` 启动仓库。推送失败时检查仓库权限、证书和直连规则，并从后端确认拉取地址可达。
+
+构建前确认 Docker、AENV 和可写镜像仓库就绪。`--arch` 指定后端架构。[切换至 CubeSandbox 或 E2B](../../docs/guide/e2e-bench-zh.md)
+
+| 旧入口 | 替代命令 |
+|---|---|
+| `build_template.py` | `template-builder --scenario swe-bench --provider aenv` |
+| `download-images.sh` | `template-builder --scenario swe-bench --provider aenv --phase pull --force` |
+
+默认 build.yaml 中 cpu 和 memory 为 null，AENV 命令省略这两个参数。建议从 `--jobs 4` 开始。
+
+`template-builder` 会校验本地镜像架构与 `manifest.csv` / `image-map.json` 一致。常用参数：`--template <name>`（可重复）、`--registry`（推送前缀，默认 `127.0.0.1:5000/swerebench`）、`--arch`、`--timeout`（默认 1800）、`--list`、`--dry-run`。已 ready 的模板会复用，不重建。
 
 ## 4. 配置
 
@@ -87,8 +101,10 @@ ephemeral 配置是 `config/common/replay-ephemeral.yaml`（lifecycle 用 `confi
 
 ## 6. 验证与注意事项
 
+若 `spoonlabs__gumtree-spoon-ast-diff-182` 出现 `StaticLoggerBinder.getSingleton()` 方法缺失，检查轨迹通过 `find` 拼接的 Maven 缓存类路径。若同时包含 SLF4J 1.5 和 1.7，在该任务的临时沙箱内将 `slf4j-nop-1.5.3.jar` 和 `slf4j-jdk14-1.5.6.jar` 移出扫描目录，保留与 API 匹配的 `slf4j-simple-1.7.5.jar`。避免全局设置 JVM 启动类路径，以免影响 Maven 自身。对照原轨迹复查 Java 输出和管道退出码，错误栈也可能匹配 `grep testExtends`。
+
 - 预期：窗口覆盖轨迹录制时长后，每条轨迹都应 `success`。
 - 模板必须是 `image-map.json` 里的 55 个 `swb-*` 名字；manifest 是运行集唯一来源，不在其中的轨迹会被跳过。
-- 显式写 `replay.trajectory_dir` 会绕过场景。目录改为按场景分组后，写死的 `artifacts/traces/swe-bench/...` 是空池并会告警——删掉它，改用 `--scenario swe-bench`。
+- 显式写 `replay.trajectory_dir` 会覆盖场景的选池路径。目录改为按场景分组后，写死的 `artifacts/traces/swe-bench/...` 是空池并会告警——删掉它，改用 `--scenario swe-bench`。
 - 每个镜像必须包含任务对应的 `/testbed` 工作区；仓库自带 manifest 已满足。
 - 只验连通性时，可临时把 `replay.delay_scale` 改成 `0.02`，出真实数字前还原 `1.0`。

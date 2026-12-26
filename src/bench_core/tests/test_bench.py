@@ -4,6 +4,7 @@ Drives :func:`run_benchmark` with a :class:`FakeProvider` (no e2b/docker needed)
 across the four exit shapes: round-robin benchmark, fixed benchmark, create-only,
 and warmup-only. Plus the no-ready-sandboxes early exit.
 """
+
 from __future__ import annotations
 
 import logging
@@ -12,9 +13,10 @@ from pathlib import Path
 
 import pytest
 
+from bench_core import scenario as scenario_module
 from bench_core.bench import run_benchmark
-from bench_core.bench_cli import SCENARIOS_ROOT
 from bench_core.config import EngineConfig
+from bench_core.scenario import SCENARIOS_ROOT
 from bench_core.task_runner.browser import BrowserConfig
 from bench_core.task_runner.replay import ReplayConfig
 from env_provider import CreationMetrics, SandboxStatus
@@ -250,11 +252,18 @@ def test_scenario_replay_defaults_reject_non_recording_knobs(tmp_path, monkeypat
     (dataset / "replays").mkdir(parents=True)
     (dataset / "image-map.json").write_text("{}", encoding="utf-8")
     (dataset / "dataset.yaml").write_text("replay:\n  mode: lifecycle\n", encoding="utf-8")
-    monkeypatch.setattr(bench_cli, "SCENARIOS_ROOT", tmp_path)
+    monkeypatch.setenv(scenario_module.ARTIFACTS_ROOT_ENV, str(tmp_path))
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\nreplay:\n  mode: exec_only\n", encoding="utf-8")
     with pytest.raises(ValueError, match="replay supports only"):
         bench_cli.load_config(yml, scenario="custom")
+
+
+def _mock_machine(monkeypatch, machine):
+    # Let host_arch reach platform.machine() on Windows too.
+    monkeypatch.delenv("PROCESSOR_ARCHITEW6432", raising=False)
+    monkeypatch.delenv("PROCESSOR_ARCHITECTURE", raising=False)
+    monkeypatch.setattr("platform.machine", lambda: machine)
 
 
 @pytest.mark.parametrize(
@@ -265,7 +274,7 @@ def test_load_config_osworld_scenario_selects_native_pool(tmp_path, monkeypatch,
     from bench_core.bench import load_config
     from bench_core.payload.replay_payload import load_pool
 
-    monkeypatch.setattr("platform.machine", lambda: machine)
+    _mock_machine(monkeypatch, machine)
     monkeypatch.chdir(tmp_path)
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\nreplay:\n  scenario: swe-bench\n  mode: exec_ephemeral\n", encoding="utf-8")
@@ -283,7 +292,7 @@ def test_load_config_osworld_scenario_selects_native_pool(tmp_path, monkeypatch,
 def test_load_config_osworld_scenario_from_yaml(tmp_path, monkeypatch):
     from bench_core.bench import load_config
 
-    monkeypatch.setattr("platform.machine", lambda: "aarch64")
+    _mock_machine(monkeypatch, "aarch64")
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\nreplay:\n  scenario: osworld\n", encoding="utf-8")
     config, _ = load_config(yml)
@@ -297,7 +306,7 @@ def test_load_config_osworld_scenario_from_yaml(tmp_path, monkeypatch):
 def test_load_config_osworld_scenario_rejects_unsupported_architecture(tmp_path, monkeypatch):
     from bench_core.bench import load_config
 
-    monkeypatch.setattr("platform.machine", lambda: "riscv64")
+    _mock_machine(monkeypatch, "riscv64")
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\nreplay:\n  mode: exec_only\n", encoding="utf-8")
     with pytest.raises(ValueError, match="architecture.*riscv64"):
@@ -307,7 +316,7 @@ def test_load_config_osworld_scenario_rejects_unsupported_architecture(tmp_path,
 def test_osworld_explicit_pool_bypasses_architecture_selection(tmp_path, monkeypatch):
     from bench_core.bench import load_config
 
-    monkeypatch.setattr("platform.machine", lambda: "riscv64")
+    _mock_machine(monkeypatch, "riscv64")
     pool = tmp_path / "custom"
     pool.mkdir()
     yml = tmp_path / "replay.yaml"
@@ -324,9 +333,10 @@ def test_scenario_checks_selected_architecture_pool_exists(tmp_path, monkeypatch
     (dataset / "replays-x86").mkdir(parents=True)
     (dataset / "image-map.json").write_text("{}", encoding="utf-8")
     (dataset / "dataset.yaml").write_text(
-        "trajectory_dirs:\n  arm64: replays-arm\n  x86: replays-x86\n", encoding="utf-8")
-    monkeypatch.setattr(bench_cli, "SCENARIOS_ROOT", tmp_path)
-    monkeypatch.setattr("platform.machine", lambda: "aarch64")
+        "trajectory_dirs:\n  arm64: replays-arm\n  x86: replays-x86\n", encoding="utf-8"
+    )
+    monkeypatch.setenv(scenario_module.ARTIFACTS_ROOT_ENV, str(tmp_path))
+    _mock_machine(monkeypatch, "aarch64")
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\n", encoding="utf-8")
     with pytest.raises(ValueError, match="replays-arm"):
@@ -343,8 +353,8 @@ def test_scenario_rejects_invalid_architecture_pool_directory(tmp_path, monkeypa
     dataset.mkdir(parents=True)
     (dataset / "dataset.yaml").write_text(yaml.safe_dump({"trajectory_dirs": {"arm64": directory}}), encoding="utf-8")
     (dataset / "image-map.json").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(bench_cli, "SCENARIOS_ROOT", tmp_path)
-    monkeypatch.setattr("platform.machine", lambda: "aarch64")
+    monkeypatch.setenv(scenario_module.ARTIFACTS_ROOT_ENV, str(tmp_path))
+    _mock_machine(monkeypatch, "aarch64")
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\n", encoding="utf-8")
     with pytest.raises(ValueError, match="relative directory name"):
@@ -360,7 +370,7 @@ def test_scenario_rejects_invalid_architecture_mapping(tmp_path, monkeypatch, ma
     dataset = tmp_path / "custom" / "traces"
     dataset.mkdir(parents=True)
     (dataset / "dataset.yaml").write_text(yaml.safe_dump({"trajectory_dirs": mapping}), encoding="utf-8")
-    monkeypatch.setattr(bench_cli, "SCENARIOS_ROOT", tmp_path)
+    monkeypatch.setenv(scenario_module.ARTIFACTS_ROOT_ENV, str(tmp_path))
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\n", encoding="utf-8")
     with pytest.raises(ValueError, match="trajectory_dirs must map architectures"):
@@ -508,12 +518,11 @@ def test_load_config_records_applied_scenario(tmp_path):
 
 
 def test_load_config_scenario_missing_dataset_files_raises(tmp_path, monkeypatch):
-    from bench_core import bench_cli
     from bench_core.bench import load_config
 
     scenario = tmp_path / "broken" / "traces"
     (scenario / "replays").mkdir(parents=True)  # manifest missing
-    monkeypatch.setattr(bench_cli, "SCENARIOS_ROOT", tmp_path)
+    monkeypatch.setenv(scenario_module.ARTIFACTS_ROOT_ENV, str(tmp_path))
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\nreplay:\n  mode: lifecycle\n", encoding="utf-8")
     with pytest.raises(ValueError, match="image-map.json"):
@@ -532,10 +541,9 @@ def test_load_config_scenario_rejects_path_traversal(tmp_path):
 def test_load_config_implicit_default_scenario_absent_warns(tmp_path, monkeypatch, caplog):
     """A run that never selected a dataset must not hard-fail on its absence
     (pre-scenario behavior: no pool, zero steps). An explicit request still does."""
-    from bench_core import bench_cli
     from bench_core.bench import load_config
 
-    monkeypatch.setattr(bench_cli, "SCENARIOS_ROOT", tmp_path / "no-artifacts")
+    monkeypatch.setenv(scenario_module.ARTIFACTS_ROOT_ENV, str(tmp_path / "no-artifacts"))
     yml = tmp_path / "replay.yaml"
     yml.write_text("workflow_type: replay\nreplay:\n  mode: lifecycle\n", encoding="utf-8")
     with caplog.at_level(logging.WARNING):
@@ -570,7 +578,7 @@ def test_load_config_scenario_tolerates_null_replay_block(tmp_path):
 
 
 def test_dataset_glob_falls_back_when_dataset_yaml_root_is_not_a_mapping(tmp_path):
-    from bench_core.bench_cli import _dataset_glob
+    from bench_core.scenario import dataset_glob as _dataset_glob
 
     dataset_yaml = tmp_path / "dataset.yaml"
     dataset_yaml.write_text("glob: '*.json'\n", encoding="utf-8")

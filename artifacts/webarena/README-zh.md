@@ -30,6 +30,7 @@ traces/
 ## 3. 镜像与模板
 
 ```bash
+bash artifacts/webarena/images/pull-sites.sh
 # 1) 启动站点容器（镜像已推送公仓，按 digest 固定到已验证构建）
 docker run -d --name webarena-gitlab -p 8023:8023 -e SITE_HOST=<站点IP> \
   swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-gitlab@sha256:912abe82fa746e88e42bf36f0a23b5a9810db302ed8898f7d52c857744810a10
@@ -37,11 +38,22 @@ docker run -d --name webarena-verified-shopping -p 7770:80 -e SITE_HOST=<站点I
   swr.cn-north-4.myhuaweicloud.com/kunpeng-ai/webarena-verified-shopping@sha256:75b7e9b55d003e779e36804c0762031a454373f7e90cea4518eae22a24d94155
 
 # 2) 拉取并构建浏览器模板（双架构：x86_64 / arm64）
-bash artifacts/webarena/images/download-images.sh
-python artifacts/webarena/images/build-template.py
+template-builder --scenario webarena --provider aenv --list
+template-builder --scenario webarena --provider aenv
 ```
 
-`build-template.py` 默认 `--name browser-webarena`、`--cpu 2`、`--memory 4096`、`--timeout 1800`；用 `--image` 换镜像。镜像内置 agent-browser 0.43.0 和加固 shim：CDP 冷启动重试、SPA 元素重试、`ERR_ABORTED` 重试、exit code 归一化（0.43.0 成功返回 2）、`AGENT_BROWSER_PROFILE` 会话持久化。站点镜像是双架构 manifest list（arm64 + amd64），按 digest 固定到回放冒烟验证过的构建，升级前先重跑验证（`:latest` 跟随上游，可能漂移）；分机部署时用 `REPLAY_TARGET_HOST` 指向站点机器。
+场景的 `traces/image-map.json` 决定逻辑模板名，后端的 `template` 仅在没有映射时兜底。受信任的单机隔离环境可用 `docker run -d -p 5000:5000 --name registry registry:2` 启动仓库。推送失败时检查仓库权限、证书和直连规则，并从后端确认拉取地址可达。
+
+构建前确认 Docker、AENV 和可写镜像仓库就绪。`--arch` 指定后端架构。[切换至 CubeSandbox 或 E2B](../../docs/guide/e2e-bench-zh.md)
+
+| 旧入口 | 替代命令 |
+|---|---|
+| `build-template.py` | `template-builder --scenario webarena --provider aenv` |
+| `download-images.sh` | `template-builder --scenario webarena --provider aenv --phase pull --force` |
+
+站点镜像需单独运行 `pull-sites.sh`。浏览器模板现经 `127.0.0.1:5000/webarena` 推送。旧 `--name` 改用 `--template`，保留 `--image`。可在镜像内运行 `agent-browser --version`。
+
+默认模板为 `browser-webarena`、`--cpu 2`、`--memory 4096`、`--timeout 1800`；用 `--image` 换镜像。镜像内置 agent-browser 0.43.0 和加固 shim：CDP 冷启动重试、SPA 元素重试、`ERR_ABORTED` 重试、exit code 归一化（0.43.0 成功返回 2）、`AGENT_BROWSER_PROFILE` 会话持久化。站点镜像是双架构 manifest list（arm64 + amd64），按 digest 固定到回放冒烟验证过的构建，升级前先重跑验证（`:latest` 跟随上游，可能漂移）；分机部署时用 `REPLAY_TARGET_HOST` 指向站点机器。
 
 ## 4. 配置
 

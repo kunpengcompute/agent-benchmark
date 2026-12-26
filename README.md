@@ -44,16 +44,25 @@ pip install -e ".[cubesandbox]"     # --provider cubesandbox
 ## 快速开始
 
 ```bash
+pip install -e .
+
 # 1) 冒烟：内存假后端，不连任何服务，几秒钟
 bench-core --provider fake --config config/common/browser.yaml --create-only -n 1
 
-# 2) 真实后端（AgentENV）：先改 config/common/replay-ephemeral.yaml 的 aenv: 块
-bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8 --test-duration 600
+# 2) 检查 SWE-bench，预演不会访问后端
+template-builder --list
+template-builder --scenario swe-bench --dry-run
+
+# 3) 先登录 AENV CLI，确认 Docker 可用、仓库可写且后端能拉取
+template-builder --scenario swe-bench --jobs 4
+
+# 4) 确认构建成功，按下文配置 aenv 后回放
+bench-core --provider aenv --config config/common/replay-ephemeral.yaml --scenario swe-bench -n 8 --test-duration 600
 ```
 
-第 2 步的 `aenv:` 块要改三处：
+第 4 步的 `aenv:` 块要改三处：
 
-- `template` 换成你自己的模板名；
+- `template` 在场景模式下仅作兜底，模板名由 image-map.json 决定；
 - `env.E2B_ACCESS_TOKEN` / `env.E2B_API_KEY` 贴密钥（保留 `your_*_here` 占位符则回落 `~/.e2b/config.json`）；
 - `env.E2B_API_URL` / `env.E2B_SANDBOX_URL` 指向服务端。
 
@@ -69,21 +78,28 @@ bench-core --provider aenv --config config/common/replay-ephemeral.yaml -n 8 --t
 | `webarena` | GitLab + Magento 浏览器任务 | 28 条 / 410 步 | `config/common/webarena-replay.yaml` | `REPLAY_TARGET_HOST=<站点IP> oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml --config config/common/webarena-replay.yaml --scenario webarena` | [webarena](artifacts/webarena/README-zh.md) |
 | `osworld` | 桌面 GUI 任务 | 18 条 / 每条 342 步 | 共享 profile + `--scenario osworld` | `oversub-bench --sweep-config config/oversub/exec-ephemeral-1to3.yaml --scenario osworld` | [osworld](artifacts/osworld/README-zh.md) |
 
-AENV 上跑之前，先把对应镜像灌成模板（`fake` / `docker` 不需要）：
+## 构建场景模板
+
+使用 AENV、CubeSandbox 或 E2B 回放前，先为目标后端构建模板。fake 和 docker 可跳过这一步。AENV 需要已登录的 CLI 和可写、后端可达的镜像仓库。
 
 ```bash
-# SWE-bench：55 个模板，名称来自 image-map.json（swb-*）
-bash artifacts/swe-bench/images/download-images.sh
-python artifacts/swe-bench/images/build_template.py
-
-# WebArena：一个 browser-webarena 模板
-bash artifacts/webarena/images/download-images.sh
-python artifacts/webarena/images/build-template.py
-
-# OSWorld：一个 osworld 模板
-bash artifacts/osworld/images/download-images.sh
-python artifacts/osworld/images/build-template.py
+template-builder --scenario osworld --dry-run
+template-builder --scenario osworld
+template-builder --scenario webarena
+bash artifacts/webarena/images/pull-sites.sh
 ```
+
+| 目标后端 | 构建示例 | 前置条件与回放映射 |
+| --- | --- | --- |
+| AgentENV | `template-builder --scenario osworld --provider aenv` | 已登录 AENV，后端能访问仓库。使用场景 image-map.json。 |
+| CubeSandbox | `template-builder --scenario webarena --provider cubesandbox --registry registry.internal/web` | 配置 CUBE_MASTER_URL，检查覆盖率，在独立回放配置中使用生成的 template_manifest 绝对路径。 |
+| E2B | `template-builder --scenario swe-bench --provider e2b --registry registry.internal/swe` | 配置 E2B_API_URL 和 E2B_API_KEY，逻辑模板名映射到后端别名。 |
+
+以上命令的场景可以互换。三个场景的旧构建入口改用 `template-builder --scenario <场景>`，旧下载入口追加 `--phase pull --force`，WebArena 另执行 `pull-sites.sh`。场景的 `traces/image-map.json` 决定逻辑模板名，后端配置中的 template 仅在没有映射时兜底。
+
+在受信任的隔离环境中，可用 `docker run -d -p 5000:5000 --name registry registry:2` 启动本地仓库。推送失败时检查权限、证书和代理直连规则。跨主机部署请配置后端能访问的拉取前缀。
+
+默认使用 AENV。切换后端、检查配置和恢复构建的步骤见[场景模板指南](docs/guide/e2e-bench-zh.md#场景模板构建template-builder)。
 
 WebArena 另外需要先起两个站点容器：
 

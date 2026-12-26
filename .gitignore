@@ -14,3 +14,9 @@ venv/
 /build/
 /dist/
 *.egg-info/
+
+artifacts/*/images/build/
+artifacts/*/images/logs/
+artifacts/*/images/state/
+artifacts/*/images/cache/
+artifacts/*/images/template-manifests/

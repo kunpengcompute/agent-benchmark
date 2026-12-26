@@ -29,12 +29,12 @@ CLI flag wins) into the replay pointer keys, so a replay config runs out of the
 box. Datasets are organized per scenario under `artifacts/<scenario>/`
 (`traces/replays/` + `traces/image-map.json` + `traces/dataset.yaml`, plus
 `images/` and a `README.md` / `README-zh.md` runbook); the root is anchored at
-the repo root (not the CWD), the resolved pointers are absolute, and the applied
+an explicit artifacts root, AGENT_BENCH_ARTIFACTS_ROOT, the nearest matching
+checkout or the bundled repository, in that order. Resolved paths are absolute. The applied
 scenario is written back to `replay.scenario` so trial.yaml, `run_summary.json`
 and the sweep report record the data axis (`--reuse` refuses to cross scenarios).
-The legacy DIY escape hatch is unchanged: a YAML-explicit `replay.trajectory_dir`
-(optionally also `replay.template_manifest`) bypasses the scenario machinery
-entirely.
+An explicit `replay.trajectory_dir` supplies custom pool pointers. An explicit
+`replay.template_manifest` alone preserves scenario pool selection.
 
 Host-level resource collection is provided by the bundled **`vm_monitor`**
 package (`src/vm_monitor/`, registered as the `vm-monitor` CLI by
@@ -99,7 +99,7 @@ python -m pip install -e .          # registers bench-core + oversub-bench + ove
 
 bench-core --provider fake --config config/common/browser.yaml --create-only -n 1   # smoke (no SDK)
 python -m pytest                     # full suite
-python -m pytest src/bench_core/tests src/env_provider/tests   # engine + providers only
+python -m pytest src/bench_core/tests src/env_provider/tests src/template_builder/tests
 ruff check .                         # lint (target-version py311, line-length 120)
 ruff format --check .                # format check
 ```
@@ -113,7 +113,7 @@ OpenSandbox SDK; `--provider fake` needs none.
 
 `pyproject.toml` sets `pythonpath = ["src"]` for pytest, so tests resolve
 `bench_core` / `env_provider` without an editable install. The `[project.scripts]`
-entries are `bench-core = "bench_core.bench_cli:main"`,
+entries are `template-builder = "template_builder.cli:main"` (use `--scenario`, `--provider`, `--phase`, `--dry-run`), `bench-core = "bench_core.bench_cli:main"`,
 `oversub-bench = "bench_core.oversub_run:main"`,
 `oversub-compare = "bench_core.compare_sweeps:main"`,
 `vm-monitor = "vm_monitor.cli:main"`.
@@ -268,6 +268,8 @@ One bar: **the next reader (or you in three months) changes the code correctly w
 ## File Locations
 
 ```
+src/template_builder/        manifest validation, phase pipeline, build providers
+src/bench_core/scenario.py   shared artifact roots, dataset metadata, target architecture
 src/bench_core/              host-agnostic engine + oversub driver
 src/env_provider/            provider contract + e2b/docker/aenv/cubesandbox/sandboxsched/fake impls
 src/vm_monitor/              host-level resource collector (vm-monitor CLI: base + sampling,

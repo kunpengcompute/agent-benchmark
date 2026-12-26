@@ -1,0 +1,16 @@
+# Legacy AENV behavior preserved: cpu/memory null means "do not pass --cpu/--memory".
+aenv:
+  registry: 127.0.0.1:5000/swerebench
+  cpu: null
+  memory: null
+  timeout: 1800
+# cubesandbox:
+#   registry: <registry-reachable-by-cubemaster>/swerebench
+#   cube_url: http://<cubemaster>:8089
+#   envd_image: ghcr.io/tencentcloud/cubesandbox-base:2026.16
+#   apt_mirror: http://mirror.internal/ubuntu
+#   apt_base_only: false
+# e2b:
+#   registry: <registry-reachable-by-both-sides>/swerebench
+#   image_source: flat
+# For --phase e2b with image_source: remote, omit registry.
