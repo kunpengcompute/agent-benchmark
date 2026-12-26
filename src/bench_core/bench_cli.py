@@ -352,6 +352,8 @@ def _build_provider(name: str, config: EngineConfig, raw_config: dict[str, Any])
         from env_provider.cubesandbox import build_provider
     elif name == "sandboxsched":
         from env_provider.sandboxsched import build_provider
+    elif name == "agentsandbox":
+        from env_provider.agentsandbox import build_provider
     else:
         raise ValueError(f"Unknown provider: {name}")
     return build_provider(config, raw_config)

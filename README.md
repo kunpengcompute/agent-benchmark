@@ -37,6 +37,7 @@ pip install -e .
 pip install docker                  # --provider docker
 pip install -e ".[sandboxsched]"    # --provider sandboxsched
 pip install -e ".[cubesandbox]"     # --provider cubesandbox
+pip install -e ".[agentsandbox]"    # --provider agentsandbox
 ```
 
 `--provider fake` 不需要任何 SDK。`aenv-go` 不需要额外 SDK，`pip install -e .` 会自动构建 Go worker（需要 Go 1.22+，见 [go-client/README.md](go-client/README.md)）。
@@ -136,7 +137,7 @@ sweep 配置里改 `ratios` 调超分比，改 `test_duration` 调每轮时间�
 
 ## bench-core
 
-- **后端**：`fake`（内存，无 SDK）、`docker`、`e2b`、`aenv`（e2b SDK 打 AENV 服务端，带 pause/resume）、`aenv-go`（同一服务端，改走常驻 Go worker 客户端）、`sandboxsched`（OpenSandbox + E2B Firecracker 运行时）、`cubesandbox`。切后端只换 `--provider`，配置的共享段不变。
+- **后端**：`fake`（内存，无 SDK）、`docker`、`e2b`、`aenv`（e2b SDK 打 AENV 服务端，带 pause/resume）、`aenv-go`（同一服务端，改走常驻 Go worker 客户端）、`sandboxsched`（OpenSandbox + E2B Firecracker 运行时）、`cubesandbox`、`agentsandbox`（kubernetes-sigs/agent-sandbox 的 Sandbox CRD，走 kubernetes client + pod-exec，exec-only + 临时模式）。切后端只换 `--provider`，配置的共享段不变。
 - **工作流**：browser、coding、document，以及轨迹回放 `replay`（`exec_only` / `lifecycle` / `exec_ephemeral`）。
 - **阶段阶梯**：`--create-only` / `--detect` 都会留下运行中的沙箱，收尾用 `--cleanup`。从 `fake` → `docker` → `e2b` / `aenv` 逐级验证，比一上来就连生产后端省时间。
 - **主机资源采集**由内置的 `vm-monitor` 承担（随 `pip install -e .` 注册）；二进制缺失时跳过主机采集，任务级指标照常产出。

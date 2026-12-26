@@ -289,6 +289,9 @@ def build_shard_config(trial_cfg: dict, spec: ShardSpec, *, count: int, owns_col
     docker = cfg.get("docker")
     if isinstance(docker, dict) and docker.get("container_prefix"):
         docker["container_prefix"] = f"{docker['container_prefix']}-s{spec.index}"
+    agentsandbox = cfg.get("agentsandbox")
+    if isinstance(agentsandbox, dict) and agentsandbox.get("container_prefix"):
+        agentsandbox["container_prefix"] = f"{agentsandbox['container_prefix']}-s{spec.index}"
     replay = cfg.get("replay")
     create_batch = cfg.get("create_batch")
     if isinstance(create_batch, dict):
